@@ -1,8 +1,8 @@
 # Журнал выполнения SYSTEM-ROADMAP
 
-Передача 25.11.2026: пользователь остановил разработку для продолжения другой нейросетью. Последний рабочий пакет — 10. Точка входа, дальнейший крупный план и тестирование: [NEXT-SESSION.md](NEXT-SESSION.md). При передаче 10 целевых engine/state/ledger/packages/jobs тестов и 16 recovery/UI тестов pass; node --check пяти основных скриптов pass. Протоколы: research/lab/ui/checks/final-handoff-tests-20261125.txt и final-handoff-ui-tests-20261125.txt. Полный suite/benchmark и новый smoke не запускались. Свежий статус UI: automation enabled, pending 0, active 0, search done; 202 cards, active model b5b35fd34d122cc399252856. Обучение не выключалось и задания не удалялись. Код сохранён без commit/push. Следующие чаты и разработку автоматически не запускать.
+Состояние 25.11.2026: разработка продолжается, последний пакет — 12b. Пакеты 1–11 в локальном коммите 6aeef79, 12 и 12b в рабочей копии. Точка входа, план и тесты: [NEXT-SESSION.md](NEXT-SESSION.md). Абзацы «Передача» ниже и в истории пакетов — исторические.
 
-Обновлено: 2026-11-25. Актуальное продолжение — пакет 11 в конце; таблица ниже обновлена после пакета 11; прежние точки продолжения сохранены как история. План: [SYSTEM-ROADMAP.md](SYSTEM-ROADMAP.md).
+Обновлено: 2026-11-25. Актуальное продолжение — последний пакет в конце; таблица ниже обновлена после пакета 12b; прежние точки продолжения сохранены как история. План: [SYSTEM-ROADMAP.md](SYSTEM-ROADMAP.md).
 
 | Этап | Статус | Доказательства / ограничения |
 |---|---|---|
@@ -12,9 +12,9 @@
 | S3 | Частично | Полная ведомость комплекта по локальным датированным ценам; записи операций получения rare (пакет 11). Нет вероятностей/стоимости маршрутов, независимой availability, NestedClusters. |
 | S4 | Частично | Ограниченный автопоиск по одному base XML с распределением по категориям с учётом цены (пакет 11). Нет нескольких main-skill архитектур. |
 | S5 | Частично | Упрощения: снятие групп, уровень main gem, снятие/понижение аффиксов rare. Нет отчёта о цене компромиссов. |
-| S6 | Первый срез | `design robustness`: replay, боссы map/pinnacle/uber, rare, unbuffed, 8 опасных модов карт, сохранённые стадии; критерии запроса по каждому сценарию, unknown не pass, partial на лимите. Не встроен в generate/job; mana в сценариях с модами unknown. |
+| S6 | Встроен в локальный путь | `design robustness`: обязательные сценарии (по умолчанию map boss и rare тира запроса) решают итог, pinnacle/uber/unbuffed/моды карт — stress; unknown не pass; partial на лимите. Этап `request.robustness` в локальном generate/job на выбранном XML. Обычный (не локальный) generate не подключён; mana в stress unknown; семантика max hit под модами проверяется. |
 | S7 | Первый срез | Контракт равного бюджета `search-compare.mjs` (уровни program_test/validation/independent, защита от утечки, протокол по hash), `compareDesignSearch`, история активаций и `learning rollback --to`. Реальное сравнение не запускалось; прирост обучения не доказан. |
-| S8 | Не начат | Навыки ассистентов ещё не описывают новые команды пакета 11. |
+| S8 | Начат | Навыки `.agents/skills` описывают item acquire, quote-requests, design robustness (включая этап в generate), compare, learning history/rollback (пакет 12b). Сквозной сценарий ассистента не проверен. |
 
 ## Пакет 1 — воспроизводимый эталон
 
@@ -211,5 +211,23 @@
 - Проверка основной сессией: `node --check` четырёх модулей pass; design-robustness 2/2, search-compare + bench-design-search 3/3, learning 8/8 (включая rollback), training-recovery + training-ui 16/16 pass. Реальный `research/lab/learning/` не изменён (activation-history.json появится при следующей активации). Сессии не коммитили и не трогали чужие файлы по их отчётам; общий diff не аудировался построчно.
 - Подключение в agent.mjs (сделано основной сессией): `design robustness ...` (под общим operation lock, как generate), `compare verify|summary <dir>`, `learning history` и `learning rollback --to <id> --expected <active>` (существующий маршрут). `compare run` не реализован: реальное сравнение — отдельная задача с явного согласия (CPU).
 - S6 на реальном результате пакета 11: `design robustness --xml s11-rare/priced/result/selected.xml --budget-calcs 30` → done, 23/30 расчётов, итог fail только по minimum_boss_dps на pinnacle (488999) и uber (148190); map boss 541724 и unbuffed pass, rare 599512; profane — avoid (max hit 5701 → 3001), exposure/vulnerability — caution; progression omitted single_stage. Артефакт research/lab/designs/s6-robustness-s11-priced.
-- Найденные вопросы: (1) политика тиров — сейчас минимумы запроса проверяются на всех тирах босса; вероятно, обязательными должны быть тиры из request, остальные информационными; (2) weakest max hit не меняется при deadliness/vulnerability и меняется при profane — проверить, что метрика отражает урон врага, а не только защиту игрока; (3) mana sustain в сценариях с изменением игрока unknown, пока analyzeEncounter не отдаёт полный output.
+- Найденные вопросы: (1) политика тиров — решено в пакете 12 (обязательные и stress сценарии); (2) weakest max hit не меняется при deadliness/vulnerability и меняется при profane — проверить, что метрика отражает урон врага, а не только защиту игрока; (3) mana sustain в сценариях с изменением игрока unknown, пока analyzeEncounter не отдаёт полный output.
 - Fingerprint: изменены learning.mjs, bench-design-search.mjs, design-search.mjs и price-*. Начатых evaluation нет; следующая evaluation пойдёт на новой версии кода.
+
+## Пакет 12 — политика сценариев S6 и этап устойчивости в generate/job (25.11.2026)
+
+- Коммит до пакета: 6aeef79 (пакеты 1–11, без push; .agents/skills и отчёты работающих сессий не включены).
+- Политика: минимумы и mandatory запроса решают summary.overall только на обязательных сценариях — по умолчанию boss:map_boss и rare тира request.map_tier, то есть на тех же столкновениях, что проверяет generate. Остальные сценарии имеют role stress: судятся и показываются в summary.stress (criteria, failed, unknown), но итог не меняют. --mandatory-scenarios a,b|all делает их обязательными. summary.missing_mandatory — обязательные сценарии, не рассчитанные из-за лимита/остановки; итог тогда не pass.
+- Локальный generate/job (local_base_xml): поле request.robustness {budget_calcs >= 3, mandatory_scenarios?} запускает проверку на выбранном XML после выбора, с отдельным лимитом, не из бюджета поиска. Выбор не меняется; при отсутствии выбора или остановке — robustness.status omitted с причиной. В report: status, overall, criteria, stress_failed, map_mods_to_avoid, missing_mandatory, budget, путь к отчёту.
+- Проверки: design-robustness 2/2 (роли, stress unknown, режим all, missing_mandatory), новый local-packages тест (отказ budget_calcs 1; выбор local-1, лимит 4 → partial, minimum_boss_dps pass на map boss). Контрольная группа calculation-control, design-state-export, price-ledger, local-packages, design-jobs, design-robustness, design-acquisition: 16/16 pass.
+- Пересчёт прежнего вывода: на s11-rare/priced прежний fail по pinnacle/uber теперь относится к stress; итог по обязательным сценариям определяется map boss и rare.
+- Не сделано: этап в обычном generate (архитектуры с нуля); mana-метрики из analyzeEncounter; вывод по семантике max hit ждёт отчёта отдельной сессии (docs/dev/progress/maxhit-semantics.md).
+
+## Пакет 12b — сведение сессий max hit и S8 (25.11.2026)
+
+Приложения: [progress/maxhit-semantics.md](progress/maxhit-semantics.md), [progress/s8-skills.md](progress/s8-skills.md).
+
+- Max hit (10 PoB проб, engine_warnings и unparsed пусты): метрика верна, все пять модов применяются. weakest_max_hit — минимум по типам MaximumHitTaken на стороне игрока; моды, усиливающие врага (deadliness), его не меняют, а видны в hits_to_die/EHP; vulnerability/exposure/elemental-weakness снижают max hit своего типа, но не ниже Chaos 5701; profane снижает Chaos через Withered (ChaosBaseTakenHitMult 1.05 → 2.0). Фикс custom_mods da17ca3 подтверждён. Вывод: опасность мода судить по vs_clean (hits_to_die_pct, max_hit_pct/type, ehp_pct), а weakest_max_hit — как абсолютный порог билда.
+- Исправлено по находке: scenarioMetrics больше не копирует базовые hits_to_die_rare/hits_to_die_boss во все сценарии — значение берётся из строки сценария своего вида, иначе null. design-robustness 2/2 pass.
+- Не исправлено (следующий шаг): восстановление не входит в sweepVerdict — smothering/stasis получают ok; предложено recovery_pct в summarize (analysis-encounter.mjs) и пороги caution/avoid, записанные в thresholds (эвристика).
+- S8: в четыре навыка добавлены короткие абзацы «когда/зачем/какие поля читать» без каталога команд; команды сверены с help. По находке добавлены строки help для price ledger finalize и локального design generate (local_prices, local_plans, preferences.priority, robustness). Навыки остались на английском, как существующий текст (правило «гайды по-русски» относится к гайдам для пользователя).

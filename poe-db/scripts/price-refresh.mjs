@@ -166,6 +166,7 @@ export function priceCommand(rest) {
 }
 export const priceOperations = new Set(['status', 'refresh','ledger']);
 export const priceHelp = {
+ 'price ledger finalize --xml base.xml (--alternatives list.json | --plans plans.json) --quotes prices.json [--request request.json] --budget-chaos N --out dir':'Recalculate and replay local complete XML alternatives or poe-local-plans/1 bundles, full ledgers, Pareto/priority selection, selected.xml and quote-requests.json (exact variants still missing a dated quote)',
  'price ledger [manifest] --xml file [--quotes file --league name --platform pc --budget-chaos N]':'Offline complete active kit manifest and dated variant quotes; unknown acquisition, currencies and operations block within_budget',
   'price status [--stale-days 3]': 'Offline: newest snapshot age per league/platform/category, stale flag, inconsistent_currency_conversion check',
   'price refresh [--categories Currency,UniqueArmour,...] [--dry-run]': 'Network (poe.ninja economy API via source-cache): import new Covens/PC snapshots, keep old ones as history; --dry-run shows the plan without network'

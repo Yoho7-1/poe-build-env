@@ -1,4 +1,5 @@
 import {automaticLocalSearch} from './design-local-search.mjs';
+import {robustnessReport} from './design-robustness.mjs';
 import {summarise} from './design-metrics.mjs';
 import {finalizeKits} from './price-finalize.mjs';
 import {kitManifest,quoteKit,importLocalQuotes} from './price-ledger.mjs';
@@ -1267,6 +1268,7 @@ export const designHelp = {
   ...reverseHelp,
   'design request [--profile <build.json> | --request req.json] [--ascendancy A,B] [--themes t1,t2] [--level N] [--map-tier N]': 'Build Request Mode: structured request from the profile (unknown = null, defaults listed in assumptions), blueprint schema id and success criteria',
   'design candidates [same request options] [--limit 30]': 'Main-skill candidates from the knowledge DB x requested ascendancies: theme/axis/ascendancy-synergy score and excluded skills with reasons (no engine)',
+  'design generate --request request.json (local_base_xml, local_prices, budget chaos; optional local_plans, preferences.priority, robustness {budget_calcs, mandatory_scenarios}) [--budget-calcs N] [--out dir]': 'Local path: bounded search or plan bundles on one base XML, complete-kit ledger, quote-requests.json, optional robustness stage on the selected XML with its own limit',
   'design generate [same request options] [--limit 6] [--screen 24] [--budget-calcs 1000] [--links 6] [--gems id,id] [--seed both|only|none] [--no-novelty] [--no-lab] [--out dir]': 'Candidates -> (scratch: greedy axis tree + generic rare kit; corpus seed: tree/items/jewels/flasks/masteries of the closest corpus build of the ascendancy with only the main group replaced; --seed both by default) -> structural novelty vs the corpus as an extra Pareto axis (--no-novelty off) -> PoB screen -> PoB-probed supports/auras/curse enabler -> T-tier boss/rare encounters -> hard filters -> Pareto front; Blueprints, XML and report in research/lab/designs/<run>/, rejected prototypes as lab failures',
   'design verify --example <id> [--prototype] [--limit N] [--screen N] [--budget-calcs N]': 'Generator check: synthetic request from a reference example (class + main-skill structure, name withheld); reports the rank of the reference skill and, with --prototype, whether it reaches the prototype stage',
   'design show <run-dir>': 'Stored report of a design run'
@@ -1301,5 +1303,15 @@ export function generateLocalPackages({request,localPrices,out,budgetCalcs,check
  const prototypes=result.alternatives.map(r=>({...r,id:'local-'+r.index,status:r.eligible?'passed':'rejected',export_verification:{valid:r.export_valid,key:r.state_key,state_file:r.state_file,differences:[]}}));
  const selected=prototypes.find(r=>r.index===result.selected);
  const report={analysis:'design_generate',status:reason?'partial':'done',reason,request,prototypes,front:result.pareto.map(i=>'local-'+i),selected:selected?.id??null,best_verified:selected?[selected]:[],packages:result,calculations:{used:control.used,budget:budgetCalcs}};
+ // Optional S6 stage on the selected XML only, with its own calculation limit (not taken from the search budget).
+ // It never changes the selection: it reports whether the chosen kit holds on mandatory and stress scenarios.
+ const rb=request.robustness;
+ if(rb!=null){
+  if(!Number.isInteger(rb.budget_calcs)||rb.budget_calcs<3)throw Error('request.robustness.budget_calcs must be an integer >= 3');
+  if(!selected)report.robustness={status:'omitted',reason:'no_selected_xml'};
+  else if(reason)report.robustness={status:'omitted',reason:'generation_stopped: '+reason};
+  else{const r=robustnessReport({xml:path.resolve(projectRoot,selected.xml),request,out:path.join(dir,'robustness'),budgetCalcs:rb.budget_calcs,...(rb.mandatory_scenarios?{mandatoryScenarios:rb.mandatory_scenarios}:{}),stopFile:checkpoint?.stopFile??null});
+   report.robustness={status:r.status,stop_reason:r.stop_reason,overall:r.summary.overall,criteria:r.summary.criteria,stress_failed:r.summary.stress.failed,map_mods_to_avoid:r.summary.map_mods_to_avoid,missing_mandatory:r.summary.missing_mandatory,budget:r.budget,report:r.report};}
+ }
  atomicJson(path.join(dir,'report.json'),report);atomicJson(progressFile,{engine_used:control.used,steps:{},best_verified:report.best_verified,progress:null});return report;
 }

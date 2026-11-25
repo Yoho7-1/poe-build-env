@@ -31,7 +31,15 @@ test('robustness: real PoB scenarios, per-scenario criteria, unknown is not pass
   assert.equal(exposure.metrics.mana_sustain, null);
   assert.equal(exposure.criteria.find(c => c.code === 'mandatory_mana_sustained').status, 'unknown');
   assert.ok(exposure.vs_clean && exposure.verdict);
-  assert.notEqual(r.summary.criteria.mandatory_mana_sustained.status, 'pass');
+  // Map mods are stress scenarios by default: judged and reported, outside the mandatory summary.
+  assert.deepEqual(r.scenarios.map(s => s.role), ['mandatory', 'mandatory', 'stress']);
+  assert.equal(r.summary.stress.criteria.mandatory_mana_sustained.status, 'unknown');
+  assert.deepEqual(r.summary.missing_mandatory, []);
+  // Made mandatory explicitly, the same unknown keeps the requirement from passing.
+  const all = robustnessReport({ xml, budgetCalcs: 6, mapMods: ['exposure'], bossTiers: ['map_boss'], unbuffed: false, progression: false, mandatoryScenarios: 'all',
+    request: request({ mandatory: { mana_sustained: true } }) });
+  assert.notEqual(all.summary.criteria.mandatory_mana_sustained.status, 'pass');
+  assert.ok(all.scenarios.every(s => s.role === 'mandatory'));
   assert.ok(r.omitted.some(o => o.id === 'map_mod:no-such-mod' && o.reason === 'unknown_map_mod'));
   assert.ok(r.omitted.some(o => o.id === 'progression' && o.reason === 'single_stage'));
   assert.ok(fs.existsSync(path.join(out, 'report.json')));
@@ -48,4 +56,5 @@ test('robustness: calculation limit gives a partial report with omitted scenario
   // rare_dps was never calculated: the requirement is not checked, so the summary cannot pass.
   assert.equal(r.summary.criteria.minimum_rare_dps.status, 'not_checked');
   assert.notEqual(r.summary.overall, 'pass');
+  assert.deepEqual(r.summary.missing_mandatory, ['rare']);
 });

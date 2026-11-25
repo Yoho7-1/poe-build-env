@@ -22,10 +22,12 @@
 ## Незавершённое на момент передачи
 
 - Код заморожен после пакета 23 (8e965f5) ради обучения: до его итога `poe-db/scripts`, `poe-db/ui`, базы не менять.
-- Обучение: сессия model-training отключена пользователем; работу целиком ведёт фоновый `research/lab/mt/pipeline.sh` (ablate-all ~450 новых билдов → learn → baseline/candidate/evaluate) без участия сессий. Результат — в `research/lab/mt/pipeline.log` (строка `done` = конец; подробности evaluate — `research/lab/mt/evaluate.out`). Корпус 636 вариантов / 625 семей. Отчёт `progress/model-training.md` не написан — составить по pipeline.log; решение evaluate принимать только по политике, откат не делать.
-- S8: `node research/lab/designs/s8-e2e-20261125/run2.mjs` (лимит 1000, затем локальная доводка 100 без цен) ждёт lock в очереди; вывод `run2.log`, `stage1/`, `stage2/`. Прежние попытки — `attempt1..3`.
+- Обучение: сессия model-training отключена пользователем; работает фоновый `research/lab/mt/pipeline.sh` (ожидание ablate-all → resumable ablate-all → learn → baseline/candidate/evaluate). На проверке 26.11 абляции продолжают писать результаты; UI enabled, pending 0, active runs 0. Корпус 730 cards / 688 eligible / 676 families / 41 held-out. Активна исходная `b5b35fd34d122cc399252856`; новый вердикт пока неизвестен. `progress/model-training.md` содержит проверенный порядок и риски скрипта: ненулевые exit codes не останавливают следующие этапы, поэтому строка done не доказывает успех. Сверять *.out и evaluation report; отдельный accept только после accepted, с guard expected active, до правок кода. Без повторного обучения/evaluation ради результата и без отката.
+- S8 run2 завершился сбоем, не ждёт lock: stage1 exit 3221225794, пустые stdout/stderr, затем ENOENT stage1/report.json из-за слепого чтения. Причина завершения дочернего процесса не установлена. Новый долгий прогон не запущен. Диагноз и план пакета — `progress/s8-e2e.md`; артефакты — `research/lab/designs/s8-e2e-20261125/run2.log`, `stage1.stdout.json`, `stage1.stderr.log`.
 - Находки S8 (в навык `poe-build-design` ещё не внесены): `league` в запросе всегда отклоняется; `preferences.priority` только в локальном пути; с бюджетом и без цен rare все прототипы rejected `budget_not_verified` → фронт пуст, лидера брать из отклонённых только по бюджету; нет готового перехода «прототип → локальная доводка»; нужен авторасчёт лимита по числу прототипов и этапам.
 - Automation учебного UI enabled.
+
+26.11 пользователь попросил вынести ожидание в фон и экономить токены. Отдельный `research/lab/mt/watch.mjs` наблюдает существующий pipeline, пишет `watch-status.json`/`watch.log` и `result.md`; не запускает обучение или S8. Для accepted выполняет только штатный guard accept; для ошибки — needs_attention и сохранение freeze. Перед продолжением читать эти файлы и сверять active/processes. Документация исправлена; пакет исходных правок S8 пока не начат.
 
 ## План
 

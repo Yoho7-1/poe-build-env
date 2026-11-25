@@ -47,6 +47,7 @@ export const rules = Object.freeze({
   'meta.blocks_essence_fossil': r('wiki', REF('metamods'), '3.29', 'Essences and Chaotic resonators are refused on items with lock or tag-filter metamods; multimod does not block.'),
   'meta.multimod': r('wiki', REF('metamods'), '3.29', 'Can have up to 3 Crafted Modifiers raises the crafted limit to 3 including itself.'),
   'meta.recipes_330': r('official', PN, '3.30.0', 'Meta-crafting recipes are found in Nightmare Maps (no longer in Unique Maps).'),
+  'bench.metamod_slot': r('wiki', REF('bench_craft'), '3.29', 'A metamod (the multimod included) is a crafted mod: it takes a slot on its own side (the multimod is a suffix in the data) and counts toward the crafted limit.'),
   // ---- bench
   'bench.fixed_mod': r('data', 'crafting_bench_options.json', '3.30', 'A bench option adds its named crafted mod; class list, cost and family/slot rules apply; no item-level gate.'),
   'bench.one_crafted': r('wiki', REF('bench_craft'), '3.29', 'One crafted mod by default (metamods included).'),
@@ -93,6 +94,7 @@ export const rules = Object.freeze({
   'harvest.swap': r('wiki', REF('harvest_swap'), '3.29', 'Change a fire/cold/lightning resistance or damage mod into another element at the same tier; uniform among eligible sources; fractured/crafted/locked mods are not sources.'),
   'harvest.swap_cost_330': r('official', PN, '3.30.0', 'Swaps cost 300 Lifeforce of two different types (+1 Rancour for damage); the notes do not name the two types, so the caller states the cost.'),
   'harvest.no_strands': r('measured', REF('memory_strands'), '3.29', 'Harvest and fossils neither spend nor benefit from Memory Strands.'),
+  'harvest.remove_add_absent': r('model', REF('harvest_augment'), '3.29', 'The registry Harvest list holds tagged/likelihood/influence reforges, add-then-remove augments and swaps only; remove-X, remove-non-X-add-X and keep-side reforges are absent and no 3.30 note adds them, so routes using them are omitted.'),
   // ---- beasts
   'beast.no_yellow_330': r('official', PN, '3.30.0', 'Yellow beasts are no longer required by any recipe; flask recipes need any red beast. Remaining beast counts are not listed, so the named beast is charged and extra rare-beast requirements are dropped.'),
   'beast.imprint': r('wiki', REF('imprint'), '3.29', 'Craicic Croaker imprints a magic item (Fenumal Plagued Arachnid a rare Talisman); restoring is refused on fractured, split or derived items.'),
@@ -145,6 +147,10 @@ export const rules = Object.freeze({
     1: { 0: 41, 1: 59 }, 2: { 1: 67, 2: 33 }, 3: { 1: 39, 2: 52, 3: 10 }, 4: { 1: 11, 2: 59, 3: 31 }, 5: { 2: 43, 3: 57 }, 6: { 3: 100 } }),
   'recomb.330': r('official', PN, '3.30.0', 'Output item level is the selected base\'s; 1-3 pooled mods give fewer on average (unpublished); mods that cannot appear on the new base are not counted; corrupted items always refused.'),
   'lock.hinekora': r('wiki', REF('hinekora_lock'), '3.29', 'Hinekora\'s Lock makes the next currency outcome fixed and previewable per currency type; any modification removes foresight; bench/harvest/beasts/recombinator are not previewed.'),
+  // ---- route heuristics (routes.mjs): choose and order policies; not game rules
+  'route.policy_heuristic': r('model', 'engine heuristic', '3.30', 'A route is a policy of the engine (which craft to apply in which state); its result comes only from simulating the rules of its actions.'),
+  'route.fossil_pair_rank': r('model', 'engine heuristic', '3.30', 'Fossil pairs are ranked by the summed weight share of the target types in the fossil-weighted pool and kept only when the pair beats each of its fossils alone; the score is not a success chance.'),
+  'route.swap_cost_assumed': r('model', 'caller assumption', '3.30', 'Harvest swap routes exist only with a caller-stated Lifeforce cost (3.30 names no types).'),
 });
 
 export function rule(id) {

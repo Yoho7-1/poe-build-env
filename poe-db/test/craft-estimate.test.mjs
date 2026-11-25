@@ -60,6 +60,22 @@ test('policy comparison adds essence routes on identical settings and names no b
  const {fossilPolicies}=await import('../scripts/craft-estimate.mjs');assert(fossilPolicies(a,{limit:3}).every(x=>x.fossil));
  const ess=essencePolicies(a);assert(ess.some(e=>e.guarantees==='FireResistance'));
  const c=compareCraftPolicies(a,{episodes:5,max_steps:10,essences:1});
- assert.equal(c.routes.length,3);assert(c.routes.some(r=>r.policy==='fossil:Pristine Fossil'));assert(c.routes.every(r=>r.estimate.seed===1&&r.estimate.episodes===5));
+ // 3 legacy routes; after the craft-lab v2 routes are wired in (phase 2) more routes and an omitted list follow.
+ assert(c.routes.length>=3);
+ if('omitted' in c){assert(c.routes.some(r=>r.family==='harvest_reforge')&&c.routes.some(r=>r.family==='fossil_pair'));assert(c.omitted.some(o=>o.family==='harvest_remove_add'));}assert(c.routes.some(r=>r.policy==='fossil:Pristine Fossil'));assert(c.routes.every(r=>r.estimate.seed===1&&r.estimate.episodes===5));
  assert.equal(c.best,null);assert(c.routes.every(r=>['estimated','unknown','not_estimable'].includes(r.status)));
+});
+
+test('craft-lab v2 routes (harvest, fossil pairs) run through craftEstimate as custom policies and stay estimated/unknown',async()=>{
+ const {craftRoutes}=await import('../experiments/craft-lab/v2/routes.mjs');
+ const {rareAcquisition}=await import('../scripts/design-acquisition.mjs');
+ const a=rareAcquisition(['Rarity: RARE','T','Hubris Circlet','Item Level: 84','Implicits: 0','+107 to maximum Life','+39% to Fire Resistance'].join('\n'),{slot:'Helmet'});
+ const out=craftRoutes(loadCatalog(),a.craftsim_scenario,{harvest_tags:1,augments:1,fossil_pairs:1});
+ const picked=['harvest_reforge','harvest_augment','fossil_pair'].map(f=>out.routes.find(r=>r.family===f));
+ assert(picked.every(Boolean));
+ for(const r of picked){
+  const e=craftEstimate(a,{episodes:3,seed:1,max_steps:12,policy:r.policy});
+  assert.equal(e.policy,'custom');assert(['estimated','unknown'].includes(e.status));assert(['estimated','unknown'].includes(e.cost.class));
+  assert.deepEqual(e.never,['exact','within_budget']);assert.equal(e.simulation.outcomes.action_rejected,0,r.id);
+ }
 });

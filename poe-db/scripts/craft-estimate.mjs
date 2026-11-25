@@ -13,6 +13,7 @@ import {loadCatalog,currencyName} from '../experiments/craft-lab/v2/catalog.mjs'
 import {createSession,step,meets,validateCondition,model} from '../experiments/craft-lab/v2/session.mjs';
 import {normalizeAction} from '../experiments/craft-lab/v2/actions.mjs';
 import {rules} from '../experiments/craft-lab/v2/rules.mjs';
+import {craftRoutes} from '../experiments/craft-lab/v2/routes.mjs';
 
 let cached=null;const catalog=()=>cached??=loadCatalog();
 export const POLICIES=Object.freeze({
@@ -66,7 +67,8 @@ function toChaos(counts,prices){
 // craftEstimate(acquisition,{episodes,seed,policy,max_steps,prices})
 // prices: optional {quote(component)->prices-model quote, inconsistent_categories:Set} built from
 // a local priceContext; see priceAdapter().
-export function craftEstimate(acquisition,{episodes=40,seed=1,policy=null,max_steps=50,prices=null}={}){
+// target: optional craftsim target override (route bench finish); then bench crafts are simulated, not added at recipe cost.
+export function craftEstimate(acquisition,{episodes=40,seed=1,policy=null,max_steps=50,prices=null,target=null}={}){
  const pol=resolvePolicy(policy);
  const head={schema:SCHEMA,slot:acquisition?.slot??null,base:acquisition?.base??null,model:{...model},contract:null,policy:pol.id,policy_rules:pol.rules,seed,episodes,max_steps,game_validated:false};
  const bad=reason=>({...head,status:'not_estimable',reason,success_rate:null,cost:{class:'unknown',reason}});
@@ -79,7 +81,8 @@ export function craftEstimate(acquisition,{episodes=40,seed=1,policy=null,max_st
  if(episodes*max_steps>LIMITS.total_steps)throw Error(`episodes*max_steps must be <= ${LIMITS.total_steps}`);
  const cat=catalog();head.contract=cat.contract;
  for(const r of pol.rules){if(r.when!==undefined)validateCondition(cat,r.when);if(r.action!==undefined)normalizeAction(r.action);}
- const {seed:_s,...start}=sc;
+ const {seed:_s,...start0}=sc,start=target?{...start0,target}:start0;
+ if(target)validateCondition(catalog(),target);
  const outcomes={success:0,step_limit:0,policy_stopped:0,no_rule:0,action_rejected:0,budget_exhausted:0,destroyed:0,unique_outcome:0};
  const episodesOut=[],used=new Set(),rejected=new Map();
  for(let i=0;i<episodes;i++){
@@ -104,7 +107,7 @@ export function craftEstimate(acquisition,{episodes=40,seed=1,policy=null,max_st
  const wins=episodesOut.filter(e=>e.outcome==='success');
  const ruleRows=[...used].sort().map(id=>({id,confidence:rules[id]?.conf??'unregistered',patch:rules[id]?.patch??null}));
  const byConf={};for(const r of ruleRows)byConf[r.confidence]=(byConf[r.confidence]??0)+1;
- const bench=benchCosts(cat,acquisition);
+ const bench=target?{rows:[],total:{},complete:true,note:'bench crafts simulated by the route'}:benchCosts(cat,acquisition);
  const simulation={outcomes,success_rate:outcomes.success/episodes,wilson_95:wilson(outcomes.success,episodes),
   steps:spread(episodesOut.map(e=>({steps:e.steps})),['steps']).steps,
   spent_all_attempts:spread(episodesOut.map(e=>e.spent),names),total_spent:total,
@@ -184,13 +187,17 @@ export function fossilPolicies(acquisition,{limit=1}={}){
 
 // Same scenario, same seed and episode count for every candidate route. A best route is named only
 // when every candidate has a Chaos value from local exact quotes; otherwise units are not comparable.
-export function compareCraftPolicies(acquisition,{episodes=40,seed=1,max_steps=50,prices=null,essences=2,fossils=1}={}){
- const candidates=[{id:'alch_chaos',rules:null},...essencePolicies(acquisition,{limit:essences}),...fossilPolicies(acquisition,{limit:fossils})];
- const rows=candidates.map(c=>{let est;try{est=craftEstimate(acquisition,{episodes,seed,max_steps,prices,policy:c.rules??'alch_chaos'});}catch(e){est={status:'not_estimable',reason:'error: '+e.message,cost:{class:'unknown'}};}
-  return {policy:c.id,guarantees:c.guarantees??null,status:est.status,success_rate:est.success_rate??null,chaos:est.cost?.chaos?.chaos??null,per_success:est.cost?.per_success_with_bench??null,low_sample:est.cost?.low_sample??null,estimate:est};});
+export function compareCraftPolicies(acquisition,{episodes=40,seed=1,max_steps=50,prices=null,essences=2,fossils=1,routes={harvest_tags:1,augments:1,fossil_pairs:1},assume=null}={}){
+ // Craft-lab v2 routes: Harvest reforge/augment/(swap with assume), fossil pairs, bench finish with multimod.
+ let extra={routes:[],omitted:[]};
+ if(routes&&acquisition?.craftsim_scenario?.target?.all?.length){try{extra=craftRoutes(catalog(),acquisition.craftsim_scenario,{...routes,assume,bench:(acquisition.operations??[]).filter(o=>o.op==='bench_craft').map(o=>o.mod)});}catch(e){extra={routes:[],omitted:[{family:'routes',status:'omitted',reason:'error: '+e.message}]};}}
+ const candidates=[{id:'alch_chaos',rules:null},...essencePolicies(acquisition,{limit:essences}),...fossilPolicies(acquisition,{limit:fossils}),
+  ...extra.routes.map(r=>({id:r.id,family:r.family,rules:r.policy,target:r.target??null,route_confidence:r.confidence,assumptions:r.assumptions}))];
+ const rows=candidates.map(c=>{let est;try{est=craftEstimate(acquisition,{episodes,seed,max_steps,prices,policy:c.rules??'alch_chaos',target:c.target??null});}catch(e){est={status:'not_estimable',reason:'error: '+e.message,cost:{class:'unknown'}};}
+  return {policy:c.id,family:c.family??null,route_confidence:c.route_confidence??null,assumptions:c.assumptions??[],guarantees:c.guarantees??null,status:est.status,success_rate:est.success_rate??null,chaos:est.cost?.chaos?.chaos??null,per_success:est.cost?.per_success_with_bench??null,low_sample:est.cost?.low_sample??null,estimate:est};});
  const priced=rows.filter(r=>r.status==='estimated'&&Number.isFinite(r.chaos));
  const comparable=priced.length===rows.filter(r=>r.status==='estimated').length&&priced.length>0;
  const best=comparable?priced.sort((a,b)=>a.chaos-b.chaos)[0].policy:null;
  return {schema:'poe-craft-policy-comparison/1',episodes,seed,max_steps,best,reason:best?null:'units_not_comparable_or_no_success',
-  note:'Same scenario, seed and episodes per route; estimated class only, never a quote',routes:rows};
+  note:'Same scenario, seed and episodes per route; estimated class only, never a quote',routes:rows,omitted:extra.omitted};
 }

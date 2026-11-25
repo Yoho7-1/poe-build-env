@@ -66,7 +66,7 @@ export function bench(ctx) {
   requireThat(name === 'add_explicit_mod', `Unimplemented bench action: ${name}`);
   ctx.used.push('bench.fixed_mod', 'bench.one_crafted');
   const mod = catalog.mods.get(value); requireThat(mod && ['prefix', 'suffix'].includes(mod.generation_type), 'Invalid bench modifier');
-  if (/CannotChange|CannotRoll|MultipleCrafted/.test(mod.id)) ctx.used.push('meta.recipes_330', /One|Two/.test(mod.id) ? 'meta.counted_lock_330' : 'meta.full_lock_cost_330');
+  if (/CannotChange|CannotRoll|MultipleCrafted/.test(mod.id)) ctx.used.push('meta.recipes_330', 'bench.metamod_slot', /MultipleCrafted/.test(mod.id) ? 'meta.multimod' : /One|Two/.test(mod.id) ? 'meta.counted_lock_330' : /CannotRoll/.test(mod.id) ? 'meta.tag_filters' : 'meta.full_lock_cost_330');
   requireThat(item.mods.filter(roll => roll.kind === 'crafted').length < meta(catalog, item).crafted_limit, 'Crafted modifier limit reached; remove existing crafts first');
   requireThat(!item.mods.some(roll => definition(catalog, roll).groups.some(group => mod.groups.includes(group))), 'Bench modifier conflicts with an existing group');
   const restrictions = meta(catalog, item);

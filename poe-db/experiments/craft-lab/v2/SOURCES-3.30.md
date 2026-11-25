@@ -37,6 +37,10 @@
 | coe | Только код Craft of Exile |
 | model | Явное допущение движка |
 
+## Маршруты (routes.mjs)
+
+Маршруты не добавляют игровых правил, они только выбирают действия. Использованные факты: Harvest-крафты и цены (`harvest.tagged_reforge`, `harvest.tagged_cost`, `harvest.augment` — wiki 3.29, реестр `harvest_reforge`/`harvest_augment`), свапы (`harvest.swap`, стоимость 3.30 `harvest.swap_cost_330` — official, но типы Lifeforce не названы, поэтому маршрут только с `assume`: `route.swap_cost_assumed`), сложение весов фоссилов и приоритет нулевого веса (`fossil.stacking` — wiki, реестр `fossils.block_wins`), multimod и слот метамода (`meta.multimod`, `bench.metamod_slot` — wiki, реестр `metamods`/`bench_craft`; multimod — суффикс по данным RePoE 3.30.0.4). Отсутствие remove/add-крафтов (`harvest.remove_add_absent`, model): в списке Harvest реестра их нет, и заметки 3.30 их не добавляют. Ранжирование пар фоссилов и выбор тегов — эвристики (`route.policy_heuristic`, `route.fossil_pair_rank`).
+
 ## Независимые сверки
 
 - Leather Belt (magic, ilvl 86 и 100): 141 мод, сумма весов префиксов 51 550 и суффиксов 67 000. Совпадает с таблицей PoEDB, которую цитирует `magic_orbs.poedb_belt_weights`.

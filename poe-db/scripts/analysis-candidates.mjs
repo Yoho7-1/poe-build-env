@@ -207,19 +207,31 @@ function withPriceDb(fn) {
   try { db = referenceDb(undefined, { readOnly: true }); } catch (e) { return fn(null, e.message); }
   try { return fn(db, null); } finally { db.close(); }
 }
-// Price rows of one name; the local snapshot is read-only during a process, so lookups are memoized
-// (the database file's mtime is part of the key, so a refreshed snapshot is read again).
-const priceRowCache = new Map();
+// Price rows of one name (only `variant` is read by choosePriceRow). The local snapshot is read-only
+// during a process: one read of the latest snapshots per platform builds a name index with SQLite NOCASE
+// folding (ASCII only) and the first 100 rows in priceQuery order, instead of one full scan of prices
+// per name (p.name=? COLLATE NOCASE cannot use the BINARY name index). The database file's mtime is
+// part of the key, so a refreshed snapshot is read again.
+const nocase = s => String(s).replace(/[A-Z]/g, c => c.toLowerCase());
+let priceIndexCache = null;
+function priceIndex(db, stamp, platform = 'pc') {
+  if (priceIndexCache?.stamp === stamp && priceIndexCache.platform === platform) return priceIndexCache.byName;
+  const latest = db.prepare('SELECT s.id FROM price_snapshots s WHERE s.platform=? AND s.id=(SELECT latest.id FROM price_snapshots latest WHERE latest.platform=s.platform AND latest.league=s.league AND latest.category=s.category ORDER BY julianday(latest.observed_at) DESC,latest.rowid DESC LIMIT 1)').all(platform).map(r => r.id);
+  const byName = new Map();
+  if (latest.length) for (const r of db.prepare(`SELECT p.name,p.variant_json FROM prices p JOIN price_snapshots s ON s.id=p.snapshot_id WHERE s.id IN (${latest.map(() => '?').join(',')}) ORDER BY julianday(s.observed_at) DESC,s.rowid DESC,p.ordinal`).all(...latest)) {
+    const k = nocase(r.name); let list = byName.get(k); if (!list) byName.set(k, list = []);
+    if (list.length < 100) list.push(r.variant_json);
+  }
+  priceIndexCache = { stamp, platform, byName };
+  return byName;
+}
 function priceRows(db, name) {
   if (!db) return { rows: [], error: 'price_db_unavailable' };
+  if (!name) return { rows: [], error: 'Price item name required' };
   let stamp = 'unknown'; try { stamp = String(fs.statSync(path.join(dbRoot, 'data/workbench-3.30.sqlite')).mtimeMs); } catch {}
-  const key = stamp + '|' + name;
-  if (priceRowCache.has(key)) return structuredClone(priceRowCache.get(key));
-  let out;
-  try { out = { rows: priceQuery('get', name, db, { platform: 'pc', limit: 100, history: false }).results, error: null }; }
+  let index; try { index = priceIndex(db, stamp); } catch (e) { return { rows: [], error: e.message }; }
+  try { return { rows: (index.get(nocase(name)) ?? []).map(json => ({ variant: JSON.parse(json) })), error: null }; }
   catch (e) { return { rows: [], error: e.message }; }
-  if (priceRowCache.size > 5000) priceRowCache.clear();
-  priceRowCache.set(key, structuredClone(out)); return out;
 }
 
 // A support-only group feeds the active skill an item grants in the same slot (e.g. Death Aura from Death's Oath):

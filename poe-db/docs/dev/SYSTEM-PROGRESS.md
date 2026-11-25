@@ -32,8 +32,12 @@
 20. Сравнение S7 и joint search по умолчанию; S4 adaptive (opt-in, не доказан); маршруты крафта S3: Harvest reforge/augment/swap (assume), пары fossil, bench-финиш с multimod (сессия s3-craft-routes). Сравнение S7 равного лимита (joint search on/off, 8 задач): improved без регрессий, только по boss DPS; `corpus discover --tags` и повторы сетевых ошибок (сессия training-sources).
 21. Холодный путь пула ходов: поиск цен и renderRoll — первый пул 35.9 → 0.85 с, локальный поиск на 40 расчётах 40.4 → 6.5 с при идентичном выводе (сессия search-speed); S6 partial_flasks.
 22. quote-requests: market_reference из снимка poe.ninja (unique, gem, cluster) и quote-draft.json (availability market_snapshot, ledger оставляет unknown до подтверждения пользователем).
+23. S8-находки: остановка по лимиту больше не теряет оценённые прототипы (частичный отчёт с метриками и фронтом, задачи и novelty не стартуют без запаса лимита); corpus seed падал на config.customMods (теперь пустое значение очищает блоки custom mods).
 
 ## Найденные и исправленные ошибки (для контроля)
+
+- generate при calculation_limit выбрасывал все оценённые прототипы; novelty тратил расчёты вне бюджета задач и обрывал прогон (пакет 23).
+- Все corpus-seed прототипы падали: config.customMods не опция PoB 2.68 после перехода на customModsList (с пакета 1–11, пакет 23).
 
 - Распределение поиска при малом лимите всегда выбирало downgrade и повторяло ход (пакет 11).
 - Отсев неразобранных модов считал зачарование автоматических фласок (пакет 14, исправлено в том же пакете).

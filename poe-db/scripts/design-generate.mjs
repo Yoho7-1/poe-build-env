@@ -852,6 +852,9 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
     save:used=>journal?.chargeEngine(used)});
   const progress = journal?.progress ?? {};
   journal?.chargeEngine(control.used);
+  // Evaluated architectures are kept outside the controlled block so a limit/stop keeps them in the partial report.
+  const results = [];
+  const headroom = () => budgetCalcs - control.used;
   try { return withCalculationControl(control, () => {
   atomicJson(path.join(dir, 'request.json'), request);
   // 1. candidates (code), theme filter (relaxed when fewer than `limit` meet every requested theme)
@@ -892,7 +895,6 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
   for (let i = 0; chosen.length < limit && perAsc.some(l => l.length > i); i++) for (const l of perAsc) if (l[i] && chosen.length < limit) chosen.push(l[i]);
   // 3. architectures. WP11 coverage: jobs in round-robin order over ascendancies; each job gets a share of what is
   // left, weighted by its kind (a scratch prototype probes ~4x more than a seed), so every chosen row is evaluated.
-  const results = [];
   // Corpus cards are read once (norms, seeds, mana candidates).
   const cards = seedCards() ?? (() => { try { return readCards(); } catch { return null; } })();
   // Confirmed WP7 principles as priors (read-only ledger; an inactive or missing record switches its rule off).
@@ -915,7 +917,12 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
       results.push(saved.status === 'done' ? structuredClone(saved.value) : {id:job.row.id+(job.kind==='seed'?'--seed':''),status:'not_evaluated',reason:'interrupted_architecture; reserved calculations retained'});
       continue;
     }
-    const share = budget.sub(Math.max(JOB_MIN_CALCS[job.kind] ?? 0, budget.left() * job.weight / weightLeft));
+    if (headroom() < Math.max(8, JOB_MIN_CALCS[job.kind] ?? 0) + reserveFinal - finalBudget.used) {
+      weightLeft -= job.weight;
+      results.push({ id: job.row.id + (job.kind === 'seed' ? '--seed' : ''), status: 'not_evaluated', reason: 'calculation limit: not started, remaining engine headroom reserved for finished prototypes' });
+      continue;
+    }
+    const share = budget.sub(Math.max(JOB_MIN_CALCS[job.kind] ?? 0, Math.min(budget.left() * job.weight / weightLeft, headroom() - (reserveFinal - finalBudget.used) - 4)));
     weightLeft -= job.weight;
     const { row, candidate } = job;
     const evaluate = () => {
@@ -954,6 +961,7 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
     try { corpus = loadNoveltyCorpus().cards; } catch { corpus = null; }
     for (const r of results.filter(x => x.xml && x.metrics)) {
       journal?.boundary();
+      if (headroom() - (reserveFinal - finalBudget.used) < 4) { r.novelty = { omitted: 'calculation limit' }; continue; }
       try {
         const card = buildCard({ file: path.join(projectRoot, r.xml), scenario: 'sustained' });
         const s = noveltyScore(card, corpus ?? [], { top: 3 });
@@ -1111,9 +1119,13 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
       verified.push({xml:path.relative(projectRoot,xmlFile),state_file:path.relative(projectRoot,stateFile),key:state.key,calculation_id:state.calculation_id,status:'verified_export',budget_status:'unconfirmed'});
     }
     journal?.flush();
-    const report={analysis:'design_generate',status:'partial',reason:error.message,run:runId,screen:[],request,prototypes:verified,best_verified:journal?.state.best_verified??[],front:[],omitted:['unfinished architecture','remaining search','final monetary selection'],calculations:{used:control.used,budget:budgetCalcs},...(robustness?{robustness:{status:'omitted',reason:'generation_stopped: '+error.message}}:{}),timing_s:round((Date.now()-started)/1000)};
+    const evaluated=results.filter(r=>r.metrics||r.status==='not_evaluated'||r.status==='error').map(r=>({id:r.id,status:r.status,reason:r.reason??r.error??null,failures:r.failures??[],metrics:r.metrics??null,xml:r.xml??null,budget_share:r.budget_share??null,joint_search:r.joint_search??null}));
+    const passedPartial=evaluated.filter(r=>r.status==='passed'&&r.metrics).map(r=>({id:r.id,...r.metrics}));
+    const frontPartial=passedPartial.length?B.paretoFront(passedPartial,B.DEFAULT_OBJECTIVES).front.map(r=>r.id):[];
+    const report={analysis:'design_generate',status:'partial',reason:error.message,run:runId,screen:[],request,prototypes:evaluated.length?evaluated:verified,verified_exports:verified,front_partial:frontPartial,best_verified:journal?.state.best_verified??[],front:[],omitted:['unfinished architecture','remaining search','final monetary selection'],calculations:{used:control.used,budget:budgetCalcs},...(robustness?{robustness:{status:'omitted',reason:'generation_stopped: '+error.message}}:{}),timing_s:round((Date.now()-started)/1000)};
     atomicJson(path.join(dir,'report.json'),report);
-    fs.writeFileSync(path.join(dir,'report.md'),'# Partial generation\n\nStopped: '+error.message+'\nVerified exports: '+verified.length+'\nBudget remains unconfirmed.\n');
+    const fmt=v=>v==null?'-':Math.round(v).toLocaleString('en-US');
+    fs.writeFileSync(path.join(dir,'report.md'),'# Partial generation\n\nStopped: '+error.message+' ('+control.used+'/'+budgetCalcs+' calculations). Monetary budget, robustness and final checks were not run; numbers are conditional PoB calculations.\n\nVerified exports: '+verified.length+'. Front over passed prototypes (partial): '+(frontPartial.join(', ')||'none')+'\n\n| Prototype | Status | Boss DPS | EHP | Weakest max hit | Mana /s | Failures or reason |\n|---|---|---:|---:|---:|---:|---|\n'+evaluated.map(r=>`| ${r.id} | ${r.status} | ${fmt(r.metrics?.boss_dps)} | ${fmt(r.metrics?.ehp)} | ${fmt(r.metrics?.weakest_max_hit)} | ${r.metrics?.mana_sustain??'-'} | ${(r.failures.map(f=>f.code).join(', ')||r.reason||'').slice(0,120)} |`).join('\n')+'\n','utf8');
     return report;
   }
 }

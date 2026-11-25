@@ -122,3 +122,11 @@ test('host failures fall back to one process per calculation, with a warning; a 
   assert.ok(poolStats.warnings.length >= warnings + 4);
   for (const f of [ok, lua, broken, crash, hang]) for (const h of listHosts({ contract: f.contract })) if (h.state !== 'dead') fs.writeFileSync(path.join(h.dir, 'stop'), '');
 });
+test('config.customMods empty clears custom modifiers (corpus seeds); other values are rejected', () => {
+  const input = fs.readFileSync(path.join(dbRoot, 'fixtures/fireball-control.xml'));
+  const clear = runPob({ input, scenario: 'sustained', changes: { config: { customMods: '' } } });
+  assert.ok(clear.output);
+  const added = runPob({ input, scenario: 'sustained', changes: { config: { customMods: '' }, custom_mods: '10% more Spell Damage' } });
+  assert.ok((added.output.CombinedDPS ?? added.output.TotalDPS) > (clear.output.CombinedDPS ?? clear.output.TotalDPS));
+  assert.throws(() => runPob({ input, scenario: 'sustained', changes: { config: { customMods: 'x' } } }), /only accepts an empty string/);
+});

@@ -71,14 +71,23 @@ if request.tree then edit.tree(request.tree, editReport) end
 if request.jewels then edit.jewels(request.jewels, editReport) end
 if request.skills then edit.skills(request.skills, editReport) end
 if request.config then for key,value in pairs(request.config) do
-  assert(build.configTab.varControls[key], 'Unknown configuration option: ' .. key)
-  build.configTab.input[key] = value
-  -- Some apply functions read the drop-down selection (enemyIsBoss for boss presets, multiplierMapModTier for map
-  -- mods) instead of the input value; keep the control in sync so a scripted value matches what the GUI would do.
-  local control = build.configTab.varControls[key]
-  if control._className == 'DropDownControl' then
-    control:SelByValue(value, 'val')
-    assert(control.list[control.selIndex] and control.list[control.selIndex].val == value, 'Unknown value for configuration option ' .. key .. ': ' .. tostring(value))
+  if key == 'customMods' then
+    -- Custom modifiers live in the active config set's customModsList blocks (no varControl). An empty string clears
+    -- them (corpus seeds run without the author's custom mods); any other value is rejected: use custom_mods to add.
+    assert(value == '', 'config.customMods only accepts an empty string (clear); use custom_mods to add modifiers')
+    local configSet = build.configTab.configSets[build.configTab.activeConfigSetId]
+    for _, block in ipairs(configSet.customModsList or {}) do block.enabled = false end
+    build.configTab.input.customMods = ''
+  else
+    assert(build.configTab.varControls[key], 'Unknown configuration option: ' .. key)
+    build.configTab.input[key] = value
+    -- Some apply functions read the drop-down selection (enemyIsBoss for boss presets, multiplierMapModTier for map
+    -- mods) instead of the input value; keep the control in sync so a scripted value matches what the GUI would do.
+    local control = build.configTab.varControls[key]
+    if control._className == 'DropDownControl' then
+      control:SelByValue(value, 'val')
+      assert(control.list[control.selIndex] and control.list[control.selIndex].val == value, 'Unknown value for configuration option ' .. key .. ': ' .. tostring(value))
+    end
   end
 end end
 if request.custom_mods then

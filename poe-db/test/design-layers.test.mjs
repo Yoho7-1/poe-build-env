@@ -66,9 +66,9 @@ test('an unresolved mana deficit becomes an explicit condition', () => {
   assert.match(manaCondition(-48, 0).detail, /no generator repair was run/);
 });
 
-test('mana deficit is flagged on every non-minion prototype', () => {
+test('mana deficit is flagged on every prototype including minions', () => {
   assert.ok(prototypeFlags({ mana_sustain: -48 }).some(f => f.startsWith('mana_deficit:')));
-  assert.equal(prototypeFlags({ mana_sustain: -48, minion: true }).some(f => f.startsWith('mana_deficit:')), false);
+  assert.equal(prototypeFlags({ mana_sustain: -48, minion: true }).some(f => f.startsWith('mana_deficit:')), true);
   assert.equal(prototypeFlags({ mana_sustain: 12 }).length, 0);
 });
 

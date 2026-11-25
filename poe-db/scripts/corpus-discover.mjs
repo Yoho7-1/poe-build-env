@@ -43,22 +43,38 @@ export function linkLine(card) {
 export const POE1_CLASSES = ['duelist', 'marauder', 'ranger', 'scion', 'shadow', 'templar', 'witch'];
 // views: 'latest' and/or 'popular' (both are the site's own feed views); classes: class page slugs (the overall feed
 // is shorter than the sum of class pages). Each (view, page) feed is paged until a page has no wanted cards.
-export async function discoverPoebuilds({ league = 'covens', version = '3.30', maxPages = 20, out = null, delayMs = 1500, fetchSource = null, minimumAgeMs = 3600000, views = ['latest'], classes = [], untagged = false } = {}) {
+export async function discoverPoebuilds({ league = 'covens', version = '3.30', maxPages = 20, out = null, delayMs = 1500, fetchSource = null, minimumAgeMs = 3600000, views = ['latest'], classes = [], untagged = false, stopped=()=>false } = {}) {
   const fetcher = fetchSource ?? (await import('./source-cache.mjs')).cachedSource;
   const cards = new Map();
   let pages = 0;
+  let apiUnavailable=false;
   const feeds = [];
   for (const view of views) for (const cls of classes.length ? classes : [null]) {
     let after = null, n = 0, stop = 'max_pages', found_new = 0;
-    while (n < maxPages) {
+    while (n < maxPages && !stopped()) {
       if (pages && delayMs) await new Promise(r => setTimeout(r, Math.max(1500, delayMs)));
       const q = new URLSearchParams({ view, path: `/poe1${cls ? `/${cls}` : ''}?league=${league}` });
       if (after) q.set('after', after);
-      const data = await fetcher(`${site}/api/builds?${q}`, { minimumAgeMs });
+      let data;
+      try {
+        if(apiUnavailable)throw new Error('feed API unavailable');
+        data=await fetcher(`${site}/api/builds?${q}`, { minimumAgeMs });
+      }
+      catch(e){
+        apiUnavailable=true;
+        try{
+          const listing=await fetcher(`${site}/poe1${cls?'/'+cls:''}?league=${encodeURIComponent(league)}`,{minimumAgeMs});
+          for(const c of parseFeedHtml(Buffer.from(listing.bytes).toString('utf8'),{version,untagged}))if(!cards.has(c.id)){cards.set(c.id,c);found_new++;}
+          pages++;n++;stop='public_listing_fallback';
+        }catch(fallbackError){stop='fetch_error: '+e.message+'; listing: '+fallbackError.message;}
+        break;
+      }
       const page = JSON.parse(Buffer.from(data.bytes).toString('utf8'));
       pages++; n++;
       const found = parseFeedHtml(page.html, { version, untagged });
       for (const c of found) if (!cards.has(c.id)) { cards.set(c.id, c); found_new++; }
+      const checkpoint=out??defaultDiscoverDirectory(version);fs.mkdirSync(checkpoint,{recursive:true});
+      fs.writeFileSync(path.join(checkpoint,'progress.json'),JSON.stringify({version,league,pages,cards:[...cards.values()]}));
       if (!found.length) { stop = 'no_cards_of_version'; break; }
       if (!page.hasMore || !page.lastId) { stop = 'feed_end'; break; }
       after = page.lastId;

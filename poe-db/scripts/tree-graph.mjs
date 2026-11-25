@@ -466,3 +466,4 @@ export function treeCommand(args) {
 
 // Building blocks for incremental allocation (design generator): roots, 0-1 BFS distances and one shortest connection.
 export { rootsFor, distances, connectOne };
+export function allocationRoutes(t,roots,allocated){const {dist,parent}=search(t,roots,allocated);return {dist,path:target=>pathTo(t,parent,target).filter(id=>!allocated.has(id)&&!['class_start','ascendancy_start'].includes(t.nodes.get(id)?.type))};}

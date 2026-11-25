@@ -8,9 +8,9 @@ import { parentPort } from 'node:worker_threads';
 import { readJson, atomicJson } from './workspace.mjs';
 import { runPob } from './pob.mjs';
 
-parentPort.on('message', async ({ id, file, scenario, changesFile, outFile, errFile, full }) => {
+parentPort.on('message', async ({ id, file, scenario, changesFile, outFile, errFile, full, timeout }) => {
   try {
-    const result = runPob({ input: fs.readFileSync(path.resolve(file)), scenario: scenario ?? 'imported', changes: readJson(path.resolve(changesFile)), saveXml: null, full: !!full, migrate: false });
+    const result = runPob({ input: fs.readFileSync(path.resolve(file)), scenario: scenario ?? 'imported', changes: readJson(path.resolve(changesFile)), saveXml: null, full: !!full, migrate: false, ...(timeout == null ? {} : {timeout}) });
     atomicJson(path.resolve(outFile), result);
   } catch (error) {
     const { errorCode } = await import('./agent.mjs');

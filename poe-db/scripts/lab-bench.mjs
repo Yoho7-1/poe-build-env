@@ -4,6 +4,7 @@
 // exactly these components, so it cannot leak into the prediction. Predictions are frozen once scored. The agent is
 // compared with deterministic baselines; improvement means beating them on unseen builds, not a bigger ledger.
 import path from 'node:path';
+import { selectedModel } from './model-order.mjs';
 import { createHash } from 'node:crypto';
 import { flags, readJson } from './workspace.mjs';
 import { createRecord, mutateRecord, getRecord, loadLedger, defaultLedger } from './lab.mjs';
@@ -40,7 +41,11 @@ export const baselines = {
 // Empirical baseline: tier frequencies learned from corpus ablations (quality-filtered), trained without the benchmarked build.
 // in_training: whether the benchmarked build was among the training rows before its exclusion (false = held out by the
 // quality filter or outside the corpus; true = only its own ablation was dropped, the build is a corpus training build).
-export function empiricalBaseline(excludeSha, rowsLoader = qualityAblationRows) {
+export function empiricalBaseline(excludeSha, rowsLoader = qualityAblationRows, version = rowsLoader === qualityAblationRows ? selectedModel() : null) {
+  if(version){
+    if(excludeSha && version.training_hashes.includes(excludeSha)) throw new Error('Frozen model overlaps benchmark build; choose independent held-out data');
+    return {fn:c=>predictTier(version.model,c).tier,trained_on:{model_id:version.id,dataset_sha256:version.dataset_sha256,builds:version.model.builds,components:version.model.rows,excluded_input_sha256:excludeSha,in_training:false}};
+  }
   const all = rowsLoader({});
   const rows = excludeSha ? all.filter(r => r.build !== excludeSha) : all;
   if (!rows.length) return null;

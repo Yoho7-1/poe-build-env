@@ -1,4 +1,13 @@
 import test from 'node:test';
+
+test('similar build policy keeps distinct XML variants and removes only exact duplicates',()=>{
+ const make=(file,sha,level)=>({identity:{file,pob_sha256:sha,level},features:{ascendancy:'Slayer'},signature:'same-family'});
+ const cards=[make('a.xml','hash-a',95),make('b.xml','hash-b',95),make('c.xml','hash-a',96)];
+ const relaxed=qualityFilter(cards,{allowSimilar:true});
+ assert.equal(relaxed.kept,2);assert.ok(relaxed.keep.has('b'));assert.ok(relaxed.keep.has('c'));
+ assert.match(relaxed.excluded[0].reasons[0],/duplicate XML/);
+ assert.equal(qualityFilter(cards).kept,1);
+});
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';

@@ -1,0 +1,223 @@
+// S6 first slice: bounded robustness / progression check of an already finished design XML.
+// Every number comes from existing modules (pob runPob, analysis-encounter, analysis-progression, design-metrics,
+// design-state, mechanic-validate); this module only plans scenarios, bounds the calculation count through
+// calculation-control and applies the request criteria of design-blueprint per scenario. PoB numbers are
+// conditional calculations, not game tests. Unknown never passes a mandatory criterion.
+import fs from 'node:fs';
+import path from 'node:path';
+import { projectRoot, flags, readJson, atomicJson } from './workspace.mjs';
+import { runPob } from './pob.mjs';
+import { analyzeEncounter, sweepVerdict } from './analysis-encounter.mjs';
+import { analyzeProgression } from './analysis-progression.mjs';
+import { loadEnemyDb, bandOfTier } from './enemy-db.mjs';
+import { summarise } from './design-metrics.mjs';
+import * as B from './design-blueprint.mjs';
+import { calculationControl, withCalculationControl } from './calculation-control.mjs';
+import { calculatedState, verifyStateExport } from './design-state.mjs';
+import { validatePrototype, specFromInspect } from './mechanic-validate.mjs';
+import { inspectBuild } from './pob.mjs';
+import { readBuild } from './analysis-candidates.mjs';
+import { loadGems } from './design-generate.mjs';
+import { defaultConcurrency } from './analysis-engine.mjs';
+
+export const ROBUSTNESS_SCHEMA = 'poe-design-robustness/1';
+// Bounded default set of common dangerous map mods that PoB models (pob_map_affix / translated).
+// Thorns, ground effects and on-death effects are not modelled by PoB and are listed separately.
+export const DEFAULT_MAP_MODS = ['deadliness', 'exposure', 'elemental-weakness', 'vulnerability', 'smothering', 'stasis', 'profane', 'resistant'];
+export const DEFAULT_BOSS_TIERS = ['map_boss', 'pinnacle', 'uber'];
+export const NOT_CHECKED = [
+  { aspect: 'on_kill_absent', reason: 'sustained scenario already disables Killed Recently and Onslaught; other on-kill sources are not enumerated' },
+  { aspect: 'flask_uptime', reason: 'flask and charge uptime are inherited from the XML configuration; no flask-limited scenario in this slice' },
+  { aspect: 'burst_vs_sustained', reason: 'only the sustained and unbuffed scenarios are calculated; burst is the imported peak configuration and is not compared' },
+  { aspect: 'acquisition_order', reason: 'order of item purchases between stages is not derived; only stages saved in the XML are checked' },
+  { aspect: 'thorns_ground_on_death', reason: 'reflect, ground degen and on-death effects are outside PoB; see build_checks per scenario' }
+];
+const disclaimer = 'Bounded PoB robustness check of one XML against modelled enemies: conditional calculations, not game tests. Unknown metrics never pass a mandatory criterion.';
+
+const num = v => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const rel = p => path.relative(projectRoot, path.resolve(p)).split(path.sep).join('/');
+// The same typing design-generate applies to final groups before counting buttons.
+const typedGroups = (groups, gems) => { const byName = new Map([...gems.values()].filter(g => !g.is_support).map(g => [g.name, g]));
+  return groups.filter(g => g.enabled && !g.source).map(g => ({ ...g, gems: g.gems.filter(x => x.enabled).map(x => ({ ...x, types: byName.get(x.name)?.types ?? null, role: /Curse/i.test(g.label ?? '') ? 'enabler_auto' : null })) })); };
+
+// Request criteria this module can judge; codes match B.hardFilters.
+export function requestCriteria(request) {
+  const out = [];
+  if (request.buttons?.max != null) out.push('buttons_limit');
+  for (const [k, v] of Object.entries(request.minimum_requirements ?? {})) if (v != null) out.push('minimum_' + k);
+  if (request.mandatory?.mana_sustained) out.push('mandatory_mana_sustained');
+  if (request.mandatory?.resistances_capped) out.push(...['fire', 'cold', 'lightning'].map(t => 'mandatory_resistance_' + t));
+  return out;
+}
+
+// Metrics of one scenario: the baseline summary with every enemy- or mod-dependent value taken from the scenario row.
+// Player-side values the encounter row does not report (mana sustain) are carried only when the scenario changes
+// nothing on the player; otherwise they become null (unknown).
+export function scenarioMetrics(base, row, { kind, playerChanged }) {
+  const d = row.defence, dmg = row.damage;
+  const res = [d.resists?.fire, d.resists?.cold, d.resists?.lightning].map(num);
+  const hits = Object.values(d.max_hit ?? {}).filter(v => v != null);
+  return { ...base, dps: dmg.best_dps ?? null, boss_dps: kind === 'boss' ? dmg.best_dps ?? null : null, rare_dps: kind === 'rare' ? dmg.best_dps ?? null : null,
+    dps_scope: dmg.scope, dps_basis: dmg.dps_basis, boss_ttk_s: kind === 'boss' ? dmg.time_to_kill_s : null, boss_ttk_range_s: kind === 'boss' ? dmg.time_to_kill_range_s : null,
+    ehp: d.ehp ?? null, weakest_max_hit: hits.length ? Math.min(...hits) : null, weakest_type: d.weakest_type ?? null, max_hit: d.max_hit ?? null,
+    hits_to_die: d.hits_to_die ?? null, hit_verdict: d.verdict ?? null, life: d.pool?.life ?? null, energy_shield: d.pool?.energy_shield ?? null,
+    resists: { ...d.resists }, resists_capped: Math.min(...res.map(v => v ?? -100)),
+    mana_sustain: playerChanged ? null : base.mana_sustain, mana_sustain_basis: playerChanged ? 'unknown_player_changed_by_scenario' : 'baseline' };
+}
+
+// Pass/fail/unknown per requested criterion. A minimum of the other DPS kind is not applicable to the scenario.
+export function judgeScenario(m, request, kind) {
+  const req = structuredClone(request), notApplicable = [];
+  const other = kind === 'boss' ? 'rare_dps' : 'boss_dps';
+  if (req.minimum_requirements?.[other] != null) { notApplicable.push('minimum_' + other); delete req.minimum_requirements[other]; }
+  const codes = requestCriteria(req);
+  const failures = B.hardFilters(m, req);
+  const criteria = codes.map(code => { const f = failures.find(x => x.code === code); return { code, status: f ? f.status ?? 'fail' : 'pass', detail: f?.detail ?? null }; });
+  const hard = failures.filter(f => !codes.includes(f.code)).map(f => ({ ...f, status: f.status ?? 'fail' }));
+  const status = criteria.some(c => c.status === 'fail') || hard.some(h => h.status === 'fail') ? 'fail'
+    : criteria.some(c => c.status === 'unknown') || hard.some(h => h.status === 'unknown') ? 'unknown' : codes.length ? 'pass' : 'no_request_criteria';
+  return { status, criteria, hard_failures: hard, not_applicable: notApplicable };
+}
+
+const worst = list => (list.includes('fail') ? 'fail' : list.includes('unknown') ? 'unknown' : list.includes('pass') ? 'pass' : 'not_checked');
+
+function scenarioRow(id, spec, row, extra) {
+  return { id, spec, label: row.label, calculation_id: row.calculation_id ?? null, ...extra,
+    engine_warnings: row.engine_warnings ?? [], unparsed_custom_mods: row.unparsed_custom_mods ?? [], not_modelled: row.not_modelled ?? [],
+    build_checks: (row.build_checks ?? []).filter(c => c.status !== 'ok'), assumptions: row.assumptions ?? [] };
+}
+
+// Planned scenarios in priority order. cost = logical calculation reservations (analysis-engine dedupes per batch).
+export function planScenarios({ request, mapMods = DEFAULT_MAP_MODS, bossTiers = DEFAULT_BOSS_TIERS, unbuffed = true }) {
+  const tier = request.map_tier, list = [], omitted = [];
+  for (const b of bossTiers) {
+    if (!['map_boss', 'pinnacle', 'uber'].includes(b)) { omitted.push({ id: 'boss:' + b, reason: 'unknown_boss_tier' }); continue; }
+    list.push({ id: `boss:${b}`, kind: 'boss', scenario: 'sustained', spec: b === 'map_boss' ? { enemy: 'map_boss', tier, mods: [] } : { enemy: b, mods: [] }, cost: 1, playerChanged: false });
+  }
+  list.push({ id: 'rare', kind: 'rare', scenario: 'sustained', spec: { enemy: 'rare', tier, mods: [] }, cost: 1, playerChanged: false });
+  if (unbuffed) list.push({ id: 'boss:map_boss:unbuffed', kind: 'boss', scenario: 'unbuffed', spec: { enemy: 'map_boss', tier, mods: [] }, cost: 1, playerChanged: true });
+  const db = loadEnemyDb(), band = bandOfTier(tier);
+  for (const id of mapMods) {
+    const mod = db.map_mods[id];
+    if (!mod) { omitted.push({ id: 'map_mod:' + id, reason: 'unknown_map_mod' }); continue; }
+    if (!mod.tiers[band]) { omitted.push({ id: 'map_mod:' + id, reason: `map_mod_not_in_band_${band}` }); continue; }
+    // Mods that only affect the map boss are compared against the map boss (as analyzeMapModSweep does).
+    const bossOnly = mod.tiers[band].stats?.length > 0 && mod.tiers[band].stats.every(s => s.id.startsWith('map_boss_'));
+    list.push({ id: 'map_mod:' + id, kind: bossOnly ? 'boss' : 'rare', scenario: 'sustained', spec: { enemy: bossOnly ? 'map_boss' : 'rare', tier, mods: [id] }, cost: 2, playerChanged: true, method: mod.tiers[band].engine?.method ?? null });
+  }
+  return { scenarios: list, omitted };
+}
+
+export function robustnessReport({ xml, request, out = null, budgetCalcs = 40, mapMods = DEFAULT_MAP_MODS, bossTiers = DEFAULT_BOSS_TIERS, unbuffed = true, progression = true,
+  concurrency = defaultConcurrency, stopFile = null, wallTimeMs = null, gems = null } = {}) {
+  if (!xml || !fs.existsSync(xml)) throw Error('robustness: --xml file not found');
+  if (!Number.isInteger(budgetCalcs) || budgetCalcs < 3) throw Error('robustness: budget-calcs must be an integer >= 3 (baseline, export replay, one scenario)');
+  const req = B.validateRequest(structuredClone(request));
+  B.assertSupportedCriteria(req);
+  const file = path.resolve(xml), text = fs.readFileSync(file, 'utf8');
+  const control = calculationControl({ limit: budgetCalcs, stopFile, wallTimeMs });
+  const left = () => budgetCalcs - control.used;
+  const plan = planScenarios({ request: req, mapMods, bossTiers, unbuffed });
+  const omitted = [...plan.omitted], scenarios = [], errors = [];
+  const report = { schema: ROBUSTNESS_SCHEMA, game: 'poe1', patch: '3.30', xml: rel(file), status: 'running', stop_reason: null,
+    request: { map_tier: req.map_tier, level: req.level, criteria: requestCriteria(req) }, budget: { limit: budgetCalcs, used: 0 } };
+  let haltReason = null;
+  const onHalt = e => { if (!e?.stopped) throw e; haltReason = control.reason ?? e.message; };
+
+  withCalculationControl(control, () => {
+    // 1. Baseline: reopen the XML in the pinned PoB, replay the export, read warnings/unparsed/applied supports.
+    let final = null, groups = [], gem = null, export_ = null, mechanics = null;
+    try {
+      final = runPob({ input: fs.readFileSync(file), scenario: 'sustained' });
+      const exported = verifyStateExport({ state: calculatedState({ xml: text, run: final, scenario: 'sustained' }), expectedRun: final, scenario: 'sustained' });
+      // valid = replay matches AND the state contract passes (points, requirements, sockets...); both parts are reported.
+      export_ = { valid: exported.valid, replay_match: exported.differences.length === 0, key: exported.state.key, differences: exported.differences, failures: exported.state.validation?.failures ?? [] };
+      final = exported.run;
+    } catch (e) { onHalt(e); }
+    if (!final) { report.baseline = null; for (const s of plan.scenarios) omitted.push({ id: s.id, reason: haltReason }); omitted.push({ id: 'progression', reason: haltReason }); return; }
+    const g = gems ?? loadGems();
+    const build = readBuild(file);
+    groups = typedGroups(build.groups, g);
+    const actives = new Map([...g.values()].filter(y => !y.is_support).map(y => [y.name, y]));
+    const main = build.groups[build.main_socket_group - 1]?.gems.find(x => x.enabled && actives.has(x.name)) ?? null;
+    gem = main ? actives.get(main.name) : null;
+    try { mechanics = validatePrototype(specFromInspect(inspectBuild(fs.readFileSync(file)), final)); mechanics = { valid: mechanics.valid, counts: mechanics.counts, flagged: mechanics.checks.filter(c => ['fail', 'warn'].includes(c.status)) }; }
+    catch (e) { mechanics = { error: String(e.message ?? e).slice(0, 300) }; }
+    report.baseline = { calculation_id: final.calculation_id ?? null, main_skill: main?.name ?? null, main_gem_known: !!gem, export: export_, mechanics,
+      engine_warnings: final.engine_warnings ?? [], unparsed_item_modifiers: final.unparsed_item_modifiers ?? [], unparsed_custom_mods: final.unparsed_custom_mods ?? [],
+      applied_supports: final.applied_supports ?? null, allocated_points: final.allocated_points ?? null, skill_disabled_reason: final.skill_disabled_reason ?? null };
+
+    // 2. Scenarios: each runs only if its whole cost fits; a scenario that does not fit is omitted, cheaper ones still run.
+    const rows = new Map();
+    for (const s of plan.scenarios) {
+      if (haltReason) { omitted.push({ id: s.id, reason: haltReason }); continue; }
+      if (s.cost > left()) { omitted.push({ id: s.id, reason: 'calculation_limit', cost: s.cost, left: left() }); continue; }
+      try { rows.set(s.id, analyzeEncounter({ file, scenario: s.scenario, spec: s.spec, concurrency })); }
+      catch (e) { if (e?.stopped) { onHalt(e); omitted.push({ id: s.id, reason: haltReason }); } else errors.push({ id: s.id, error: String(e.message ?? e).slice(0, 500) }); }
+    }
+    // Baseline summary uses the clean map boss and rare as design-generate does; missing ones stay null.
+    const base = summarise(final, rows.get('boss:map_boss') ?? null, rows.get('rare') ?? null, gem ?? { types: [], minion_types: [] }, groups);
+    if (!gem) base.clear_score = null;
+    report.baseline.metrics = base;
+    for (const s of plan.scenarios) {
+      const row = rows.get(s.id); if (!row) continue;
+      const m = scenarioMetrics(base, row, s);
+      const extra = { kind: s.kind, pob_scenario: s.scenario, cost: s.cost, metrics: m, ...judgeScenario(m, req, s.kind) };
+      if (s.id.startsWith('map_mod:')) Object.assign(extra, { method: s.method, ...sweepVerdict(row), vs_clean: row.vs_clean ?? null });
+      scenarios.push(scenarioRow(s.id, s.spec, row, extra));
+    }
+
+    // 3. Progression: only stages saved in the XML (analysis-progression detection); one stage = nothing to compare.
+    if (!progression) omitted.push({ id: 'progression', reason: 'disabled' });
+    else if (haltReason) omitted.push({ id: 'progression', reason: haltReason });
+    else {
+      try {
+        const planned = analyzeProgression({ file, plan: true });
+        if (planned.stages.length < 2) omitted.push({ id: 'progression', reason: 'single_stage', detail: `${planned.stages.length} stage(s) detected by ${planned.driver}; save leveling tree/item sets to check progression` });
+        else if (planned.engine_runs_planned > left()) omitted.push({ id: 'progression', reason: 'calculation_limit', cost: planned.engine_runs_planned, left: left() });
+        else {
+          const p = analyzeProgression({ file, concurrency });
+          report.progression = { driver: p.driver, summary: p.summary, regressions: p.regressions, errors: p.errors,
+            stages: p.stages.map(s => ({ label: s.label, category: s.category, error: s.error ?? null, flags: s.flags })), note: 'Request criteria are endgame criteria and are not applied to stages; stage flags come from analysis-progression.' };
+        }
+      } catch (e) { if (e?.stopped) { onHalt(e); omitted.push({ id: 'progression', reason: haltReason }); } else errors.push({ id: 'progression', error: String(e.message ?? e).slice(0, 500) }); }
+    }
+  });
+
+  const criteria = Object.fromEntries(report.request.criteria.map(code => {
+    const per = scenarios.map(s => ({ id: s.id, status: s.criteria.find(c => c.code === code)?.status ?? 'not_applicable' })).filter(x => x.status !== 'not_applicable');
+    return [code, { status: worst(per.map(x => x.status)), failed_in: per.filter(x => x.status === 'fail').map(x => x.id), unknown_in: per.filter(x => x.status === 'unknown').map(x => x.id) }];
+  }));
+  const scenarioStatuses = scenarios.map(s => s.status);
+  report.budget.used = control.used;
+  report.stop_reason = haltReason ?? (omitted.some(o => o.reason === 'calculation_limit') ? 'calculation_limit' : null);
+  report.status = !report.baseline ? 'partial' : haltReason || omitted.some(o => o.reason === 'calculation_limit') || errors.length ? 'partial' : 'done';
+  // A requested criterion that no calculated scenario covered is unknown for the whole report.
+  const overallStatuses = [...scenarioStatuses.filter(s => s !== 'no_request_criteria'), ...Object.values(criteria).map(c => (c.status === 'not_checked' ? 'unknown' : c.status))];
+  report.summary = { overall: report.baseline?.export?.valid === false ? 'fail' : worst(overallStatuses),
+    export_valid: report.baseline?.export?.valid ?? null, criteria,
+    scenarios: Object.fromEntries(scenarios.map(s => [s.id, s.status])),
+    map_mods_to_avoid: scenarios.filter(s => s.verdict === 'avoid').map(s => s.id), map_mods_caution: scenarios.filter(s => s.verdict === 'caution').map(s => s.id) };
+  Object.assign(report, { scenarios, omitted, errors, not_checked: NOT_CHECKED, disclaimer });
+  if (out) { fs.mkdirSync(out, { recursive: true }); atomicJson(path.join(out, 'report.json'), report); report.report = rel(path.join(out, 'report.json')); }
+  return report;
+}
+
+export const robustnessHelp = {
+  usage: 'design robustness --xml <file> --request <request.json> [--out <dir>] [--budget-calcs N] [--map-mods a,b|none] [--boss-tiers map_boss,pinnacle,uber] [--no-unbuffed] [--no-progression] [--stop-file <path>] [--wall-time-ms N]',
+  note: 'Bounded check of a finished design XML: baseline reopen + export replay, boss tiers, rare, unbuffed boss, common dangerous map mods, saved progression stages. Partial report on limit; unknown never passes.'
+};
+
+export function robustnessCommand(args) {
+  const { options } = flags(args, ['xml', 'request', 'out', 'budget-calcs', 'map-mods', 'boss-tiers', 'stop-file', 'wall-time-ms', 'concurrency'], ['no-unbuffed', 'no-progression', 'help']);
+  if (options.help) return robustnessHelp;
+  if (!options.xml || !options.request) throw Error('Usage: ' + robustnessHelp.usage);
+  const list = v => (v == null ? undefined : v === 'none' ? [] : String(v).split(',').map(s => s.trim()).filter(Boolean));
+  const int = (v, name) => { if (v == null) return undefined; const n = Number(v); if (!Number.isInteger(n) || n < 0) throw Error(`--${name} must be a non-negative integer`); return n; };
+  const r = robustnessReport({ xml: path.resolve(options.xml), request: readJson(path.resolve(options.request)), out: options.out ? path.resolve(options.out) : null,
+    budgetCalcs: int(options['budget-calcs'], 'budget-calcs') ?? 40, mapMods: list(options['map-mods']), bossTiers: list(options['boss-tiers']),
+    unbuffed: !options['no-unbuffed'], progression: !options['no-progression'], stopFile: options['stop-file'] ? path.resolve(options['stop-file']) : null,
+    wallTimeMs: int(options['wall-time-ms'], 'wall-time-ms') ?? null, concurrency: int(options.concurrency, 'concurrency') ?? defaultConcurrency });
+  // Brief view: the report file holds everything.
+  return { status: r.status, stop_reason: r.stop_reason, budget: r.budget, summary: r.summary, omitted: r.omitted, errors: r.errors, report: r.report ?? null };
+}

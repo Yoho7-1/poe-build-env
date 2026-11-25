@@ -7,6 +7,22 @@ import { nodeValue } from './design-blueprint.mjs';
 import { firstWeight } from '../experiments/craft-lab/engine.mjs';
 
 export const KIT_TIER = 3;
+export function ordinaryJewelTexts(axes,family){
+ const cat=itemCatalog(),out=[];
+ for(const name of ['Cobalt Jewel','Crimson Jewel','Viridian Jewel']){
+  const base=resolveBase(cat,name),types=itemPool({base,item_level:84,tiers:20,limit:500},cat).types;
+  const sides={prefix:0,suffix:0},groups=new Set(),mods=[];
+  for(const t of types.map(t=>({...t,value:eldritchValue(t.tiers[Math.min(2,t.tiers.length-1)]?.text??'',axes,family)})).filter(t=>t.value>0).sort((a,b)=>b.value-a.value||a.type.localeCompare(b.type))){
+   if((sides[t.side]??2)>=2||t.groups.some(g=>groups.has(g)))continue;
+   const id=t.tiers[Math.min(2,t.tiers.length-1)].id;
+   const trial=buildItem({base,item_level:84,rarity:'rare',roll:'mid',mods:[...mods,id]},cat);
+   if(!trial.legal)continue;
+   mods.push(id);sides[t.side]++;t.groups.forEach(g=>groups.add(g));
+  }
+  if(mods.length){const item=buildItem({base,item_level:84,rarity:'rare',roll:'mid',mods},cat);if(item.legal&&!item.hypothetical)out.push({base:name,text:item.text});}
+ }
+ return out;
+}
 export const ARMOUR = {
   int: { Helmet: 'Hubris Circlet', 'Body Armour': 'Vaal Regalia', Gloves: 'Sorcerer Gloves', Boots: 'Sorcerer Boots' },
   str: { Helmet: 'Eternal Burgonet', 'Body Armour': 'Glorious Plate', Gloves: 'Titan Gauntlets', Boots: 'Titan Greaves' },

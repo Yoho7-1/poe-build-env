@@ -98,7 +98,7 @@ test('hard filters: damage, requirements, cost, flask-free mana sustain, unparse
   assert.deepEqual(B.hardFilters({ dps: 1000, mana_unreserved: 500, mana_cost: 20, mana_sustain: 5, unmet_requirements: [], unparsed_item_mods: 0 }, req), []);
   const codes = B.hardFilters({ dps: 0, mana_unreserved: 10, mana_cost: 20, mana_sustain: -3, unmet_requirements: ['You do not meet the Intelligence requirement of X'], unparsed_item_mods: 2 }, req).map(f => f.code);
   assert.deepEqual(codes, ['no_damage', 'requirements_unmet', 'cannot_pay_cost', 'mana_not_sustained', 'unparsed_item_mods']);
-  assert.ok(!B.hardFilters({ dps: 1, mana_sustain: -3, minion: true }, req).some(f => f.code === 'mana_not_sustained'));
+  assert.ok(B.hardFilters({ dps: 1, mana_sustain: -3, minion: true }, req).some(f => f.code === 'mana_not_sustained'));
   assert.ok(!B.hardFilters({ dps: 1, mana_sustain: -3 }, { constraints: {} }).length);
 });
 

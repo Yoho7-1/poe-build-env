@@ -20,6 +20,16 @@ const page1 = card({ id: 'aaa', title: 'Arc &amp; &quot;Spark&quot; Luminary', l
   + card({ id: 'ddd', title: 'Both', asc: 'Chieftain', links: ['https://poe.ninja/poe1/pob/x', 'https://pob.codes/b/Q1'] })
   + card({ id: 'eee', title: 'No link' });
 
+test('feed outage falls back only to a permitted public class listing',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'poe-listing-fallback-')),urls=[];
+ try{
+ const report=await discoverPoebuilds({out:dir,classes:['witch'],views:['latest'],delayMs:0,fetchSource:async url=>{urls.push(url);if(url.includes('/api/'))throw Error('ECONNRESET');return {bytes:Buffer.from(page1)};}});
+ assert.equal(report.stop,'public_listing_fallback');assert.equal(report.cards,4);
+ assert.equal(urls[1],'https://www.poebuilds.cc/poe1/witch?league=covens');
+ assert.ok(fs.existsSync(path.join(dir,'index.json')));
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
 test('feed cards parse with version filter, decoded titles and PoB links', () => {
   const all = parseFeedHtml(page1);
   assert.equal(all.length, 5);

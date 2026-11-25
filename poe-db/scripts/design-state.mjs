@@ -1,0 +1,92 @@
+// S2 foundation. Exact XML is authoritative: unrepresented PoB sections are never discarded.
+import {createHash} from 'node:crypto';
+import {inspectBuild,runPob,scenarios,decodeBuild} from './pob.mjs';
+import {validatePrototype,specFromInspect} from './mechanic-validate.mjs';
+const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
+export const STATE_CHECKS=['tree','ascendancy','masteries','items','requirements','sockets','resources','configuration','scenarios','engine','export'];
+export function buildState({xml,scenario,versions}){
+ if(typeof xml!=='string'||!xml.trim())throw Error('State requires XML');
+ if(!scenario||!versions)throw Error('State requires explicit scenario and versions');
+ const inspection=inspectBuild(xml);
+ return {schema:'poe-build-state/1',revision:0,xml,inspection,scenario:structuredClone(scenario),versions:structuredClone(versions),key:hash({xml,scenario,versions}),checks:Object.fromEntries(STATE_CHECKS.map(k=>[k,{status:'unknown'}])),limitations:['Nested Clusters reproduction omitted until verified','Aura metadata consistency is not established by this snapshot']};
+}
+// Conservative dependencies: any XML edit invalidates every check. Narrowing requires evidence.
+export function mutateState(state,{xml=state.xml,scenario=state.scenario,versions=state.versions},validate){
+ if(typeof validate!=='function')throw Error('State mutation requires validation');
+ const next=buildState({xml,scenario,versions});
+ const result=validate(structuredClone(next));
+ if(result?.valid!==true)throw Error('State mutation rejected');
+ next.revision=state.revision+1;next.validation=result;return next;
+}
+
+// Shared by search and optimize. Policy checks remain with the caller; ordinary engine/mechanic
+// failures cannot be bypassed by an improving score. Unknown checks remain explicitly unknown.
+export function calculatedState({xml,run,scenario,parent=null,accepted=true}) {
+ const versions={engine:run.engine??null,contract:run.calculation_contract_sha256??null};
+ const context={name:scenario,definition:scenarios[scenario]??null,config:run.config??null};
+ let next=buildState({xml,scenario:context,versions});
+ const failures=[];
+ if(!run.engine||!run.calculation_contract_sha256||!run.calculation_id)failures.push('engine_provenance_unknown');
+ if(run.scenario!==scenario)failures.push('scenario_mismatch');
+ if(run.skill_disabled_reason)failures.push('skill_disabled');
+ for(const [check,used,available] of [['tree','passive_used','passive_available'],['ascendancy','ascendancy_used','ascendancy_available']]){
+  const a=run.budget?.[used],b=run.budget?.[available];
+  if(Number.isFinite(a)&&Number.isFinite(b)){
+   next.checks[check]={status:a<=b?'pass':'fail',used:a,available:b};
+   if(a>b)failures.push(check+'_budget');
+  }
+ }
+ if(run.budget?.disconnected_nodes?.length){next.checks.tree={status:'fail',reason:'disconnected_nodes'};failures.push('disconnected_nodes');}
+ const warnings=run.engine_warnings;
+ if(Array.isArray(warnings)){
+  const unmet=warnings.filter(w=>/do not meet|requirement/i.test(w));
+  next.checks.requirements={status:unmet.length?'fail':'unknown',warnings:unmet};
+  if(unmet.length)failures.push('requirements');
+  const sockets=warnings.filter(w=>/too many gems|not enough sockets/i.test(w));
+  if(sockets.length){next.checks.sockets={status:'fail',warnings:sockets};failures.push('sockets');}
+ }
+ const mechanics=validatePrototype(specFromInspect(next.inspection,run));
+ failures.push(...mechanics.checks.filter(x=>x.status==='fail').map(x=>'mechanic_'+x.id));
+ const validation={valid:accepted&&failures.length===0,failures,mechanics,engine_warnings:warnings??null,
+  unparsed_item_modifiers:run.unparsed_item_modifiers??null,unparsed_custom_mods:run.unparsed_custom_mods??null,applied_supports:run.applied_supports??null};
+ if(parent&&validation.valid){
+  const checks=next.checks;
+  next=mutateState(parent,{xml,scenario:context,versions},()=>validation);
+  next.checks=checks;
+ }
+ next.validation=validation;
+ next.calculation_id=run.calculation_id??null;
+ return next;
+}
+
+export function replayDifferences(expected,actual){
+ const differences=[];
+ for(const field of ['output','minion_output']){
+  const a=expected[field]??{},b=actual[field]??{};
+  for(const key of new Set([...Object.keys(a),...Object.keys(b)])){
+   if(typeof a[key]!=='number'&&typeof b[key]!=='number')continue;
+   if(!Number.isFinite(a[key])||!Number.isFinite(b[key])||Math.abs(a[key]-b[key])>Math.max(1e-6,Math.abs(a[key])*1e-8))differences.push(field+'.'+key);
+  }
+ }
+ if(!Object.values(expected.output??{}).some(Number.isFinite))differences.push('output_unknown');
+ if(expected.scenario!==actual.scenario)differences.push('scenario');
+ if(expected.calculation_contract_sha256!==actual.calculation_contract_sha256)differences.push('engine_contract');
+ if(JSON.stringify(expected.applied_supports??null)!==JSON.stringify(actual.applied_supports??null))differences.push('applied_supports');
+ return differences;
+}
+
+// Independently recompute the exact XML bytes selected for delivery. No edits during replay.
+export function verifyStateExport({state,expectedRun,scenario,xml=state.xml,runner=runPob}){
+ if(xml!==state.xml)throw Error('Export XML differs from selected state');
+ const original=buildState({xml:state.xml,scenario:state.scenario,versions:state.versions});
+ if(original.key!==state.key)throw Error('State key does not match export XML/context');
+ if(state.scenario.name!==scenario)throw Error('Export scenario does not match state');
+ const replay=runner({input:state.xml,scenario});
+ const differences=replayDifferences(expectedRun,replay);
+ if(replay.input_sha256!==createHash('sha256').update(decodeBuild(state.xml).xml).digest('hex'))differences.push('replay_input_sha256');
+ const next=calculatedState({xml:state.xml,run:replay,scenario,accepted:state.validation?.valid===true});
+ next.revision=state.revision;
+ next.checks.export={status:differences.length?'fail':'pass',differences,calculation_id:replay.calculation_id??null};
+ next.validation.valid=next.validation.valid&&!differences.length;
+ return {state:next,run:replay,valid:next.validation.valid,differences};
+}

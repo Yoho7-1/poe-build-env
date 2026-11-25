@@ -153,11 +153,13 @@ export function manaCondition(sustain, rounds = 0) {
 export function regrowWith({ ctx, row, request, t, gems, proto, finalChanges }, force, extra = []) {
   const cl = proto.cluster?.chosen;
   const ms = [...(finalChanges.tree?.masteries ?? []), ...extra];
-  const p = ctx.prototypeChanges(row, request, t, gems, { reserve: ms.length + (cl ? ctx.CLUSTER_RESERVE : 0), force: [...(proto.force ?? []), ...force], mana: proto.mana ?? {} });
+  const p = ctx.prototypeChanges(row, request, t, gems, { reserve: ms.length + (cl ? ctx.CLUSTER_RESERVE : 0), force: [...new Set([...(proto.force ?? []), ...force, ...jewelSocketForces(t,finalChanges)])], mana: proto.mana ?? {} });
   const groups = new Set(p.changes.tree.allocate.map(id => t.nodes.get(Number(id))?.group));
   const keep = ms.filter(m => groups.has(t.nodes.get(Number(m.node))?.group));
-  return { p, c: { ...finalChanges, tree: { ...p.changes.tree, allocate: [...p.changes.tree.allocate, ...(cl ? [cl.socket] : [])], ...(keep.length ? { masteries: keep } : {}) } } };
+  return { p, c: { ...finalChanges, tree: { ...p.changes.tree, allocate: [...new Set([...p.changes.tree.allocate, ...(cl ? [cl.socket] : [])])], ...(keep.length ? { masteries: keep } : {}) } } };
 }
+
+export function jewelSocketForces(t,changes){return [...new Set((changes.jewels??[]).map(j=>Number(j.node)).filter(id=>t.nodes.get(id)?.eligibility==='tree_defined'))];}
 
 // ---------- WP11 item 4: keystone priors ----------
 // Confirmed principles (design-priors.mjs) choose which keystones are worth a probe and prune the rest with the record

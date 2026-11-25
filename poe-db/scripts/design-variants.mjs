@@ -112,6 +112,7 @@ export function budgetInChaos(budget, ctx, touched = []) {
   const cur = String(budget.currency ?? 'chaos').toLowerCase();
   if (/^chaos/.test(cur)) return { amount: budget.amount, currency: 'chaos', chaos: budget.amount, rate: null, rule: 'budget given in chaos' };
   if (!/^div/.test(cur)) return { amount: budget.amount, currency: cur, chaos: null, rule: `unsupported budget currency ${cur}` };
+  if((ctx?.conversion?.categories??[]).some(c=>c.status==='inconsistent_currency_conversion'&&(!touched.length||touched.includes(c.category))))return {amount:budget.amount,currency:'divine',chaos:null,rate:null,rule:'inconsistent_currency_conversion: a common Chaos/Divine budget is not verified'};
   const div = ctx ? quoteNamed({ kind: 'currency', name: 'Divine Orb' }, ctx) : null;
   const feed = div?.cost_class === 'exact' ? div.chaos : null;
   const conflicts = (ctx?.conversion?.categories ?? []).filter(c => c.status === 'inconsistent_currency_conversion' && (!touched.length || touched.includes(c.category)));
@@ -144,11 +145,8 @@ export function selectInBudget(variants, { budget = null, ctx = null, archetype 
   const optional = priced.filter(v => !isRequired(v) && v.taken && (v.gain?.total ?? 0) > 0);
   const needs_price = [...required, ...optional].filter(v => v.price.cost_class === 'unknown').map(v => ({ id: v.id, label: v.label, unknown: v.price.unknown }));
   const known = optional.filter(v => v.price.cost_class !== 'unknown');
-  const free = known.filter(v => v.price.cost_class === 'none' || midCost(v.price) === 0);
   const ratio = v => v.gain.total / Math.max(1e-6, midCost(v.price));
-  const best = new Map();
-  for (const v of known.filter(x => !free.includes(x)).sort((a, b) => ratio(b) - ratio(a) || a.id.localeCompare(b.id))) if (!best.has(v.resource.key)) best.set(v.resource.key, v);
-  const candidates = [...best.values()];
+  const candidates = [...known].sort((a,b) => ratio(b)-ratio(a) || b.gain.total-a.gain.total || a.id.localeCompare(b.id));
   const base = required.filter(v => v.price.cost_class !== 'unknown');
   const brief = v => ({ id: v.id, label: v.label, resource: v.resource.key, gain_total: v.gain?.total ?? null, cost_class: v.price.cost_class, chaos: round(midCost(v.price)), chaos_high: round(highCost(v.price)), gain_per_100c: midCost(v.price) > 0 && v.gain ? round(v.gain.total / midCost(v.price) * 100) : null, ...(v.prior ? { prior: v.prior } : {}) });
   if (!budget) {
@@ -156,12 +154,17 @@ export function selectInBudget(variants, { budget = null, ctx = null, archetype 
       chosen: [...optional].sort((a, b) => (b.gain?.total ?? 0) - (a.gain?.total ?? 0) || a.id.localeCompare(b.id)).map(brief), base: spentOf(base), needs_price, trim_order: order ?? undefined };
   }
   const b = budgetInChaos(budget, ctx, touched);
-  if (b?.chaos == null) return { mode: 'budget_not_convertible', budget_applied: false, budget: b, archetype, chosen: [...free, ...candidates].map(brief), base: spentOf(base), needs_price,
+  if (b?.chaos == null) return { mode: 'budget_not_convertible', budget_applied: false, budget: b, archetype, chosen: candidates.map(brief), base: spentOf(base), needs_price,
     note: 'The budget could not be expressed in chaos from local snapshots; compared without price.' };
   const baseSpent = spentOf(base);
   let left = b.chaos - baseSpent.binding_chaos;
-  const chosen = [...free], skipped = [];
-  for (const v of candidates) { const c = midCost(v.price); if (c <= left) { chosen.push(v); left -= c; } else skipped.push(v); }
+  const chosen = [], skipped = [], resources = new Set(required.map(v=>v.resource.key));
+  for (const v of candidates) {
+    if (resources.has(v.resource.key)) continue;
+    const c = midCost(v.price);
+    if (c <= left) { chosen.push(v); left -= c; resources.add(v.resource.key); } else skipped.push(v);
+  }
+  for (let i=skipped.length-1;i>=0;i--) if(resources.has(skipped[i].resource.key)) skipped.splice(i,1);
   const spent = spentOf([...base, ...chosen]);
   const over = baseSpent.binding_chaos > b.chaos;
   // Next tier: the smallest step up that buys the best-ratio variant still outside, and the price of taking all of them.

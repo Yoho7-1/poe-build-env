@@ -63,7 +63,7 @@ export function defaultUniqueLookup(platform = 'pc') {
 // already exceeds the budget come after every seed within it (their strength would come from gear the request cannot buy).
 export function seedsFor(row, gem, { cards = null, minLevel = 80, top = 1, directory = corpusDirectory(), budgetDivine = null, lookup = null } = {}) {
   const list = cards ?? readCards();
-  const q = qualityFilter(list, { minLevel });
+  const q = qualityFilter(list, { minLevel,allowSimilar:true });
   const want = { skill: gem.name, form: row.form, damageTypes: row.damage_types ?? [], tags: gem.tags ?? [] };
   const priceOf = budgetDivine != null ? (lookup ?? defaultUniqueLookup()) : null;
   return list.filter(c => q.keep.has(stem(c.identity?.file ?? c._card)) && c.features?.ascendancy === row.ascendancy)

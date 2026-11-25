@@ -11,6 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dbRoot, readJson, atomicJson } from './workspace.mjs';
 import { canonicalJson, sha256 } from './analysis-core.mjs';
+import { currentCalculationControl } from './calculation-control.mjs';
 
 const selfScript = fileURLToPath(import.meta.url);
 const workerScript = path.join(dbRoot, 'scripts/analysis-batch-worker.mjs');
@@ -20,6 +21,10 @@ export const defaultConcurrency = Math.max(1, Math.min(8, os.cpus().length - 2))
 export function runBatch({ file, scenario = 'sustained', changesList, concurrency = defaultConcurrency, timeoutPerRun = 240000, full = false }) {
   const unique = new Map();
   for (const changes of changesList) unique.set(canonicalJson(changes), changes);
+  const control = currentCalculationControl();
+  control?.reserve([...unique.values()]);
+  const transport = control?.transport() ?? {};
+  if (control) timeoutPerRun = control.timeout(timeoutPerRun);
   const dir = path.join(os.tmpdir(), `poe-analysis-${randomUUID()}`);
   fs.mkdirSync(dir, { recursive: true });
   try {
@@ -28,9 +33,10 @@ export function runBatch({ file, scenario = 'sustained', changesList, concurrenc
       atomicJson(path.join(dir, `${id}.changes.json`), changes);
       return { id, key };
     });
-    atomicJson(path.join(dir, 'batch.json'), { file: path.resolve(file), scenario, concurrency, timeoutPerRun, full, jobs: jobs.map(j => j.id) });
+    atomicJson(path.join(dir, 'batch.json'), { file: path.resolve(file), scenario, concurrency, timeoutPerRun, full, ...transport, jobs: jobs.map(j => j.id) });
     const started = Date.now();
     const child = spawnSync(process.execPath, [selfScript, path.join(dir, 'batch.json')], { encoding: 'utf8', windowsHide: true, timeout: timeoutPerRun * Math.ceil(jobs.length / concurrency + 1), maxBuffer: 16 * 1024 * 1024 });
+    control?.boundary();
     if (child.error || child.status !== 0) throw new Error(`Analysis batch failed: ${child.error?.message ?? ''} ${child.stderr ?? ''}`.slice(0, 4000));
     const results = new Map();
     for (const job of jobs) {
@@ -104,7 +110,7 @@ async function childMain(batchFile) {
   const dir = path.dirname(batchFile);
   const batch = readJson(batchFile);
   const queue = [...batch.jobs];
-  const job = id => ({ id, file: batch.file, scenario: batch.scenario, changesFile: path.join(dir, `${id}.changes.json`), outFile: path.join(dir, `${id}.out.json`), errFile: path.join(dir, `${id}.err.txt`), full: !!batch.full });
+  const job = id => ({ id, file: batch.file, scenario: batch.scenario, changesFile: path.join(dir, `${id}.changes.json`), outFile: path.join(dir, `${id}.out.json`), errFile: path.join(dir, `${id}.err.txt`), full: !!batch.full, timeout: batch.deadline == null ? batch.timeoutPerRun : Math.max(1, Math.min(batch.timeoutPerRun, batch.deadline-Date.now())) });
   const lane = () => new Promise(resolve => {
     let worker = null, current = null, timer = null;
     const finish = message => {
@@ -113,6 +119,8 @@ async function childMain(batchFile) {
       current = null;
     };
     const next = () => {
+      // Stop dispatching at the next slot; allow already running owned work to settle.
+      if (batch.stopFile && fs.existsSync(batch.stopFile) || batch.deadline != null && Date.now() >= batch.deadline) queue.length = 0;
       if (!queue.length) { worker?.terminate(); return resolve(); }
       if (!worker) {
         worker = new Worker(workerScript);

@@ -1,3 +1,4 @@
+import { withOperation } from './operation-lock.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,10 +13,10 @@ import { priceCommand, priceHelp, priceOperations } from './price-refresh.mjs';
 const require = createRequire(import.meta.url);
 const lazy = file => { let m; return () => (m ??= require(file)); };
 const mod = {
-  query: lazy('./compact-query.mjs'), environment: lazy('./environment.mjs'), mechanics: lazy('./mechanics.mjs'),
+  learning: lazy('./learning.mjs'), query: lazy('./compact-query.mjs'), environment: lazy('./environment.mjs'), mechanics: lazy('./mechanics.mjs'),
   store: lazy('./build-store.mjs'), pob: lazy('./pob.mjs'), pobPool: lazy('./pob-pool.mjs'), pobCli: lazy('./pob-cli.mjs'), analysis: lazy('./analysis-cli.mjs'),
   reference: lazy('./reference-store.mjs'), data: lazy('./data-cli.mjs'), craftSim: lazy('../experiments/craft-lab/v2/cli.mjs'),
-  item: lazy('./item-builder.mjs'), appraise: lazy('./item-appraise.mjs'), observe: lazy('./observations.mjs'), lab: lazy('./lab.mjs'),
+  item: lazy('./item-builder.mjs'), appraise: lazy('./item-appraise.mjs'), acquire: lazy('./design-acquisition.mjs'), robustness: lazy('./design-robustness.mjs'), compare: lazy('./search-compare.mjs'), observe: lazy('./observations.mjs'), lab: lazy('./lab.mjs'),
   bench: lazy('./lab-bench.mjs'), card: lazy('./build-card.mjs'), corpus: lazy('./corpus.mjs'), learn: lazy('./corpus-learn.mjs'),
   discover: lazy('./corpus-discover.mjs'), novelty: lazy('./novelty.mjs'), norms: lazy('./corpus-norms.mjs'), design: lazy('./design-generate.mjs'),
   taxonomy: lazy('./mechanic-taxonomy.mjs'), principles: lazy('./corpus-principles.mjs')
@@ -65,14 +66,26 @@ export function helpIndex(full, commands) {
 }
 
 export function agent(args) {
+  const [group, op] = args;
+  const help = args.includes('--help') || args.includes('-h') || op === 'help';
+  const conflict = (group === 'design' && ['generate','search','optimize','verify','robustness'].includes(op)) ||
+    (group === 'learning' && ['baseline','candidate','evaluate','accept','rollback'].includes(op)) ||
+    (group === 'corpus' && (!['insights','norms','principles','novelty','list','show','summary','held-out','help'].includes(op) || args.includes('--backfill') || args.includes('--calibrate'))) ||
+    (group === 'lab' && ['bench','create','update'].includes(op)) ||
+    (group === 'price' && ['refresh','import'].includes(op));
+  return conflict && !help ? withOperation(() => agentUnlocked(args)) : agentUnlocked(args);
+}
+function agentUnlocked(args) {
   const [command,...rest] = args;
   if(command&&command!=='help'&&command!=='craftsim'&&(rest.includes('--help')||rest.includes('-h')))return groupHelp(command,rest.filter(x=>x!=='--help'&&x!=='-h'));
   if(command==='query') return mod.query().compactQuery(rest);
+  if(command==='learning') return mod.learning().learningCommand(rest);
   if(command==='bootstrap') return mod.environment().bootstrap(rest[0] ?? 'main');
   if(command==='analyze') return mod.analysis().analyze(rest);
   if(command==='eval') return mod.analysis().evaluate(rest);
   if(mod.data().dataCommands.has(command)) return mod.data().dataCommand(command,rest);
   if(command==='item'&&rest[0]==='appraise') return mod.appraise().appraiseCommand(rest.slice(1));
+  if(command==='item'&&rest[0]==='acquire') return mod.acquire().acquireCommand(rest.slice(1));
   if(command==='item') return mod.item().itemCommand(rest);
   if(command==='observe') return mod.observe().observeCommand(rest);
   if(command==='corpus'&&['ablate-all','learn','insights'].includes(rest[0])) return mod.learn().learnCommand(rest);
@@ -83,6 +96,8 @@ export function agent(args) {
   if(command==='corpus') return mod.corpus().corpusCommand(rest);
   if(command==='lab'&&rest[0]==='bench') return mod.bench().benchCommand(rest.slice(1));
   if(command==='lab') return mod.lab().labCommand(rest);
+  if(command==='design'&&rest[0]==='robustness') return mod.robustness().robustnessCommand(rest.slice(1));
+  if(command==='compare') return mod.compare().searchCompareCommand(rest);
   if(command==='design') return mod.design().designCommand(rest);
   // price status|refresh (freshness, network refresh) live in price-refresh.mjs; list|get|import stay below.
   if(command==='price'&&priceOperations.has(rest[0])) return priceCommand(rest);
@@ -205,6 +220,9 @@ export function agent(args) {
     ...mod.data().dataHelp,
     ...mod.item().itemHelp,
     ...mod.appraise().appraiseHelp,
+    ...mod.acquire().acquireHelp,
+    [mod.robustness().robustnessHelp.usage]:mod.robustness().robustnessHelp.note,
+    ...mod.compare().searchCompareHelp,
     ...priceHelp,
     ...mod.observe().observeHelp,
     ...mod.lab().labHelp,
@@ -217,6 +235,7 @@ export function agent(args) {
     ...mod.norms().normsHelp,
     ...mod.taxonomy().taxonomyHelp,
     ...mod.principles().principlesHelp,
+    ...mod.learning().learningHelp,
     ...mod.design().designHelp
     ,'example list|get <id>|import --file descriptor.json':'Audited reference/synthetic/historical PoB library'
     ,'price list|get <exact name>|import --file snapshot.json':'Offline dated price observations; --variant, --corrupted true|false, --links, --gem-level, --gem-quality, --base-type, --history; platform pc by default'

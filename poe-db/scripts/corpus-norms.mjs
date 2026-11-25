@@ -4,6 +4,7 @@
 // and PoB XML); this module only counts. Cards without a foundation are backfilled once from the stored corpus XML with
 // the same scenario and main socket group (cached PoB run). Norms are descriptive (what guides do), not proof of optimality.
 import fs from 'node:fs';
+import { selectedModel } from './model-order.mjs';
 import path from 'node:path';
 import { atomicJson, flags } from './workspace.mjs';
 import { runPob } from './pob.mjs';
@@ -98,7 +99,8 @@ export function normsOf(foundations) {
 }
 
 export function corpusNorms({ cards = null, ascendancy = null, skillTag = null, form = null, all = false, minLevel = 80, minGroup = 8 } = {}) {
-  const list = cards ?? readCards();
+  const version=cards?null:selectedModel();
+  const list = cards ?? version?.norm_cards ?? readCards().filter(c=>!version||version.training_hashes.includes(c.identity?.pob_sha256));
   const quality = all ? null : qualityFilter(list, { minLevel });
   const pool = list.filter(c => !quality || quality.keep.has(cardStem(c)));
   const withF = pool.filter(c => c.foundation?.schema === FOUNDATION_SCHEMA);

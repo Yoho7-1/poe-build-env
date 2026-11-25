@@ -1,0 +1,222 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { projectRoot, dbRoot, readJson, atomicJson, hashFile, flags } from './workspace.mjs';
+import { readCards, qualityFilter, loadAblationRows, trainTierModel, predictTier } from './corpus-learn.mjs';
+import { learningDirectory } from './model-order.mjs';
+import {runQualitySuite,hasQualityProof} from './model-quality.mjs';
+
+export const POLICY = Object.freeze({ schema:3, validation_builds:10, validation_components_per_kind:3, min_components:100, max_kind_regression:0,
+  generator_ascendancies:['Juggernaut','Elementalist','Necromancer','Deadeye'], generator_skills:{Juggernaut:'Ground Slam',Elementalist:'Fireball',Necromancer:'Summon Raging Spirit',Deadeye:'Barrage'}, generator_calculations:400, generator_screen:6, generator_limit:1,
+  keep_ratio:1, improvement_ratio:1.01, exploration_fraction:0.2 });
+export const criticalBuildWarnings = warnings => (warnings??[]).filter(w=>/do not meet|too many gems|not enough sockets|main skill.*disabled/i.test(typeof w==='string'?w:w.detail??w.code??''));
+const metadataCache=new Map();
+function versionMetadata(file){const st=fs.statSync(file),key=st.mtimeMs+':'+st.size,old=metadataCache.get(file);if(old?.key===key)return old.value;const v=readJson(file),value={id:v.id,created_at:v.created_at,builds:v.model.builds,components:v.model.rows,keys:Object.keys(v.model.keys).length,dataset_sha256:v.dataset_sha256};metadataCache.set(file,{key,value});return value;}
+const digest = v => createHash('sha256').update(JSON.stringify(v)).digest('hex');
+export function runtimeFingerprint() {
+  const data=fs.readdirSync(path.join(dbRoot,'data')).filter(f=>/\.sqlite(?:-wal)?$/.test(f)).sort().map(f=>[f,hashFile(path.join(dbRoot,'data',f))]);
+  const code=['scripts','ui'].flatMap(dir=>fs.readdirSync(path.join(dbRoot,dir)).filter(f=>/\.(mjs|js|lua|ps1)$/.test(f)).sort().map(f=>[`${dir}/${f}`,hashFile(path.join(dbRoot,dir,f))]));
+  return digest({data,code,environment:readJson(path.join(dbRoot,'environment.lock.json'))});
+}
+export const versionFile = (id,root=projectRoot) => { if(!/^[a-f0-9]{24}$/.test(id))throw new Error('Invalid model version id');return path.join(learningDirectory(root),'versions',`${id}.json`); };
+export function readVersion(id,root=projectRoot) { const v=readJson(versionFile(id,root));if(v.id!==id||digest(v.model)!==v.model_sha256)throw new Error('Model checksum mismatch');return v; }
+export function learningStatus(root=projectRoot) {
+  const dir=learningDirectory(root),p=path.join(dir,'active.json');
+  const active=fs.existsSync(p)?readJson(p):null;
+  const versions=fs.existsSync(path.join(dir,'versions'))?fs.readdirSync(path.join(dir,'versions')).filter(f=>/^[a-f0-9]{24}\.json$/.test(f)).map(f=>versionMetadata(path.join(dir,'versions',f))):[];
+  const evalDir=path.join(dir,'evaluations');
+  const evaluations=fs.existsSync(evalDir)?fs.readdirSync(evalDir).filter(f=>/^[a-f0-9]{24}\.json$/.test(f)).map(f=>{const e=readJson(path.join(evalDir,f));return {id:f.slice(0,-5),baseline:e.baseline,candidate:e.candidate,decision:e.decision,at:e.at,policy_schema:e.policy?.schema};}).sort((a,b)=>b.at.localeCompare(a.at)).slice(0,10):[];
+  return {active,versions:versions.sort((a,b)=>b.created_at.localeCompare(a.created_at)),evaluations,policy:POLICY};
+}
+export function snapshotModel(root=projectRoot) {
+  const quality=qualityFilter(readCards(path.join(root,'research/lab/cards')),{allowSimilar:true});
+  const directory=path.join(root,'research/lab/corpus/ablation');
+  const reports=fs.existsSync(directory)?fs.readdirSync(directory).filter(f=>f.endsWith('.json')&&quality.keep.has(f.slice(0,-5))).sort().map(f=>({file:`research/lab/corpus/ablation/${f}`,sha256:hashFile(path.join(directory,f))})):[];
+  const rows=loadAblationRows({directory,keep:quality.keep});
+  const cards=readCards(path.join(root,'research/lab/cards')).filter(c=>quality.keep.has(path.basename(c.identity.file,'.xml')));
+  const model=trainTierModel(rows);
+  const code=fs.readdirSync(path.join(dbRoot,'scripts')).filter(f=>/\.(mjs|lua|ps1)$/.test(f)).sort().map(f=>[f,hashFile(path.join(dbRoot,'scripts',f))]);
+  for(const f of fs.readdirSync(path.join(dbRoot,'ui')).filter(f=>/\.(mjs|js)$/.test(f)).sort())code.push(['ui/'+f,hashFile(path.join(dbRoot,'ui',f))]);
+  const provenance={environment:readJson(path.join(dbRoot,'environment.lock.json')),code_sha256:digest(code),norms_sha256:digest(cards),reports,signatures:cards.map(c=>c.signature).sort()};
+  const dataset_sha256=digest(reports),id=digest({dataset_sha256,provenance,model,policy:POLICY}).slice(0,24);
+  const v={schema:1,id,created_at:new Date().toISOString(),dataset_sha256,model_sha256:digest(model),model,provenance,
+    norm_cards:cards, training_hashes:[...new Set(rows.map(r=>r.build))].sort(),training_signatures:[...new Set(cards.map(c=>c.signature))].sort(),policy:POLICY};
+  const file=versionFile(id,root);if(!fs.existsSync(file))atomicJson(file,v);
+  return v;
+}
+// Append-only activation history. Each entry names how the version earned activation (basis);
+// rollback to an older version requires that recorded basis, never a bare id.
+const historyFile=root=>path.join(learningDirectory(root),'activation-history.json');
+export function activationHistory(root=projectRoot){
+  const f=historyFile(root);if(fs.existsSync(f))return readJson(f).entries;
+  const p=path.join(learningDirectory(root),'active.json');if(!fs.existsSync(p))return [];
+  // Legacy pointer without history: only the current and previous ids are known.
+  const a=readJson(p);return [...(a.previous?[{id:a.previous,revision:a.revision-1,basis:null,legacy:true}]:[]),{id:a.id,revision:a.revision,at:a.at,reason:a.reason,basis:a.previous==null&&a.reason==='Initial frozen baseline'?{kind:'initial_baseline'}:null,legacy:true}];
+}
+function appendHistory(root,pointer,basis){
+  const entries=fs.existsSync(historyFile(root))?activationHistory(root):activationHistory(root).filter(e=>e.revision<pointer.revision);
+  atomicJson(historyFile(root),{schema:1,entries:[...entries,{id:pointer.id,previous:pointer.previous,revision:pointer.revision,at:pointer.at,reason:pointer.reason,basis}]});
+}
+// The acceptance a version once passed: a recorded accepted evaluation for exactly this model, or the initial baseline.
+export function acceptanceBasis(id,root=projectRoot){
+  const v=readVersion(id,root),f=path.join(learningDirectory(root),'evaluations',`${id}.json`);
+  if(fs.existsSync(f)){const e=readJson(f);if(e.decision==='accepted'&&e.candidate===id&&e.model_sha256===v.model_sha256)return {kind:'accepted_evaluation',evaluation_sha256:hashFile(f),baseline:e.baseline,at:e.at};}
+  if(activationHistory(root).some(e=>e.id===id&&e.basis?.kind==='initial_baseline'))return {kind:'initial_baseline'};
+  return null;
+}
+export function ensureBaseline(root=projectRoot) {
+  const s=learningStatus(root);if(s.active){readVersion(s.active.id,root);return s.active.id;}
+  const v=snapshotModel(root),pointer={id:v.id,previous:null,revision:1,reason:'Initial frozen baseline',at:new Date().toISOString()};
+  atomicJson(path.join(learningDirectory(root),'active.json'),pointer);appendHistory(root,pointer,{kind:'initial_baseline'});return v.id;
+}
+// Rollback to any earlier active version that has a recorded acceptance basis. Same lock and revision check as activate.
+export function rollbackTo(id,{expected,root=projectRoot}={}){return activate(id,{expected,root,rollback:true,to:true});}
+export function activate(id,{expected,root=projectRoot,rollback=false,to=false}={}) {
+  const dir=learningDirectory(root),lock=path.join(dir,'.activation-lock');fs.mkdirSync(dir,{recursive:true});const fd=fs.openSync(lock,'wx');
+  try{
+    const s=learningStatus(root),current=s.active;
+    if(!current)throw new Error('No active model: create a baseline first');
+    if(current.id!==expected)throw new Error('Revision conflict: active model changed during evaluation');
+    const v=readVersion(id,root);let basis;
+    if(rollback&&to){
+      if(id===current.id)throw new Error('Rollback target is already active');
+      if(!activationHistory(root).some(e=>e.id===id))throw new Error('Rollback target was never active');
+      basis=acceptanceBasis(id,root);if(!basis)throw new Error('Rollback target has no recorded acceptance');
+      basis={...basis,via:'rollback'};
+    }
+    else if(rollback){if(current.previous!==id)throw new Error('Rollback target must be the previous active model');basis={...(acceptanceBasis(id,root)??{kind:'previous_active'}),via:'rollback'};}
+    else {
+      const report=readJson(path.join(dir,'evaluations',`${id}.json`));
+      if(report.decision!=='accepted'||decideUpdate(report.validation,report.generator).decision!=='accepted'||report.baseline!==expected||report.candidate!==id||report.model_sha256!==v.model_sha256)throw new Error('Candidate has no matching accepted evaluation');
+      const currentCode=snapshotModel(root).provenance.code_sha256;
+      if(report.code_sha256!==currentCode)throw new Error('Code changed after evaluation: re-evaluation required');
+      if(report.runtime_sha256!==runtimeFingerprint())throw new Error('Runtime/data changed after evaluation: re-evaluation required');
+      basis={kind:'accepted_evaluation',evaluation_sha256:hashFile(path.join(dir,'evaluations',`${id}.json`)),baseline:report.baseline,at:report.at};
+    }
+    const pointer={id,previous:current.id,revision:current.revision+1,at:new Date().toISOString(),reason:rollback?'User rollback':'Passed frozen acceptance policy'};
+    // History first: a crash between the two writes leaves an extra entry, never an unrecorded activation.
+    appendHistory(root,pointer,basis);
+    atomicJson(path.join(dir,'active.json'),pointer);
+    // Compatibility export; consumers of search use the immutable active version.
+    atomicJson(path.join(root,'research/lab/corpus/tier-model.json'),v.model);
+    return pointer;
+  }finally{fs.closeSync(fd);fs.unlinkSync(lock);}
+}
+export function scoreModel(model,cases,{side=null}={}) {
+  const groups=new Map(),perBuild=[];
+  for(const c of cases){const row=[];for(const r of c.rows.filter(r=>!r.error&&r.tier!=='error')){
+    const predicted=side?c.predictions?.[side]?.[r.id]:predictTier(model,r).tier;
+    if(predicted==null)throw new Error('Missing frozen prediction');
+    const cell={truth:r.tier,predicted,kind:r.kind,exact:predicted===r.tier};row.push(cell);if(!groups.has(r.kind))groups.set(r.kind,[]);groups.get(r.kind).push(cell);
+  }perBuild.push({file:c.file,n:row.length,accuracy:row.length?row.filter(x=>x.exact).length/row.length:null});}
+  const all=[...groups.values()].flat(),tiers=['core','major','minor','negligible','removal_improves'];
+  const accuracy=rows=>rows.length?rows.filter(x=>x.exact).length/rows.length:null;
+  const f1=tiers.filter(t=>all.some(x=>x.truth===t)).map(t=>{const tp=all.filter(x=>x.truth===t&&x.predicted===t).length,fp=all.filter(x=>x.truth!==t&&x.predicted===t).length,fn=all.filter(x=>x.truth===t&&x.predicted!==t).length;return 2*tp/(2*tp+fp+fn||1);});
+  return {components:all.length,builds:cases.length,accuracy:accuracy(all),macro_f1:f1.length?f1.reduce((a,b)=>a+b)/f1.length:null,by_kind:Object.fromEntries([...groups].map(([k,v])=>[k,{n:v.length,accuracy:accuracy(v)}])),per_build:perBuild};
+}
+export function decideUpdate(validation,generator,policy=POLICY) {
+  const reasons=[];
+  if(!hasQualityProof(generator.quality))return {decision:'insufficient_data',reasons:['Нет успешного обязательного регрессионного контроля дерева, Masteries, предметов, links и Jewels/Clusters']};
+  if(validation.candidate.builds<policy.validation_builds||validation.candidate.components<policy.min_components)return {decision:'insufficient_data',reasons:['Недостаточно независимых проверочных билдов или компонентов']};
+  for(const key of ['accuracy','macro_f1'])if(validation.candidate[key]==null||validation.baseline[key]==null||validation.candidate[key]+1e-9<validation.baseline[key])reasons.push(`Метрика ${key} ухудшилась или неизвестна`);
+  for(const [kind,v]of Object.entries(validation.baseline.by_kind))if(v.n>=10&&((validation.candidate.by_kind[kind]?.accuracy??-1)<v.accuracy-policy.max_kind_regression))reasons.push(`Снизилась точность для ${kind}`);
+  if(generator.pairs.length!==policy.generator_ascendancies.length||new Set(generator.pairs.map(p=>p.ascendancy)).size!==policy.generator_ascendancies.length||generator.pairs.some(p=>!policy.generator_ascendancies.includes(p.ascendancy))||generator.pairs.some(p=>p.status==='unknown'))return {decision:reasons.length?'rejected':'insufficient_data',reasons:[...reasons,'Сравнение генератора неполно или нет корректного эталонного билда']};
+  for(const p of generator.pairs)if(p.status==='regressed')reasons.push(`Ухудшение генератора: ${p.ascendancy}`);
+  if(reasons.length)return {decision:'rejected',reasons};
+  const improved=validation.candidate.accuracy>validation.baseline.accuracy+1e-9||validation.candidate.macro_f1>validation.baseline.macro_f1+1e-9||generator.pairs.some(p=>p.status==='improved');
+  return {decision:improved?'accepted':'unchanged',reasons:[improved?'Проверки прогнозов и генератора пройдены без регрессий':'Измеримого улучшения нет; сохранена активная модель']};
+}
+export async function evaluateCandidate(id,{root=projectRoot,notify=()=>{},force=false}={}) {
+  const baseline=ensureBaseline(root),a=readVersion(baseline,root),b=readVersion(id,root);
+  const runtime_sha256=runtimeFingerprint();
+  const dir=path.join(learningDirectory(root),'evaluations');fs.mkdirSync(dir,{recursive:true});
+  if(!force&&a.model_sha256===b.model_sha256)return {baseline,candidate:id,decision:'unchanged',reasons:['Данные и прогнозы модели не изменились']};
+  const {analyzeAblation}=await import('./analysis-ablation.mjs');
+  const {generate,loadGems}=await import('./design-generate.mjs');
+  const heldout=readCards(path.join(root,'research/lab/corpus/heldout/cards')).filter(c=>!criticalBuildWarnings(c.quality?.engine_warnings).length).filter(c=>!a.training_hashes.includes(c.identity.pob_sha256)&&!b.training_hashes.includes(c.identity.pob_sha256)&&!a.training_signatures.includes(c.signature)&&!b.training_signatures.includes(c.signature));
+  const manifestFile=path.join(learningDirectory(root),'validation-manifest-v2.json');
+  let manifest;
+  if(fs.existsSync(manifestFile))manifest=readJson(manifestFile);
+  else {
+    const sorted=heldout.sort((x,y)=>(x.features.ascendancy+'|'+x.identity.file).localeCompare(y.features.ascendancy+'|'+y.identity.file));
+    const chosen=[],seen=new Set(),signatures=new Set(),hashes=new Set();for(const c of sorted){if(seen.has(c.features.ascendancy)||signatures.has(c.signature)||hashes.has(c.identity.pob_sha256))continue;signatures.add(c.signature);hashes.add(c.identity.pob_sha256);chosen.push(c);seen.add(c.features.ascendancy);if(chosen.length===POLICY.validation_builds)break;}
+    for(const c of sorted)if(chosen.length<POLICY.validation_builds&&!signatures.has(c.signature)&&!hashes.has(c.identity.pob_sha256)){chosen.push(c);signatures.add(c.signature);hashes.add(c.identity.pob_sha256);}
+    manifest={schema:1,policy:POLICY,created_at:new Date().toISOString(),reuse:'Fixed validation set, not an untouched final test',builds:chosen.map(c=>({file:path.basename(c.identity.file),sha256:c.identity.pob_sha256,signature:c.signature}))};atomicJson(manifestFile,manifest);
+  }
+  const cases=[],excluded=[];
+  for(const c of manifest.builds){
+    if(!heldout.some(h=>h.identity.pob_sha256===c.sha256&&h.signature===c.signature))throw new Error('Validation manifest overlaps training or its source changed');
+    const file=path.join(root,'research/lab/corpus/heldout/xml',c.file);
+    if(!fs.existsSync(file))continue;
+    notify(`Validation: ${c.file}`);
+    const card=heldout.find(h=>h.identity.pob_sha256===c.sha256),group=card.skills?.main_selection?.chosen;
+    const base=group?{selection:{main_socket_group:group}}:{};
+    const plan=analyzeAblation({file,scenario:'sustained',plan:true,base});
+    const only=['supports','skills','items','tree','config'].flatMap(kind=>plan.components.filter(x=>x.kind===kind).sort((x,y)=>x.id.localeCompare(y.id)).slice(0,POLICY.validation_components_per_kind).map(x=>x.id));
+    if(!only.length)continue;
+    const selected=plan.components.filter(c=>only.includes(c.id));
+    const predictions={baseline:Object.fromEntries(selected.map(c=>[c.id,predictTier(a.model,c).tier])),candidate:Object.fromEntries(selected.map(c=>[c.id,predictTier(b.model,c).tier]))};
+    atomicJson(path.join(dir,id+'-'+c.sha256.slice(0,16)+'.predictions.json'),{made_at:new Date().toISOString(),baseline:a.id,candidate:b.id,manifest_sha256:digest(manifest),predictions});
+    const report=analyzeAblation({file,scenario:'sustained',only,concurrency:1,base});
+    if(report.rows.some(r=>r.error||r.tier==='error'))throw new Error('Validation contains engine errors; active model retained');
+    atomicJson(path.join(dir,`${id}-${c.sha256.slice(0,16)}.json`),report);
+    if(report.contract?.input_sha256!==c.sha256)throw new Error('Validation XML checksum changed');
+    const critical=criticalBuildWarnings(report.baseline?.engine_warnings);
+    if(critical.length){excluded.push({file:c.file,reasons:critical});continue;}
+    cases.push({file:c.file,rows:report.rows,predictions});
+  }
+  const validation={excluded,manifest_sha256:digest(manifest),baseline:scoreModel(a.model,cases,{side:'baseline'}),candidate:scoreModel(b.model,cases,{side:'candidate'})};
+  if(!force&&(validation.candidate.builds<POLICY.validation_builds||validation.candidate.components<POLICY.min_components)){
+    const generator={pairs:[],policy:POLICY},result=decideUpdate(validation,generator);
+    const report={schema:1,baseline,candidate:id,model_sha256:b.model_sha256,code_sha256:b.provenance.code_sha256,runtime_sha256,policy:POLICY,validation,generator,...result,at:new Date().toISOString()};
+    atomicJson(path.join(dir,id+'.json'),report);return report;
+  }
+  const pairs=[];
+  const selectedBefore=process.env.POE_LEARNING_MODEL;
+  try{for(const ascendancy of POLICY.generator_ascendancies){
+    const request={schema:'poe-design-request/1',classes:[{ascendancy}],themes:[],avoid_themes:[],level:95,map_tier:16,assumptions:['Frozen neutral learning comparison; no personal profile or budget']};
+    const runs=[];
+    for(const v of [a,b]){
+      process.env.POE_LEARNING_MODEL=versionFile(v.id,root);notify(`Generator: ${ascendancy} / ${v.id}`);
+      const out=path.join(dir,`${id}-${ascendancy}-${v.id}`);
+      const skill=POLICY.generator_skills[ascendancy],gem=[...loadGems().values()].find(g=>g.name===skill&&!g.is_support);
+      if(!gem)throw new Error('Missing neutral fixture skill '+skill);
+      const report=generate({request,onlyGems:[gem.id],limit:POLICY.generator_limit,screen:POLICY.generator_screen,budgetCalcs:POLICY.generator_calculations,concurrency:1,out,lab:false,seed:'none',novelty:false});
+      atomicJson(path.join(out,'learning-input.json'),{model:v.id,policy:POLICY,request});
+      runs.push(report);
+    }
+    pairs.push(compareGeneratorReports(ascendancy,runs[0],runs[1]));
+  }}finally{if(selectedBefore===undefined)delete process.env.POE_LEARNING_MODEL;else process.env.POE_LEARNING_MODEL=selectedBefore;}
+  const generator={pairs,policy:POLICY,quality:runQualitySuite()},decision=decideUpdate(validation,generator);
+  if(runtimeFingerprint()!==runtime_sha256)throw new Error('Code or data changed during evaluation; active version retained');
+  const report={schema:1,baseline,candidate:id,model_sha256:b.model_sha256,code_sha256:b.provenance.code_sha256,runtime_sha256,policy:POLICY,validation,generator,...decision,at:new Date().toISOString()};
+  atomicJson(path.join(dir,`${id}.json`),report);return report;
+}
+export function compareGeneratorReports(ascendancy,a,b){
+  const pa=a.prototypes.filter(p=>p.status==='passed'),pb=b.prototypes.filter(p=>p.status==='passed');
+  const validMetrics=p=>['boss_dps','weakest_max_hit','ehp','mana_sustain'].every(k=>Number.isFinite(p.metrics?.[k]))&&p.metrics.mana_sustain>=0&&['fire','cold','lightning'].every(k=>Number.isFinite(p.metrics.resists?.[k])&&p.metrics.resists[k]>=75);
+  if(!pa.length&&pb.length&&!pb.every(validMetrics))return {ascendancy,status:'unknown',reasons:['Не подтверждены ресурсы или метрики нового прототипа'],baseline:{valid:0,metrics:null},candidate:{valid:0,metrics:null}};
+  const best=ps=>[...ps].sort((x,y)=>(y.metrics.boss_dps??-1)-(x.metrics.boss_dps??-1))[0];
+  const x=best(pa),y=best(pb);let status='same',reasons=[];
+  if(x&&y&&!validMetrics(x)&&!validMetrics(y))return {ascendancy,status:'unknown',reasons:['Обе версии не проходят проверку ресурсов или метрик'],baseline:{valid:0,metrics:x.metrics},candidate:{valid:0,metrics:y.metrics},calculations:{baseline:a.calculations,candidate:b.calculations}};
+  if(!x)status=pb.length?'improved':'unknown';
+  else if(!y||pb.length<pa.length){status='regressed';reasons.push('Fewer valid generated builds');}
+  else {
+    for(const key of ['boss_dps','weakest_max_hit','ehp'])if(!Number.isFinite(x.metrics[key])||!Number.isFinite(y.metrics[key])||y.metrics[key]<x.metrics[key]*POLICY.keep_ratio)reasons.push(`${key} regressed or unknown`);
+    if(!Number.isFinite(y.metrics.mana_sustain)||y.metrics.mana_sustain<0||['fire','cold','lightning'].some(k=>!Number.isFinite(y.metrics.resists?.[k])||y.metrics.resists[k]<75))reasons.push('Resource or resistance constraint not met');
+    if(reasons.length)status='regressed';else if(y.metrics.boss_dps>=x.metrics.boss_dps*POLICY.improvement_ratio)status='improved';
+  }
+  return {ascendancy,status,reasons,baseline:{valid:pa.length,metrics:x?.metrics??null},candidate:{valid:pb.length,metrics:y?.metrics??null},calculations:{baseline:a.calculations,candidate:b.calculations}};
+}
+export async function learningCommand(args){
+  const {positional,options}=flags(args,['expected','to'],['verify']);const [op,id]=positional;
+  if(op==='status')return learningStatus();
+  if(op==='baseline')return {id:ensureBaseline()};
+  if(op==='candidate'){const v=snapshotModel();return {id:v.id,builds:v.model.builds,components:v.model.rows,keys:Object.keys(v.model.keys).length};}
+  if(op==='evaluate')return evaluateCandidate(id,{force:!!options.verify});
+  if(op==='accept')return activate(id,{expected:options.expected});
+  if(op==='history')return {active:learningStatus().active?.id??null,entries:activationHistory()};
+  if(op==='rollback'){if(options.to)return rollbackTo(options.to,{expected:options.expected});const s=learningStatus();return activate(s.active.previous,{expected:options.expected,rollback:true});}
+  throw new Error('Use learning status|history|baseline|candidate|evaluate <id>|accept <id> --expected id|rollback [--to id] --expected id');
+}
+export const learningHelp={'learning status|history|baseline|candidate|evaluate <id>|accept <id> --expected id|rollback [--to id] --expected id':'Frozen models, validation and neutral generator comparison; activation gates, history and rollback (--to needs a recorded acceptance). Evaluation is a bounded PoB job.'};

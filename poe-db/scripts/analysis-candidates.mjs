@@ -4,6 +4,7 @@
 // knowledge DB (RePoE skill types and support type expressions), uniques catalog (Wiki acquisition flag),
 // dated price snapshots. A prefilter is not proof: the engine result (applied_supports, unparsed lines) decides.
 import fs from 'node:fs';
+import { orderByModel } from './model-order.mjs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { dbRoot, flags, atomicJson, readJson } from './workspace.mjs';
@@ -196,7 +197,7 @@ export function readBuild(file) {
   // Chosen mastery effects of the active spec ({node,effect} pairs; only allocated mastery nodes count).
   const masteries = [...String(spec?.masteryEffects ?? '').matchAll(/\{(\d+),(\d+)\}/g)].map(m => ({ node: Number(m[1]), effect: Number(m[2]) })).filter(m => allocated.has(String(m.node)));
   return { level: Number(root.Build.level), class: root.Build.className, ascendancy: root.Build.ascendClassName, main_socket_group: Number(root.Build.mainSocketGroup ?? 1),
-    groups, slots, allocated, masteries };
+    groups, slots, allocated, masteries, jewels:new Map(asArray(spec?.Socket).map(s=>[Number(s.nodeId),items.get(String(s.itemId))??null])) };
 }
 const itemName = text => { const l = (text ?? '').replace(/\r/g, '').split('\n').map(s => s.trim()).filter(Boolean); return l[0]?.startsWith('Rarity:') ? l[1] : l[0]; };
 const itemBase = text => { const l = (text ?? '').replace(/\r/g, '').split('\n').map(s => s.trim()).filter(Boolean); return /^Rarity: (UNIQUE|RARE|RELIC)/i.test(l[0] ?? '') ? l[2] : l[1]; };
@@ -296,7 +297,7 @@ export function generateSupportCandidates({ file, group = null, replace = 'auto'
     }
   });
   let list = uniqueIds(candidates);
-  if (limit) list = list.slice(0, limit);
+  if (limit) list = orderByModel(list, c=>({kind:c.generated?.kind==='supports'?'supports':'items',label:c.generated?.support??c.label,target:{slot:c.generated?.slot}}), {limit});
   return { kind: 'supports', group: { index: g.index, slot: g.slot, label: g.label, gems: g.gems.map(x => `${x.index}:${x.name} ${x.level}/${x.quality}${x.enabled ? '' : ' (disabled)'}`) },
     active_skill: { name: actives[0].name, skill_id: actives[0].skill_id, types: [...types].sort(), other_actives: actives.slice(1).map(a => a.name),
       ...(granted ? { item_granted: true, source: granted.source, measured_group: granted.index } : {}) },
@@ -350,7 +351,7 @@ export function generateUniqueCandidates({ file, slot, search = null, limit = nu
     }
   });
   let list = uniqueIds(candidates);
-  if (limit) list = list.slice(0, limit);
+  if (limit) list = orderByModel(list, c=>({kind:c.generated?.kind==='supports'?'supports':'items',label:c.generated?.support??c.label,target:{slot:c.generated?.slot}}), {limit});
   return { kind: 'uniques', slot: s, item_classes: classes, currently_equipped: currentName, candidates: list, excluded,
     notes: ['Availability: Wiki acquisition flag in the uniques catalog (not independently verified). Item text and variants come from PoB 2.68.1 data; every current (non "Pre x.y") variant is a separate candidate.',
       'Ranged values use PoB default roll (middle of range). Alt variants (Has Alt Variant) keep PoB defaults. Generated uniques (Forbidden Shako, Megalomaniac, Precursor\'s Emblem) have no static text and are excluded.',
@@ -386,7 +387,7 @@ export function generateAnointCandidates({ file, search = null, limit = null } =
       generated: { kind: 'anoints', notable: a.name, node_id: a.node_id, oils: a.oils ?? [], stats: a.stats ?? [], mode, replaces: existing } });
   }
   let list = uniqueIds(candidates);
-  if (limit) list = list.slice(0, limit);
+  if (limit) list = orderByModel(list, c=>({kind:c.generated?.kind==='supports'?'supports':'items',label:c.generated?.support??c.label,target:{slot:c.generated?.slot}}), {limit});
   if (mode === 'replace_amulet_anoint' && existing) list.unshift({ id: 'anoint-control', label: `Control: amulet re-imported with current anoint ${existing}`, changes: { replace_items: [{ slot: 'Amulet', text: withAnoint(amulet, existing) }] }, price: null, cost: null,
     generated: { kind: 'anoints', control: true, notable: existing, mode } });
   return { kind: 'anoints', amulet: amulet ? itemName(amulet) : null, current_anoint: existing, mode, candidates: list, excluded,

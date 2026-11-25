@@ -1,3 +1,4 @@
+import {ledgerCommand} from './price-ledger.mjs';
 // Price snapshot freshness and explicit refresh (stage 4). `price status` reads the local SQLite only;
 // `price refresh` is the single networked operation: it goes through source-cache (sha256 + raw bodies kept)
 // and the existing normalizeOverview/importPrices path. Older snapshots stay in the table as history.
@@ -151,6 +152,7 @@ export async function refreshPrices({ categories = economyCategories, dryRun = f
 // ---------- CLI ----------
 export function priceCommand(rest) {
   const [operation, ...args] = rest;
+  if(operation==='ledger')return ledgerCommand(args);
   if (operation === 'status') {
     const { options } = flags(args, ['stale-days'], []);
     const db = referenceDb(undefined, { readOnly: true });
@@ -162,8 +164,9 @@ export function priceCommand(rest) {
   }
   throw new Error('Use price status [--stale-days N] | price refresh [--categories a,b] [--dry-run]');
 }
-export const priceOperations = new Set(['status', 'refresh']);
+export const priceOperations = new Set(['status', 'refresh','ledger']);
 export const priceHelp = {
+ 'price ledger [manifest] --xml file [--quotes file --league name --platform pc --budget-chaos N]':'Offline complete active kit manifest and dated variant quotes; unknown acquisition, currencies and operations block within_budget',
   'price status [--stale-days 3]': 'Offline: newest snapshot age per league/platform/category, stale flag, inconsistent_currency_conversion check',
   'price refresh [--categories Currency,UniqueArmour,...] [--dry-run]': 'Network (poe.ninja economy API via source-cache): import new Covens/PC snapshots, keep old ones as history; --dry-run shows the plan without network'
 };

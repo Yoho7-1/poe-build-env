@@ -38,6 +38,8 @@ The data archive is downloaded anonymously from the public release. If the repos
 
 Point your agent at the folder and tell it to read `AGENTS.md`.
 
+For a local training UI, double-click `start-training.vbs`: the lab starts in the background and opens your browser. Upload PoB XML builds and start automatic corpus analysis and empirical-model training. Russian launch and usage guide: [`poe-db/ui/README.md`](poe-db/ui/README.md).
+
 ## Update
 
 ```powershell

@@ -169,6 +169,15 @@ export function validateRequest(r) {
   if (!Number.isInteger(r.level) || r.level < 1 || r.level > 100) throw new Error('request.level must be 1-100');
   if (!Number.isInteger(r.map_tier) || r.map_tier < 1 || r.map_tier > 17) throw new Error('request.map_tier must be 1-17');
   if (r.buttons?.max != null && (!Number.isInteger(r.buttons.max) || r.buttons.max < 0)) throw new Error('request.buttons.max must be a non-negative integer or null');
+  // Additive request contract: these are user statements, never inferred defaults.
+  for (const key of ['mandatory', 'minimum_requirements', 'preferences']) {
+    if (r[key] != null && !isObj(r[key])) throw new Error('request.' + key + ' must be an object or null');
+    r[key] ??= null;
+  }
+  for (const key of ['league', 'skill']) {
+    if (r[key] != null && typeof r[key] !== 'string') throw new Error('request.' + key + ' must be a string or null');
+    r[key] ??= null;
+  }
   r.assumptions = strList(r.assumptions);
   r.themes = r.themes ?? []; r.avoid_themes = r.avoid_themes ?? []; r.constraints = r.constraints ?? {};
   return r;
@@ -319,13 +328,38 @@ export function countButtons(groups) {
 
 // ---------- hard filters ----------
 // metrics: output of design-generate summarise(). Returns failures [{code, detail}] (empty = passes).
+const MINIMUM_METRICS = ['boss_dps', 'rare_dps', 'ehp', 'weakest_max_hit', 'life', 'mana_sustain'];
+export function assertSupportedCriteria(request) {
+  if (request.league != null) throw Error('League availability is not yet verified by the generator');
+  if(request.preferences) for(const [key,value] of Object.entries(request.preferences)) if(value!=null && (key!=='priority' || !['cost','boss_dps','weakest_max_hit','ehp'].includes(value))) throw Error('Supported preferences: priority cost|boss_dps|weakest_max_hit|ehp');
+  for (const [key, value] of Object.entries(request.minimum_requirements ?? {})) {
+    if (value == null) continue;
+    if (!MINIMUM_METRICS.includes(key) || !Number.isFinite(value)) throw Error('Unsupported minimum requirement: ' + key);
+  }
+  for (const [key, value] of Object.entries(request.mandatory ?? {})) {
+    if (value == null) continue;
+    if (!['mana_sustained', 'resistances_capped'].includes(key) || typeof value !== 'boolean') throw Error('Unsupported mandatory criterion: ' + key);
+  }
+}
 export function hardFilters(m, request) {
   const fail = [];
+  if (request.buttons?.max != null && (!Number.isFinite(m.buttons) || m.buttons > request.buttons.max)) fail.push({code:'buttons_limit',status:Number.isFinite(m.buttons)?'fail':'unknown',detail:'Required maximum pressed buttons: ' + request.buttons.max});
+  for (const [key, value] of Object.entries(request.minimum_requirements ?? {})) {
+    if (value == null) continue;
+    const known = MINIMUM_METRICS.includes(key) && Number.isFinite(m[key]);
+    if (!known || m[key] < value) fail.push({code:'minimum_' + key, status:known?'fail':'unknown', detail:known?`${m[key]} < ${value}`:'Required metric is not modelled or unknown'});
+  }
+  if (request.mandatory?.mana_sustained) {
+    if (!Number.isFinite(m.mana_sustain) || m.mana_sustain < 0) fail.push({code:'mandatory_mana_sustained',status:Number.isFinite(m.mana_sustain)?'fail':'unknown',detail:'Nonnegative modelled mana sustain required'});
+  }
+  if (request.mandatory?.resistances_capped) {
+    for (const key of ['fire','cold','lightning']) if (!Number.isFinite(m.resists?.[key]) || m.resists[key] < 75) fail.push({code:'mandatory_resistance_' + key,status:Number.isFinite(m.resists?.[key])?'fail':'unknown',detail:'At least 75% modelled resistance required'});
+  }
   if (!(m.dps > 0)) fail.push({ code: 'no_damage', detail: 'PoB reports no damage for the main skill (missing config, weapon, corpses or unsupported skill)' });
   if (m.unmet_requirements?.length) fail.push({ code: 'requirements_unmet', detail: m.unmet_requirements.join('; ') });
   if (m.skill_disabled) fail.push({ code: 'skill_disabled', detail: m.skill_disabled });
   if (m.mana_unreserved != null && m.mana_cost != null && m.mana_unreserved < m.mana_cost) fail.push({ code: 'cannot_pay_cost', detail: `unreserved mana ${m.mana_unreserved} < cost ${m.mana_cost}` });
-  if (request.constraints?.no_mana_flask && m.mana_sustain != null && m.mana_sustain < 0 && !m.minion) fail.push({ code: 'mana_not_sustained', detail: `mana per second ${m.mana_sustain} without flasks (profile dislikes flask pressing)` });
+  if (request.constraints?.no_mana_flask && m.mana_sustain != null && m.mana_sustain < 0) fail.push({ code: 'mana_not_sustained', detail: `mana per second ${m.mana_sustain} without flasks (profile dislikes flask pressing)` });
   if (m.life_unreserved != null && m.life_unreserved <= 0) fail.push({ code: 'life_reserved_out', detail: 'no unreserved life' });
   if (m.unparsed_item_mods > 0) fail.push({ code: 'unparsed_item_mods', detail: `${m.unparsed_item_mods} kit modifiers not parsed by PoB` });
   return fail;
@@ -395,6 +429,9 @@ export function successCriteria(request) {
   ];
   if (request.buttons?.max != null) out.push({ metric: 'buttons', op: '<=', value: request.buttons.max, source: 'interpretation', note: request.buttons.text ?? 'buttons' });
   if (request.constraints?.no_mana_flask) out.push({ metric: 'mana_sustain', op: '>=', value: 0, source: 'profile', note: 'no constant flask pressing' });
+  for (const [metric,value] of Object.entries(request.minimum_requirements ?? {})) if (value != null) out.push({metric,op:'>=',value,source:'request',note:'Unknown metric cannot satisfy a hard requirement'});
+  if (request.mandatory?.mana_sustained) out.push({metric:'mana_sustain',op:'>=',value:0,source:'request'});
+  if (request.mandatory?.resistances_capped) out.push({metric:'resists_capped',op:'>=',value:75,source:'request'});
   return out;
 }
 

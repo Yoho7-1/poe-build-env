@@ -72,7 +72,7 @@ export function readCards(directory = cardDirectory()) {
 }
 const stem = f => String(f ?? '').replace(/\.(xml|json)$/i, '');
 const cardStem = c => stem(c.identity?.file ?? c._card);
-export function qualityFilter(cards, { minLevel = 80 } = {}) {
+export function qualityFilter(cards, { minLevel = 80, allowSimilar = false } = {}) {
   const excluded = [], passing = [];
   const row = (c, reasons) => ({ file: cardStem(c), card: c._card ?? null, level: c.identity?.level ?? null, ascendancy: c.features?.ascendancy ?? null, main_skill: c.features?.main_skill ?? null, reasons });
   for (const c of cards) {
@@ -84,12 +84,12 @@ export function qualityFilter(cards, { minLevel = 80 } = {}) {
   const native = c => (c.identity?.origin?.migration ? 0 : 2) + ((c.identity?.origin?.origin_patch ?? c.identity?.patch) === '3.30' ? 1 : 0);
   const rank = (a, b) => (b.identity.level - a.identity.level) || (native(b) - native(a)) || cardStem(a).localeCompare(cardStem(b));
   const bySig = new Map();
-  for (const c of passing) { const k = c.signature ?? cardStem(c); if (!bySig.has(k)) bySig.set(k, []); bySig.get(k).push(c); }
+  for (const c of passing) { const k = allowSimilar?(c.identity?.pob_sha256??cardStem(c)):(c.signature ?? cardStem(c)); if (!bySig.has(k)) bySig.set(k, []); bySig.get(k).push(c); }
   const kept = [];
   for (const group of bySig.values()) {
     const [best, ...rest] = group.sort(rank);
     kept.push(best);
-    for (const c of rest) excluded.push(row(c, [`duplicate signature of ${cardStem(best)}`]));
+    for (const c of rest) excluded.push(row(c, [`duplicate ${allowSimilar?'XML':'signature'} of ${cardStem(best)}`]));
   }
   return { min_level: minLevel, cards: cards.length, kept: kept.length, keep: new Set(kept.map(cardStem)), excluded: excluded.sort((a, b) => a.file.localeCompare(b.file)) };
 }

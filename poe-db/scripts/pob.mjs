@@ -8,6 +8,7 @@ import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { dbRoot, readJson, atomicJson, hashFile } from './workspace.mjs';
 import { validateEditChanges } from './pob-changes.mjs';
 import { runPersistent, persistentEnabled } from './pob-pool.mjs';
+import { currentCalculationControl } from './calculation-control.mjs';
 
 // Windows PowerShell 5.1 and PowerShell 7+ are both supported; pwsh is preferred when present.
 let resolvedHost;
@@ -148,6 +149,9 @@ export function validateVariants(changes) {
 // persistent: run on a pooled long-lived PoB host (pob-pool.mjs; default unless POB_PERSISTENT=0) or in one PoB
 // process per calculation. Both paths give the same result and share the calculation contract and cache.
 export function runPob({ input = null, scenario = 'imported', changes = {}, saveXml = null, full = false, timeout = 120000, migrate = false, newBuild = null, noCache = false, persistent = persistentEnabled() } = {}) {
+  const control = currentCalculationControl();
+  control?.reserve([changes]);
+  if (control) timeout = control.timeout(timeout);
   if (process.platform !== 'win32') throw new Error('This pinned runtime adapter currently supports Windows x64 only');
   if (!scenarios[scenario]) throw new Error(`Unknown scenario: ${scenario}`);
   const allowed = ['config','custom_mods','enemy_mods','add_support','replace_items','gem_levels','selection','sets','tree','jewels','skills','remove_nodes','variants','node_power','variant_keys'];
@@ -218,7 +222,7 @@ export function runPob({ input = null, scenario = 'imported', changes = {}, save
     }
     return answer;
   }
-  if(present) return display(readJson(`${cache}.json`),true);
+  if(present) { control?.boundary(); return display(readJson(`${cache}.json`),true); }
   const directory = path.join(dbRoot, 'vendor/pob/src');
   const jobName = `.agent-${randomUUID()}`, job = path.join(directory, jobName);
   fs.mkdirSync(job);
@@ -275,6 +279,7 @@ export function runPob({ input = null, scenario = 'imported', changes = {}, save
     if (path.dirname(job) !== directory || !path.basename(job).startsWith('.agent-')) throw new Error('Invalid temporary job directory');
     fs.rmSync(job, { recursive: true, force: true });
   }
+  control?.boundary();
   return display(answer,false);
 }
 

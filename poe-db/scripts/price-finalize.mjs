@@ -10,6 +10,7 @@ import * as B from './design-blueprint.mjs';
 import {calculatedState,verifyStateExport} from './design-state.mjs';
 import {atomicJson,readJson,projectRoot} from './workspace.mjs';
 import {attachCraftEstimates} from './craft-estimate.mjs';
+import {componentsFromItem,quoteAny,withPriceContext} from './design-variants.mjs';
 const sha=x=>createHash('sha256').update(x).digest('hex');
 // Exact delivered variants that still need a dated local quote. Rare rows carry
 // their acquisition operations so the quote can state what it includes.
@@ -20,6 +21,32 @@ export function quoteRequests(rows){
   seen.get(key).candidates.push(r.index);
  }
  return {schema:'poe-quote-requests/1',note:'Fill a poe-local-prices/1 quote per row from recorded evidence; the base price is not the item cost',requests:[...seen.values()]};
+}
+// Market reference for quote-request rows that the local poe.ninja snapshot can price (uniques, gems,
+// cluster jewels): dated snapshot price with source. It is a reference for the user, never acquisition
+// evidence: the ledger still needs availability.status 'confirmed', so these rows stay unknown until the
+// user confirms them. Rares are not priced here (no feed prices a finished rare). Cached per variant.
+const marketCache=new Map();
+function marketComponent(r){
+ if(r.acquisition)return null;
+ if(r.kind==='gem'){const m=/^(.+) (\d+)\/(\d+)$/.exec(r.description??'');return m?{kind:'gem',name:m[1],support:true,gem_level:Number(m[2]),gem_quality:Number(m[3])}:null;}
+ const c=componentsFromItem(r.id.replace(/^(item|jewel):/,''),r.description??'')[0];
+ return c&&['unique','cluster'].includes(c.kind)?c:null;
+}
+export function marketReferences(doc,{withContext=withPriceContext}={}){
+ const todo=doc.requests.filter(r=>!marketCache.has(r.id+':'+r.variant));
+ if(todo.length)withContext(ctx=>{for(const r of todo){const c=marketComponent(r);let ref=null;
+  if(c&&ctx){const q=quoteAny(c,ctx);ref={cost_class:q.cost_class,chaos:q.chaos??null,chaos_range:q.chaos_range??null,source:q.source??null,date:q.date??null,snapshot_id:q.snapshot_id??null,method:q.method??null,warnings:(q.warnings??[]).map(w=>w.code)};}
+  else ref={cost_class:'unknown',reason:c?'price database unavailable':(r.acquisition?'rare: no feed prices a finished rare':'not a feed-priced component')};
+  marketCache.set(r.id+':'+r.variant,ref);}});
+ const requests=doc.requests.map(r=>({...r,market_reference:marketCache.get(r.id+':'+r.variant)}));
+ return {...doc,market_reference_note:'market_reference is a dated poe.ninja snapshot price, not acquisition evidence; quote-draft.json copies exact ones with availability.status market_snapshot, which the ledger keeps unknown until set to confirmed from recorded evidence',requests};
+}
+// poe-local-prices/1 draft from exact market references: the user reviews, sets availability to
+// confirmed with a source and adds remaining rows; untouched, every draft row stays unknown in the ledger.
+export function quoteDraft(doc,{league=null,platform='pc'}={}){
+ const quotes=doc.requests.filter(r=>r.market_reference?.cost_class==='exact'&&Number.isFinite(r.market_reference.chaos)).map(r=>({id:r.id,variant:r.variant,source:r.market_reference.source,date:r.market_reference.date,cost_class:'exact',currency:'chaos',low:r.market_reference.chaos,high:r.market_reference.chaos,includes:r.includes??[],availability:{status:'market_snapshot',source:null}}));
+ return {schema:'poe-local-prices/1',league,platform,draft:true,note:'Market snapshot prices; set availability {status: confirmed, source} only from recorded acquisition evidence',quotes};
 }
 // Opt-in craftsim route estimates for quote-request rows (request.craft_estimates). Estimates are a separate
 // estimated class for the user; they never enter the ledger or within_budget. Cached per exact variant because
@@ -87,7 +114,7 @@ export function finalizeKits({xml,alternatives=null,plans=null,quotes,out,league
  if(list.length+bundles.length>12)throw Error('At most 12 alternatives including plans');
  const dir=path.resolve(out);fs.mkdirSync(dir,{recursive:true});const rows=[...completedRows];
  const report={schema:'poe-local-final/2',status:'unconfirmed',selected:null,certified:false,alternatives:rows,pareto:[],request,selection_policy:request?.preferences?.priority??'cost',omitted:['probabilistic craftsim routes and route costs','independent acquisition verification','nested cluster reproduction'],limitations:['Conditional PoB calculation, not game test','Delivered item quotes must include all acquisition operations']};
- const persist=()=>{Object.assign(report,rankPackages(rows,report.selection_policy));report.tradeoffs=tradeoffReport(rows,report.pareto);const chosen=rows.find(r=>r.index===report.selected);report.certified=!!chosen&&!chosen.unknown_checks.length&&!(chosen.failed_checks??[]).length;report.status=chosen?'selected_conditional':'unconfirmed';atomicJson(path.join(dir,'report.json'),report);atomicJson(path.join(dir,'quote-requests.json'),estimatedQuoteRequests(quoteRequests(rows),request?.craft_estimates));if(chosen)fs.copyFileSync(path.resolve(projectRoot,chosen.xml),path.join(dir,'selected.xml'));else fs.rmSync(path.join(dir,'selected.xml'),{force:true});};
+ const persist=()=>{Object.assign(report,rankPackages(rows,report.selection_policy));report.tradeoffs=tradeoffReport(rows,report.pareto);const chosen=rows.find(r=>r.index===report.selected);report.certified=!!chosen&&!chosen.unknown_checks.length&&!(chosen.failed_checks??[]).length;report.status=chosen?'selected_conditional':'unconfirmed';atomicJson(path.join(dir,'report.json'),report);{const qr=marketReferences(estimatedQuoteRequests(quoteRequests(rows),request?.craft_estimates));atomicJson(path.join(dir,'quote-requests.json'),qr);atomicJson(path.join(dir,'quote-draft.json'),quoteDraft(qr,{league:request?.league??'Covens of Umbra'}));}if(chosen)fs.copyFileSync(path.resolve(projectRoot,chosen.xml),path.join(dir,'selected.xml'));else fs.rmSync(path.join(dir,'selected.xml'),{force:true});};
  persist();
  for(const [index,candidate] of [{file:xml},...list.map(file=>({file})),...bundles.map(plan=>({plan}))].entries()){
   if(rows.some(r=>r.index===index))continue;

@@ -12,6 +12,8 @@ This slice covers the active item, skill and tree sets. Nested Clusters acquisit
 
 An explicit agreed conversion may be provided as `conversion: {from: "divine", to: "chaos", rate: 100, confirmed: true, date: "ISO timestamp", source: "recorded agreement", league: "League", platform: "pc"}`. The rate is an example, not a market quote. Market/date mismatch leaves Divine quotes unknown. Earlier statements above about unsupported conversion and absence of local package comparison describe package 7 and are superseded by this section.
 
+Since package 22 every `quote-requests.json` row carries `market_reference` (poe.ninja snapshot price with source and date, exact or estimated; rares and unpriced kinds are unknown with a reason) and finalize writes `quote-draft.json`: a `poe-local-prices/1` draft with the exact market rows and `availability.status: market_snapshot`. Market data is not acquisition evidence, so the ledger reports those rows as `acquisition_unconfirmed` until the user sets `confirmed` with a source.
+
 ## Local package generation (bounded S4 entry)
 
 `price ledger finalize --xml base.xml --plans plans.json --request request.json --quotes quotes.json --budget-chaos 25 --out result`

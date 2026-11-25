@@ -79,7 +79,7 @@ export function itemProposalScore(candidate,axes,family,hints=new Map()){
  for(const line of text.split('\n')){const v=nodeValue(line,axes,{family}).value;if(v<=0)continue;const n=(line.match(/[+-]?\d+(?:\.\d+)?/g)??[]).map(Number).filter(n=>n>0);magnitude+=v*(1+Math.log1p(Math.min(500,n.length?Math.max(...n):0)))/5;}
  return magnitude+Math.min(3,hints.get(candidate.generated?.name)??0);
 }
-export function proposeBuildMoves({file,run,gems,axes=broadAxes,round=0,limit=16,maxDistance=14,allowUnpriced=true,cards=[],rares=false,rareCoverage=null}){
+export function proposeBuildMoves({file,run,gems,axes=broadAxes,round=0,limit=16,maxDistance=14,allowUnpriced=true,cards=[],rares=false,rareCoverage=null,mainSkills=false}){
  const build=readBuild(file),t=loadTree(),cls=t.classes.find(c=>c.name===build.class),allocated=new Set([...build.allocated].map(Number));
  const main=build.groups.find(g=>g.index===build.main_socket_group),active=main?.gems.find(g=>!gems.get(g.skill_id)?.is_support);
  const family=gems.get(active?.skill_id)?.types?.includes('Attack')?'attack':gems.get(active?.skill_id)?.types?.includes('Minion')?'minion':'caster';
@@ -148,6 +148,10 @@ export function proposeBuildMoves({file,run,gems,axes=broadAxes,round=0,limit=16
  }
  const enabled=build.groups.filter(g=>g.enabled&&!g.source).map(g=>({label:g.label,slot:g.slot,main:g.index===build.main_socket_group,gems:g.gems.filter(x=>x.enabled).map(x=>({name:x.name,level:x.level,quality:x.quality}))}));
  const packed=packAuraGroups(enabled,gems);
+ // Opt-in main-skill scope change inside one base: another enabled group with an active damage skill
+ // becomes the main group (same gems and sockets, only the main flag moves). PoB measures the result.
+ if(mainSkills){const damaging=g=>g.gems.some(x=>{const t=[...gems.values()].find(y=>y.name===x.name&&!y.is_support)?.types??[];return (t.includes('Attack')||t.includes('Spell')||t.includes('Minion'))&&!t.some(k=>['Aura','Curse','Buff','Movement','Travel','Blink','Warcry','Guard'].includes(k));});
+  for(const g of enabled.filter(g=>!g.main&&damaging(g)).slice(0,2))moves.push({id:'main-skill-'+g.label?.replace(/[^A-Za-z0-9]+/g,'')+'-'+enabled.indexOf(g),kind:'main-skill',resource:'skills',changes:{skills:{remove_groups:build.groups.filter(x=>!x.source).map(x=>x.index),add_groups:enabled.map((x,i)=>({...x,label:x.label||('Group '+(i+1)),main:x===g}))}}});}
  if(packed.length<enabled.length)moves.push({id:'shared-enlighten',kind:'auras',resource:'skills',changes:{skills:{remove_groups:build.groups.filter(g=>!g.source).map(g=>g.index),add_groups:packed}}});
  for(const group of build.groups.filter(g=>g.enabled&&!g.source&&g.index!==build.main_socket_group))
   moves.unshift({id:'simplify-group-'+group.index,kind:'simplification',resource:'skills',changes:{skills:{remove_groups:[group.index]}}});

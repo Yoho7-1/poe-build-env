@@ -58,3 +58,12 @@ test('local scopes validate bases, reject plans and require an equal useful shar
  assert.throws(()=>generateLocalScopes({request:req({local_base_xml:[base,other],local_plans:{}}),localPrices:{},out,budgetCalcs:40}),/bound to one base/);
  assert.throws(()=>generateLocalScopes({request:req({local_base_xml:[base,other]}),localPrices:{},out,budgetCalcs:10}),/at least 8/);
 });
+test('opt-in main-skill move switches the main group inside one base and PoB applies it',async()=>{
+ const {proposeBuildMoves,normaliseChanges}=await import('../scripts/design-search.mjs');const {loadGems}=await import('../scripts/design-generate.mjs');const {runPob}=await import('../scripts/pob.mjs');
+ const fixture=path.join(projectRoot,'poe-db/fixtures/fireball-control.xml'),dir=fs.mkdtempSync(path.join(projectRoot,'research/lab/designs/main-skill-test-')),two=path.join(dir,'two.xml'),out=path.join(dir,'switched.xml');
+ runPob({input:fs.readFileSync(fixture),scenario:'sustained',changes:{skills:{add_groups:[{label:'Second',slot:null,gems:[{name:'Freezing Pulse',level:20,quality:0}]}]}},saveXml:two});
+ const gems=loadGems(),run=runPob({input:fs.readFileSync(two),scenario:'sustained'});
+ const move=proposeBuildMoves({file:two,run,gems,limit:60,mainSkills:true}).find(m=>m.kind==='main-skill');assert(move,'main-skill move expected');
+ const r=runPob({input:fs.readFileSync(two),scenario:'sustained',changes:move.changes,saveXml:out}); // gearless fixture: no sockets to plan, so changes are applied as proposed
+ const b=readBuild(out);assert.equal(b.groups.find(g=>g.index===b.main_socket_group).gems[0].name,'Freezing Pulse');assert(r.output);
+});

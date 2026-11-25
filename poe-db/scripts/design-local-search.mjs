@@ -17,8 +17,8 @@ import {currentCalculationControl} from './calculation-control.mjs';
 // The lead category rotates among the top three so one kind never monopolises
 // a small quota, and moves already tried from the same parent are skipped.
 const ORDER={
- reduce:['downgrade','rare-down','simplification','package','auras','tree','rare-up','item','supports','jewel','cluster','anoint','ascendancy','mastery','flask'],
- improve:['rare-up','item','tree','supports','package','jewel','cluster','anoint','ascendancy','mastery','auras','flask','rare-down','simplification','downgrade'],
+ reduce:['downgrade','rare-down','simplification','package','auras','tree','rare-up','item','supports','main-skill','jewel','cluster','anoint','ascendancy','mastery','flask'],
+ improve:['rare-up','item','tree','supports','main-skill','package','jewel','cluster','anoint','ascendancy','mastery','auras','flask','rare-down','simplification','downgrade'],
 };
 export const pricePressure=ledger=>ledger?.status==='over_budget'?'reduce':ledger?.status==='within_budget'?'improve':'explore';
 export function allocateMoves(pool,{pressure='explore',cursor=0,limit=1,tried=new Set()}={}){
@@ -57,7 +57,7 @@ export function automaticLocalSearch({request,quotes,dir,budgetCalcs,gems}) {
   },
   propose:(state,round,limit)=>{
    currentCalculationControl()?.boundary();
-   const rareCoverage=[],pool=proposeBuildMoves({file:state.file,run:state.run,gems,round,limit:Math.max(16,limit*4),allowUnpriced:true,cards:[],rares:true,rareCoverage});
+   const rareCoverage=[],pool=proposeBuildMoves({file:state.file,run:state.run,gems,round,limit:Math.max(16,limit*4),allowUnpriced:true,cards:[],rares:true,rareCoverage,mainSkills:!request.skill});
    const row=report.alternatives.find(r=>r.index===(state.file===request.local_base_xml?0:files.indexOf(state.file)+1));
    const tried=triedFrom.get(state.key)??new Set();triedFrom.set(state.key,tried);
    const {moves:proposals,allocation}=allocateMoves(pool,{pressure:pricePressure(row?.ledger),cursor:cursor++,limit,tried});

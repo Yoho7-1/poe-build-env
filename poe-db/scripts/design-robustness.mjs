@@ -31,8 +31,8 @@ export const DEFAULT_BOSS_TIERS = ['map_boss', 'pinnacle', 'uber'];
 export const DEFAULT_MANDATORY_SCENARIOS = ['boss:map_boss', 'rare'];
 export const NOT_CHECKED = [
   { aspect: 'on_kill_absent', reason: 'sustained scenario already disables Killed Recently and Onslaught; other on-kill sources are not enumerated' },
-  { aspect: 'flask_uptime', reason: 'flask and charge uptime are inherited from the XML configuration; no flask-limited scenario in this slice' },
-  { aspect: 'burst_vs_sustained', reason: 'only the sustained and unbuffed scenarios are calculated; burst is the imported peak configuration and is not compared' },
+  { aspect: 'flask_uptime', reason: 'partial flask uptime is not modelled; only all flasks active (inherited) and all flasks off (no_flasks scenario)' },
+  { aspect: 'burst_overlap', reason: 'the burst scenario is the imported peak configuration; it does not prove that its effects overlap in play' },
   { aspect: 'acquisition_order', reason: 'order of item purchases between stages is not derived; only stages saved in the XML are checked' },
   { aspect: 'thorns_ground_on_death', reason: 'reflect, ground degen and on-death effects are outside PoB; see build_checks per scenario' }
 ];
@@ -94,7 +94,7 @@ function scenarioRow(id, spec, row, extra) {
 }
 
 // Planned scenarios in priority order. cost = logical calculation reservations (analysis-engine dedupes per batch).
-export function planScenarios({ request, mapMods = DEFAULT_MAP_MODS, bossTiers = DEFAULT_BOSS_TIERS, unbuffed = true }) {
+export function planScenarios({ request, mapMods = DEFAULT_MAP_MODS, bossTiers = DEFAULT_BOSS_TIERS, unbuffed = true, burst = true, noFlasks = true }) {
   const tier = request.map_tier, list = [], omitted = [];
   for (const b of bossTiers) {
     if (!['map_boss', 'pinnacle', 'uber'].includes(b)) { omitted.push({ id: 'boss:' + b, reason: 'unknown_boss_tier' }); continue; }
@@ -102,6 +102,9 @@ export function planScenarios({ request, mapMods = DEFAULT_MAP_MODS, bossTiers =
   }
   list.push({ id: 'rare', kind: 'rare', scenario: 'sustained', spec: { enemy: 'rare', tier, mods: [] }, cost: 1, playerChanged: false });
   if (unbuffed) list.push({ id: 'boss:map_boss:unbuffed', kind: 'boss', scenario: 'unbuffed', spec: { enemy: 'map_boss', tier, mods: [] }, cost: 1, playerChanged: true });
+  // Imported peak configuration (PoB burst) and the sustained boss fight with every flask slot inactive.
+  if (burst) list.push({ id: 'boss:map_boss:burst', kind: 'boss', scenario: 'burst', spec: { enemy: 'map_boss', tier, mods: [] }, cost: 1, playerChanged: true });
+  if (noFlasks) list.push({ id: 'boss:map_boss:no_flasks', kind: 'boss', scenario: 'sustained', spec: { enemy: 'map_boss', tier, mods: [] }, cost: 1, playerChanged: true, flasksOff: true });
   const db = loadEnemyDb(), band = bandOfTier(tier);
   for (const id of mapMods) {
     const mod = db.map_mods[id];
@@ -115,7 +118,7 @@ export function planScenarios({ request, mapMods = DEFAULT_MAP_MODS, bossTiers =
 }
 
 export function robustnessReport({ xml, request, out = null, budgetCalcs = 40, mapMods = DEFAULT_MAP_MODS, bossTiers = DEFAULT_BOSS_TIERS, unbuffed = true, progression = true,
-  concurrency = defaultConcurrency, stopFile = null, wallTimeMs = null, gems = null, mandatoryScenarios = DEFAULT_MANDATORY_SCENARIOS } = {}) {
+  concurrency = defaultConcurrency, stopFile = null, wallTimeMs = null, gems = null, mandatoryScenarios = DEFAULT_MANDATORY_SCENARIOS, burst = true, noFlasks = true } = {}) {
   const isMandatory = id => mandatoryScenarios === 'all' || mandatoryScenarios.includes(id);
   if (!xml || !fs.existsSync(xml)) throw Error('robustness: --xml file not found');
   if (!Number.isInteger(budgetCalcs) || budgetCalcs < 3) throw Error('robustness: budget-calcs must be an integer >= 3 (baseline, export replay, one scenario)');
@@ -124,7 +127,9 @@ export function robustnessReport({ xml, request, out = null, budgetCalcs = 40, m
   const file = path.resolve(xml), text = fs.readFileSync(file, 'utf8');
   const control = calculationControl({ limit: budgetCalcs, stopFile, wallTimeMs });
   const left = () => budgetCalcs - control.used;
-  const plan = planScenarios({ request: req, mapMods, bossTiers, unbuffed });
+  const plan = planScenarios({ request: req, mapMods, bossTiers, unbuffed, burst, noFlasks });
+  // Flask slots switched off with their own item text (PoB requires the text with the active flag).
+  const flaskOff = () => ({ replace_items: [...readBuild(file).slots].filter(([slot, t]) => /^Flask \d$/.test(slot) && t).map(([slot, text]) => ({ slot, text, active: false })) });
   const omitted = [...plan.omitted], scenarios = [], errors = [];
   const report = { schema: ROBUSTNESS_SCHEMA, game: 'poe1', patch: '3.30', xml: rel(file), status: 'running', stop_reason: null,
     request: { map_tier: req.map_tier, level: req.level, criteria: requestCriteria(req), mandatory_scenarios: mandatoryScenarios }, budget: { limit: budgetCalcs, used: 0 } };
@@ -159,7 +164,8 @@ export function robustnessReport({ xml, request, out = null, budgetCalcs = 40, m
     for (const s of plan.scenarios) {
       if (haltReason) { omitted.push({ id: s.id, reason: haltReason }); continue; }
       if (s.cost > left()) { omitted.push({ id: s.id, reason: 'calculation_limit', cost: s.cost, left: left() }); continue; }
-      try { rows.set(s.id, analyzeEncounter({ file, scenario: s.scenario, spec: s.spec, concurrency })); }
+      if (s.flasksOff && !flaskOff().replace_items.length) { omitted.push({ id: s.id, reason: 'no_flasks_in_build' }); continue; }
+      try { rows.set(s.id, analyzeEncounter({ file, scenario: s.scenario, spec: s.spec, concurrency, ...(s.flasksOff ? { base: flaskOff() } : {}) })); }
       catch (e) { if (e?.stopped) { onHalt(e); omitted.push({ id: s.id, reason: haltReason }); } else errors.push({ id: s.id, error: String(e.message ?? e).slice(0, 500) }); }
     }
     // Baseline summary uses the clean map boss and rare as design-generate does; missing ones stay null.
@@ -216,19 +222,19 @@ export function robustnessReport({ xml, request, out = null, budgetCalcs = 40, m
 }
 
 export const robustnessHelp = {
-  usage: 'design robustness --xml <file> --request <request.json> [--out <dir>] [--budget-calcs N] [--map-mods a,b|none] [--boss-tiers map_boss,pinnacle,uber] [--no-unbuffed] [--no-progression] [--mandatory-scenarios boss:map_boss,rare|all] [--stop-file <path>] [--wall-time-ms N]',
-  note: 'Bounded check of a finished design XML: baseline reopen + export replay, boss tiers, rare, unbuffed boss, common dangerous map mods, saved progression stages. Request minimums decide overall only on mandatory scenarios (default: map boss and rare of request.map_tier, as generate); others are reported as stress. Partial report on limit; unknown never passes.'
+  usage: 'design robustness --xml <file> --request <request.json> [--out <dir>] [--budget-calcs N] [--map-mods a,b|none] [--boss-tiers map_boss,pinnacle,uber] [--no-unbuffed] [--no-burst] [--no-flask-check] [--no-progression] [--mandatory-scenarios boss:map_boss,rare|all] [--stop-file <path>] [--wall-time-ms N]',
+  note: 'Bounded check of a finished design XML: baseline reopen + export replay, boss tiers, rare, unbuffed boss, imported burst, boss without flasks, common dangerous map mods, saved progression stages. Request minimums decide overall only on mandatory scenarios (default: map boss and rare of request.map_tier, as generate); others are reported as stress. Partial report on limit; unknown never passes.'
 };
 
 export function robustnessCommand(args) {
-  const { options } = flags(args, ['xml', 'request', 'out', 'budget-calcs', 'map-mods', 'boss-tiers', 'stop-file', 'wall-time-ms', 'concurrency', 'mandatory-scenarios'], ['no-unbuffed', 'no-progression', 'help']);
+  const { options } = flags(args, ['xml', 'request', 'out', 'budget-calcs', 'map-mods', 'boss-tiers', 'stop-file', 'wall-time-ms', 'concurrency', 'mandatory-scenarios'], ['no-unbuffed', 'no-progression', 'no-burst', 'no-flask-check', 'help']);
   if (options.help) return robustnessHelp;
   if (!options.xml || !options.request) throw Error('Usage: ' + robustnessHelp.usage);
   const list = v => (v == null ? undefined : v === 'none' ? [] : String(v).split(',').map(s => s.trim()).filter(Boolean));
   const int = (v, name) => { if (v == null) return undefined; const n = Number(v); if (!Number.isInteger(n) || n < 0) throw Error(`--${name} must be a non-negative integer`); return n; };
   const r = robustnessReport({ xml: path.resolve(options.xml), request: readJson(path.resolve(options.request)), out: options.out ? path.resolve(options.out) : null,
     budgetCalcs: int(options['budget-calcs'], 'budget-calcs') ?? 40, mapMods: list(options['map-mods']), bossTiers: list(options['boss-tiers']),
-    unbuffed: !options['no-unbuffed'], mandatoryScenarios: options['mandatory-scenarios'] === 'all' ? 'all' : list(options['mandatory-scenarios']) ?? DEFAULT_MANDATORY_SCENARIOS, progression: !options['no-progression'], stopFile: options['stop-file'] ? path.resolve(options['stop-file']) : null,
+    unbuffed: !options['no-unbuffed'], burst: !options['no-burst'], noFlasks: !options['no-flask-check'], mandatoryScenarios: options['mandatory-scenarios'] === 'all' ? 'all' : list(options['mandatory-scenarios']) ?? DEFAULT_MANDATORY_SCENARIOS, progression: !options['no-progression'], stopFile: options['stop-file'] ? path.resolve(options['stop-file']) : null,
     wallTimeMs: int(options['wall-time-ms'], 'wall-time-ms') ?? null, concurrency: int(options.concurrency, 'concurrency') ?? defaultConcurrency });
   // Brief view: the report file holds everything.
   return { status: r.status, stop_reason: r.stop_reason, budget: r.budget, summary: r.summary, omitted: r.omitted, errors: r.errors, report: r.report ?? null };

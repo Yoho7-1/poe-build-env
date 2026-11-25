@@ -3,14 +3,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { dbRoot, projectRoot } from '../scripts/workspace.mjs';
-import { robustnessReport } from '../scripts/design-robustness.mjs';
+import { robustnessReport, planScenarios } from '../scripts/design-robustness.mjs';
 
 const xml = path.join(dbRoot, 'fixtures/fireball-control.xml');
 const request = extra => ({ schema: 'poe-design-request/1', classes: [], level: 90, map_tier: 16, ...extra });
 
 test('robustness: real PoB scenarios, per-scenario criteria, unknown is not pass', () => {
   const out = path.join(projectRoot, 'research/lab/designs/s6-robustness-test');
-  const r = robustnessReport({ xml, out, budgetCalcs: 6, mapMods: ['exposure', 'no-such-mod'], bossTiers: ['map_boss'], unbuffed: false,
+  const r = robustnessReport({ xml, out, budgetCalcs: 6, mapMods: ['exposure', 'no-such-mod'], bossTiers: ['map_boss'], unbuffed: false, burst: false, noFlasks: false,
     request: request({ minimum_requirements: { boss_dps: 1 }, mandatory: { mana_sustained: true, resistances_capped: true } }) });
   assert.equal(r.status, 'done');
   assert.equal(r.budget.used, 6);
@@ -38,7 +38,7 @@ test('robustness: real PoB scenarios, per-scenario criteria, unknown is not pass
   assert.equal(r.summary.stress.criteria.mandatory_mana_sustained.status, exposure.metrics.mana_sustain >= 0 ? 'pass' : 'fail');
   assert.deepEqual(r.summary.missing_mandatory, []);
   // Made mandatory explicitly, the stress result decides the requirement too (fail or unknown, never a silent pass).
-  const all = robustnessReport({ xml, budgetCalcs: 6, mapMods: ['exposure'], bossTiers: ['map_boss'], unbuffed: false, progression: false, mandatoryScenarios: 'all',
+  const all = robustnessReport({ xml, budgetCalcs: 6, mapMods: ['exposure'], bossTiers: ['map_boss'], unbuffed: false, burst: false, noFlasks: false, progression: false, mandatoryScenarios: 'all',
     request: request({ mandatory: { mana_sustained: true } }) });
   assert.notEqual(all.summary.criteria.mandatory_mana_sustained.status, 'pass');
   assert.ok(all.scenarios.every(s => s.role === 'mandatory'));
@@ -67,4 +67,12 @@ test('map mod verdict includes sustained recovery loss', async () => {
   assert.equal(sweepVerdict(row(-10)).verdict, 'ok');
   assert.deepEqual(sweepVerdict(row(-60)), { verdict: 'caution', reasons: ['recovery -60%'] });
   assert.equal(sweepVerdict(row(-100)).verdict, 'avoid');
+});
+
+test('burst and no-flask boss scenarios are planned as stress; a build without flasks omits the latter', () => {
+  const plan = planScenarios({ request: request({}), mapMods: [], bossTiers: ['map_boss'], unbuffed: false });
+  assert.deepEqual(plan.scenarios.map(s => s.id), ['boss:map_boss', 'rare', 'boss:map_boss:burst', 'boss:map_boss:no_flasks']);
+  const r = robustnessReport({ xml, budgetCalcs: 8, mapMods: [], bossTiers: ['map_boss'], unbuffed: false, progression: false, request: request({}) });
+  assert.ok(r.omitted.some(o => o.id === 'boss:map_boss:no_flasks' && o.reason === 'no_flasks_in_build'));
+  assert.equal(r.scenarios.find(s => s.id === 'boss:map_boss:burst').role, 'stress');
 });

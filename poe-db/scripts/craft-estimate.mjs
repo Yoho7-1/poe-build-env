@@ -150,3 +150,34 @@ export function attachCraftEstimates(doc,{episodes=40,seed=1,policy=null,max_ste
  });
  return {...doc,requests,craft_estimate_note:'craft_estimate is a craft-lab-v2 model estimate (cost class estimated/unknown); it never prices the delivered item. A dated quote of the exact variant is still required.'};
 }
+
+// Essence routes for a rare: for each target natural affix type, the highest-level essence that
+// guarantees a mod of that type on this item class at this item level. Only data lookups; the route's
+// success and spend still come from the simulation.
+export function essencePolicies(acquisition,{limit=2}={}){
+ const cat=catalog(),base=acquisition?.operations?.find(o=>o.op==='base'),ilvl=acquisition?.craftsim_scenario?.item?.item_level??100;
+ if(!base)return [];
+ const want=new Set((acquisition.craftsim_scenario?.target?.all??[]).flatMap(t=>t.min_tier??[]).map(t=>t.type));
+ const out=[];
+ for(const type of want){
+  const rows=[...cat.essences.values()].filter(e=>{const mod=cat.mods.get(e.mods?.[base.item_class]);return mod?.type===type&&(e.item_level_restriction==null||ilvl<=e.item_level_restriction||e.level>=6);})
+   .sort((a,b)=>b.level-a.level||(a.name<b.name?-1:1));
+  const e=rows[0];if(!e)continue;
+  out.push({id:'essence:'+e.name,guarantees:type,essence:e.name,essence_level:e.level,rules:[{action:{type:'essence',essence:e.name}}]});
+  if(out.length>=limit)break;
+ }
+ return out;
+}
+
+// Same scenario, same seed and episode count for every candidate route. A best route is named only
+// when every candidate has a Chaos value from local exact quotes; otherwise units are not comparable.
+export function compareCraftPolicies(acquisition,{episodes=40,seed=1,max_steps=50,prices=null,essences=2}={}){
+ const candidates=[{id:'alch_chaos',rules:null},...essencePolicies(acquisition,{limit:essences})];
+ const rows=candidates.map(c=>{let est;try{est=craftEstimate(acquisition,{episodes,seed,max_steps,prices,policy:c.rules??'alch_chaos'});}catch(e){est={status:'not_estimable',reason:'error: '+e.message,cost:{class:'unknown'}};}
+  return {policy:c.id,guarantees:c.guarantees??null,status:est.status,success_rate:est.success_rate??null,chaos:est.cost?.chaos?.chaos??null,per_success:est.cost?.per_success_with_bench??null,low_sample:est.cost?.low_sample??null,estimate:est};});
+ const priced=rows.filter(r=>r.status==='estimated'&&Number.isFinite(r.chaos));
+ const comparable=priced.length===rows.filter(r=>r.status==='estimated').length&&priced.length>0;
+ const best=comparable?priced.sort((a,b)=>a.chaos-b.chaos)[0].policy:null;
+ return {schema:'poe-craft-policy-comparison/1',episodes,seed,max_steps,best,reason:best?null:'units_not_comparable_or_no_success',
+  note:'Same scenario, seed and episodes per route; estimated class only, never a quote',routes:rows};
+}

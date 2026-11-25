@@ -267,3 +267,10 @@
 - Результат: на s11-rare/priced повторная финализация (s16-certified) — выбран тот же вариант, certified true; все 11 проверок pass. Это сертификация состояния и полной ведомости по локальным (здесь SYNTHETIC) ценам, а не рыночного факта или игрового теста. Gearless фикстура честно получает fail по requirements и resources.
 - readBuild(file, text) принимает текст XML.
 - Проверки: design-state, design-state-export (обновлён тест, ранее закреплявший resources unknown; новый тест evidenceChecks), local-packages, design-integrity, design-jobs, calculation-control — 19/19 и 1/1 pass; design-search, design-robustness, price-ledger — pass.
+
+## Пакет 17 — выбор маршрута крафта: chaos spam против essence (S3) (25.11.2026)
+
+- essencePolicies (craft-estimate.mjs): для каждого целевого natural-типа rare — эссенция высшего уровня, которая гарантирует мод этого типа на классе предмета (только данные Craft Lab v2). compareCraftPolicies прогоняет alch_chaos и до двух essence-маршрутов на одном сценарии с тем же seed, числом эпизодов и max_steps. Лучший маршрут называется только когда у всех оценённых маршрутов есть Chaos из точных датированных локальных котировок; иначе best null, units_not_comparable_or_no_success. Класс по-прежнему estimated/unknown.
+- CLI: item acquire --estimate --policy auto → craft_routes.
+- Пример (Hubris Circlet, life + fire res, 20 эпизодов): alch_chaos 30% успеха (около 79 Chaos Orb и 3 Alchemy на успех), Deafening Essence of Anger 100% (около 9.6 эссенций на успех), Deafening Essence of Greed 0 успехов — unknown. Пояс прототипа (10 эпизодов): essence-маршруты 0 успехов — unknown на малой выборке. Это модель Craft Lab v2, не игровой тест; fossil/harvest маршруты автоматически не подбираются.
+- Проверки: craft-estimate 4/4 (новый тест: одинаковые настройки маршрутов, без цен best null).

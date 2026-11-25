@@ -53,3 +53,12 @@ test('Chaos only from exact dated quotes; quote-request rows get craft_estimate'
  assert.equal(out.requests[0].craft_estimate.cost.class,'estimated');assert.equal(out.requests[1].craft_estimate,undefined);
  assert.equal(out.requests[2].craft_estimate.status,'not_estimable');assert.equal(doc.requests[0].craft_estimate,undefined);
 });
+
+test('policy comparison adds essence routes on identical settings and names no best without Chaos prices',async()=>{
+ const {rareAcquisition}=await import('../scripts/design-acquisition.mjs');const {essencePolicies,compareCraftPolicies}=await import('../scripts/craft-estimate.mjs');
+ const a=rareAcquisition(['Rarity: RARE','T','Hubris Circlet','Item Level: 84','Implicits: 0','+107 to maximum Life','+39% to Fire Resistance'].join('\n'),{slot:'Helmet'});
+ const ess=essencePolicies(a);assert(ess.some(e=>e.guarantees==='FireResistance'));
+ const c=compareCraftPolicies(a,{episodes:5,max_steps:10,essences:1});
+ assert.equal(c.routes.length,2);assert(c.routes.every(r=>r.estimate.seed===1&&r.estimate.episodes===5));
+ assert.equal(c.best,null);assert(c.routes.every(r=>['estimated','unknown','not_estimable'].includes(r.status)));
+});

@@ -11,7 +11,7 @@ import {emptyItem,itemTags,capacity} from '../experiments/craft-lab/v2/item.mjs'
 import {currencyName} from '../experiments/craft-lab/v2/catalog.mjs';
 import {tierInfo} from '../experiments/craft-lab/v2/draw.mjs';
 import {renderRoll} from '../experiments/craft-lab/v2/export.mjs';
-import {craftEstimate,priceAdapter,LIMITS} from './craft-estimate.mjs';
+import {craftEstimate,compareCraftPolicies,priceAdapter,LIMITS} from './craft-estimate.mjs';
 
 let cached=null;const catalog=()=>cached??=loadCatalog();
 export const isRareText=text=>/^\s*Rarity:\s*RARE\s*$/im.test(text??'');
@@ -157,9 +157,9 @@ export function rarePackages(groups,{limit=4}={}){
  return out;
 }
 
-const ACQ_USAGE='item acquire --xml build.xml [--slot Slot] [--variants N] [--bench N] [--packages N] [--estimate [--episodes N] [--seed S] [--max-steps N] [--policy alch_chaos] [--convert]]';
+const ACQ_USAGE='item acquire --xml build.xml [--slot Slot] [--variants N] [--bench N] [--packages N] [--estimate [--episodes N] [--seed S] [--max-steps N] [--policy alch_chaos|auto] [--convert]]';
 export const acquireHelp={
- [ACQ_USAGE]:'Rare acquisition records of the active kit (operations, tiers, eldritch sources, anoint, sockets) with a craftsim scenario seed; --variants drop/lower/raise neighbours, --bench open-affix bench neighbours, --packages two-slot rare packages; --estimate runs the craft-lab-v2 Monte Carlo on the scenario (cost class estimated/unknown, craftsim currency counts; --convert adds Chaos only from exact dated local Currency quotes)'
+ [ACQ_USAGE]:'Rare acquisition records of the active kit (operations, tiers, eldritch sources, anoint, sockets) with a craftsim scenario seed; --variants drop/lower/raise neighbours, --bench open-affix bench neighbours, --packages two-slot rare packages; --estimate (--policy auto compares Chaos spam with essence routes on the same seed and episodes; best only when all routes have local Chaos prices) runs the craft-lab-v2 Monte Carlo on the scenario (cost class estimated/unknown, craftsim currency counts; --convert adds Chaos only from exact dated local Currency quotes)'
 };
 const intOpt=(v,d,lo,hi,name)=>{const n=v==null?d:Number(v);if(!Number.isInteger(n)||n<lo||n>hi)throw Error('--'+name+' must be '+lo+'..'+hi);return n;};
 export async function acquireCommand(args){
@@ -175,7 +175,7 @@ export async function acquireCommand(args){
   const items=rows.map(([slot,text])=>{
    const v=n||bench||pk?rareVariants({text,slot,limit:Math.max(n,pk?2:0),bench}):null,acquisition=rareAcquisition(text,{slot});
    return {slot,acquisition,...(v?{variants:v.variants.map(x=>({id:x.id,operation:x.operation,text:x.changes.replace_items[0].text})),coverage:v.coverage,_v:v.variants}:{}),
-    ...(est?{craft_estimate:craftEstimate(acquisition,{...est,prices})}:{})};
+    ...(est?(est.policy==='auto'?{craft_routes:compareCraftPolicies(acquisition,{episodes:est.episodes,seed:est.seed,max_steps:est.max_steps,prices})}:{craft_estimate:craftEstimate(acquisition,{...est,prices})}):{})};
   });
   const packages=pk?rarePackages(items.map(i=>({slot:i.slot,variants:i._v??[]})),{limit:pk}).map(p=>({id:p.id,operation:p.operation,slots:p.resource})):undefined;
   for(const i of items)delete i._v;

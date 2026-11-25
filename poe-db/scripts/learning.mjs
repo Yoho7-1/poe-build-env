@@ -174,7 +174,7 @@ export async function evaluateCandidate(id,{root=projectRoot,notify=()=>{},force
   const pairs=[];
   const selectedBefore=process.env.POE_LEARNING_MODEL;
   try{for(const ascendancy of POLICY.generator_ascendancies){
-    const request={schema:'poe-design-request/1',classes:[{ascendancy}],themes:[],avoid_themes:[],level:95,map_tier:16,assumptions:['Frozen neutral learning comparison; no personal profile or budget']};
+    const request={schema:'poe-design-request/1',classes:[{ascendancy}],themes:[],avoid_themes:[],level:95,map_tier:16,assumptions:['Frozen neutral learning comparison; no personal profile or budget'],joint_search:false}; // stable generator for model evaluation, comparable with earlier accepted evaluations
     const runs=[];
     for(const v of [a,b]){
       process.env.POE_LEARNING_MODEL=versionFile(v.id,root);notify(`Generator: ${ascendancy} / ${v.id}`);

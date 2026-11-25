@@ -63,6 +63,30 @@ test('local scopes validate bases, reject plans and require an equal useful shar
  assert.throws(()=>generateLocalScopes({request:req({local_base_xml:[base,other],local_plans:{}}),localPrices:{},out,budgetCalcs:40}),/bound to one base/);
  assert.throws(()=>generateLocalScopes({request:req({local_base_xml:[base,other]}),localPrices:{},out,budgetCalcs:10}),/at least 8/);
 });
+test('adaptive scope allocation spends the reserve on a second round from the leading kit within the limit',async()=>{
+ const {generateLocalScopes,scopeAllocation}=await import('../scripts/design-generate.mjs');
+ const base=path.join(projectRoot,'research/lab/designs/s7-smoke/prototypes/boneshatter--juggernaut.xml');
+ if(!fs.existsSync(base))return;
+ const out=tmpDir('scopes-adaptive-'),other=path.join(out,'copy.xml');fs.copyFileSync(base,other);
+ const req=extra=>({schema:'poe-design-request/1',classes:[],themes:[],avoid_themes:[],level:95,map_tier:16,budget:{amount:25,currency:'chaos'},preferences:{priority:'boss_dps'},local_base_xml:[base,other],...extra});
+ assert.deepEqual(scopeAllocation(req({}),40,2),{mode:'equal',share:20,reserve:0});
+ assert.deepEqual(scopeAllocation(req({local_scope_allocation:'adaptive'}),40,2),{mode:'adaptive',share:12,reserve:16,fraction:0.4});
+ assert.throws(()=>scopeAllocation(req({local_scope_allocation:'adaptive',local_scope_reserve:0.9}),40,2),/0\.1\.\.0\.6/);
+ assert.throws(()=>scopeAllocation(req({local_scope_allocation:'adaptive'}),20,2),/at least 8/);
+ assert.throws(()=>scopeAllocation(req({local_scope_allocation:'greedy'}),40,2),/equal' or 'adaptive/);
+ // Stub scope runner: scope 1 leads; each run uses budget-2 calculations, so round 2 gets the reserve plus 2+2 unspent.
+ const calls=[];const kit=(i,dps,xml)=>({index:i,eligible:true,xml,ledger:{status:'within_budget',exact_chaos:{high:10}},metrics:{boss_dps:dps,weakest_max_hit:1,ehp:1}});
+ const runScope=({request,budgetCalcs,out:sub})=>{calls.push({base:request.local_base_xml,budget:budgetCalcs,alloc:request.local_scope_allocation});
+  const dps=request.local_base_xml===other?200:request.local_base_xml===base?100:300;const xml=path.relative(projectRoot,request.local_base_xml);
+  return {status:'done',selected:'local-0',front:['local-0'],calculations:{used:budgetCalcs-2},packages:{alternatives:[kit(0,dps,xml)]}};};
+ const r=generateLocalScopes({request:req({local_scope_allocation:'adaptive'}),localPrices:{},out:path.join(out,'run'),budgetCalcs:40,runScope});
+ assert.equal(calls.length,3);assert.equal(calls[2].base,other);assert.equal(calls[2].budget,40-10-10);assert(calls.every(c=>c.alloc===undefined));
+ assert.equal(r.allocation.second_round.leader_scope,1);assert.equal(r.equal_budget_per_scope,null);assert(r.calculations.used<=40);
+ assert.equal(r.scopes.at(-1).round,2);assert(r.prototypes.some(p=>p.id==='local-s1-r2-0'));
+ // Equal mode: no second round, equal shares as before.
+ calls.length=0;const e=generateLocalScopes({request:req({}),localPrices:{},out:path.join(out,'eq'),budgetCalcs:40,runScope});
+ assert.equal(calls.length,2);assert(calls.every(c=>c.budget===20));assert.equal(e.allocation.second_round,null);assert.equal(e.equal_budget_per_scope,20);
+});
 test('opt-in main-skill move switches the main group inside one base and PoB applies it',async()=>{
  const {proposeBuildMoves,normaliseChanges}=await import('../scripts/design-search.mjs');const {loadGems}=await import('../scripts/design-generate.mjs');const {runPob}=await import('../scripts/pob.mjs');
  const fixture=path.join(projectRoot,'poe-db/fixtures/fireball-control.xml'),dir=tmpDir('main-skill-'),two=path.join(dir,'two.xml'),out=path.join(dir,'switched.xml');

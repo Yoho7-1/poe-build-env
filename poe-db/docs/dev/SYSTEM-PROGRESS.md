@@ -12,10 +12,10 @@
 | S1 | Частично | Durable design jobs: ID, этапы, лимиты, checkpoint, лучший проверенный результат, общая блокировка CLI/UI, stop/deadline, no-progress. Нет resume внутри шага поиска. |
 | S2 | По фактам | Все 11 checks состояния получают статус с основанием (tree, ascendancy, masteries, items, requirements, sockets, resources, configuration, scenarios, engine, export); certified требует отсутствия unknown и fail. Вложенные Clusters — items unknown (в корпусе нет примера для проверки replay). |
 | S3 | Частично | Полная ведомость по локальным датированным ценам; операции получения rare (`item acquire`), соседи rare (аффикс, тир, bench), пакеты двух rare, quote-requests.json; оценка крафта craftsim только estimated/unknown, сравнение chaos/essence/fossil маршрутов. Нет harvest, пар fossil, multimod, независимой availability. |
-| S4 | Частично | Локальный поиск по 1 или 2–4 base XML с равной долей расчётов и общим Pareto; распределение квоты по категориям с учётом цены; смена main skill внутри базы (opt-in). Нет адаптивного распределения между архитектурами (ждёт S7). |
+| S4 | Частично | Локальный поиск по 1 или 2–4 base XML с равной долей расчётов и общим Pareto; распределение квоты по категориям с учётом цены; смена main skill внутри базы (opt-in). Адаптивное распределение (opt-in `local_scope_allocation: adaptive`, резерв 0.4 на второй круг от лидирующего комплекта) реализовано; парная проверка на двух базах S14 при лимите 80 (SYNTHETIC цены, `research/lab/designs/s4-adaptive-20261125`) дала тот же выбор и метрики, что equal (66 против 70 расчётов) — улучшение не показано, по умолчанию остаётся equal. |
 | S5 | Частично | Упрощения (одна или несколько групп, уровень гема, аффиксы rare), отчёт `tradeoffs` (Chaos за единицу DPS/EHP/max hit). |
 | S6 | Встроен | `design robustness`: обязательные сценарии (map boss и rare тира запроса) и stress (pinnacle, uber, unbuffed, burst, без фласок, моды карт с учётом восстановления); mana по сценарию; этап `request.robustness` в локальном и обычном generate/job. Нет частичного uptime фласок. |
-| S7 | Контракт | `compare run|verify|summary`: равный бюджет, уровни program_test/validation/independent, защита от утечки, протокол по hash; история активаций и `learning rollback --to`. Реальное сравнение подготовлено, но не запущено. Прирост обучения не доказан. |
+| S7 | Контракт | `compare run|verify|summary`: равный бюджет, уровни program_test/validation/independent, защита от утечки, протокол по hash; история активаций и `learning rollback --to`. Первое реальное сравнение 25.11.2026 (`research/lab/benchmarks/s7-equal-budget-20261125`, protocol valid): joint search on против off, лимит 400 — verdict `improved` (independent 2 improved / 2 unchanged, validation 2/2, регрессий нет). Прирост только boss DPS (Lightning Arrow +3.4%, Summon Skeletons +10.1%; validation SRS +37.2%, Barrage +50%), EHP и max hit без изменений; кандидат тратит на ~27 расчётов больше в пределах того же лимита (никто не упёрся в 400). По итогу joint search включён по умолчанию в design generate (`--no-joint-search` выключает); оценка моделей в learning оставлена на стабильном генераторе (joint_search:false) для сопоставимости с прежними evaluation. Прирост обучения модели не доказан. |
 | S8 | Частично | Навыки `.agents/skills` описывают новые команды. Нет проверенного сквозного прогона ассистента от запроса до гайда. |
 
 ## Пакеты этой серии (кратко)
@@ -29,6 +29,7 @@
 16. Проверки S2 по фактам; строгая сертификация.
 17. Сравнение маршрутов крафта: chaos spam, essence, fossil.
 18–19. Кэш пула unique и запросов цен: повторное построение пула ходов около 28 с → 0.1 с.
+20. Сравнение S7 и joint search по умолчанию; S4 adaptive (opt-in, не доказан); маршруты крафта S3: Harvest reforge/augment/swap (assume), пары fossil, bench-финиш с multimod (сессия s3-craft-routes). Сравнение S7 равного лимита (joint search on/off, 8 задач): improved без регрессий, только по boss DPS; `corpus discover --tags` и повторы сетевых ошибок (сессия training-sources).
 
 ## Найденные и исправленные ошибки (для контроля)
 

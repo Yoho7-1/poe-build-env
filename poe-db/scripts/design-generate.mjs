@@ -665,7 +665,8 @@ function finishPrototype({ id, dir, file, final, finalChanges, request, row, bud
   if (fs.existsSync(xml)) fs.rmSync(xml);
   final=runPob({ input: fs.readFileSync(file), scenario: 'sustained', changes: finalChanges, saveXml: xml }); budget.take(1);
   let joint=null,refinementFallback=null;
-  if(request.joint_search===true&&budget.left()>=15){
+  // Joint search is on by default since the S7 equal-limit comparison of 25.11.2026 (improved, no regressions); request.joint_search:false or --no-joint-search turns it off.
+  if(request.joint_search!==false&&budget.left()>=15){
     const cap=Math.min(32,budget.left()-5);
     const originalXml=fs.readFileSync(xml,'utf8'),originalFinal=final;let charged=0;
     try{
@@ -1275,8 +1276,8 @@ export const designHelp = {
   ...reverseHelp,
   'design request [--profile <build.json> | --request req.json] [--ascendancy A,B] [--themes t1,t2] [--level N] [--map-tier N]': 'Build Request Mode: structured request from the profile (unknown = null, defaults listed in assumptions), blueprint schema id and success criteria',
   'design candidates [same request options] [--limit 30]': 'Main-skill candidates from the knowledge DB x requested ascendancies: theme/axis/ascendancy-synergy score and excluded skills with reasons (no engine)',
-  'design generate --request request.json (local_base_xml, local_prices, budget chaos; optional local_plans, preferences.priority, robustness {budget_calcs, mandatory_scenarios}) [--budget-calcs N] [--out dir]': 'Local path: bounded search or plan bundles on one base XML, complete-kit ledger, quote-requests.json, optional robustness stage on the selected XML with its own limit',
-  'design generate [same request options] [--limit 6] [--screen 24] [--budget-calcs 1000] [--links 6] [--gems id,id] [--seed both|only|none] [--no-novelty] [--no-lab] [--out dir]': 'Candidates -> (scratch: greedy axis tree + generic rare kit; corpus seed: tree/items/jewels/flasks/masteries of the closest corpus build of the ascendancy with only the main group replaced; --seed both by default) -> structural novelty vs the corpus as an extra Pareto axis (--no-novelty off) -> PoB screen -> PoB-probed supports/auras/curse enabler -> T-tier boss/rare encounters -> hard filters -> Pareto front; Blueprints, XML and report in research/lab/designs/<run>/, rejected prototypes as lab failures',
+  'design generate --request request.json (local_base_xml, local_prices, budget chaos; optional local_plans, preferences.priority, robustness {budget_calcs, mandatory_scenarios}; local_base_xml may list 2..4 XMLs with local_scope_allocation equal|adaptive and local_scope_reserve 0.1..0.6) [--budget-calcs N] [--out dir]': 'Local path: bounded search or plan bundles on one base XML (or equal/adaptive shares over 2..4 bases; adaptive spends the reserve on a second round from the leading kit, opt-in, not proven better), complete-kit ledger, quote-requests.json, optional robustness stage on the selected XML with its own limit',
+  'design generate [same request options] [--no-joint-search] [--limit 6] [--screen 24] [--budget-calcs 1000] [--links 6] [--gems id,id] [--seed both|only|none] [--no-novelty] [--no-lab] [--out dir]': 'Candidates -> (scratch: greedy axis tree + generic rare kit; corpus seed: tree/items/jewels/flasks/masteries of the closest corpus build of the ascendancy with only the main group replaced; --seed both by default) -> structural novelty vs the corpus as an extra Pareto axis (--no-novelty off) -> PoB screen -> PoB-probed supports/auras/curse enabler -> joint tree/item refinement (default since the S7 comparison; --no-joint-search off) -> T-tier boss/rare encounters -> hard filters -> Pareto front; Blueprints, XML and report in research/lab/designs/<run>/, rejected prototypes as lab failures',
   'design verify --example <id> [--prototype] [--limit N] [--screen N] [--budget-calcs N]': 'Generator check: synthetic request from a reference example (class + main-skill structure, name withheld); reports the rank of the reference skill and, with --prototype, whether it reaches the prototype stage',
   'design show <run-dir>': 'Stored report of a design run'
 };
@@ -1312,30 +1313,57 @@ function robustnessBrief(xml,request,out,options,stopFile){
 // S4 entry: several local base XMLs (different main skills or architectures) searched with an
 // identical calculation share each, then one Pareto/priority selection over all verified kits.
 // Plans are bound to one base hash and are rejected here. A finished scope is reused on rerun.
-export function generateLocalScopes({request,localPrices,out,budgetCalcs,checkpoint}){
+// request.local_scope_allocation 'adaptive' (opt-in; default 'equal') keeps local_scope_reserve of the
+// limit (default 0.4) out of the equal first round and spends it, plus any unspent first-round share,
+// on a second round that searches again from the leading scope's selected kit. The total stays within
+// budgetCalcs; whether this beats 'equal' is decided only by an equal-limit comparison, not assumed.
+export function scopeAllocation(request,budgetCalcs,n){
+ const mode=request.local_scope_allocation??'equal';
+ if(!['equal','adaptive'].includes(mode))throw Error("local_scope_allocation must be 'equal' or 'adaptive'");
+ if(mode==='equal'){const share=Math.floor(budgetCalcs/n);if(share<8)throw Error('budget-calcs too small: each scope needs at least 8 calculations');return {mode,share,reserve:0};}
+ const fraction=request.local_scope_reserve??0.4;
+ if(typeof fraction!=='number'||!(fraction>=0.1&&fraction<=0.6))throw Error('local_scope_reserve must be a number in 0.1..0.6');
+ const share=Math.floor(budgetCalcs*(1-fraction)/n),reserve=budgetCalcs-share*n;
+ if(share<8||reserve<8)throw Error('budget-calcs too small: adaptive allocation needs at least 8 calculations per scope and 8 for the second round');
+ return {mode,share,reserve,fraction};
+}
+export function generateLocalScopes({request,localPrices,out,budgetCalcs,checkpoint,runScope=generateLocalPackages}){
  const bases=request.local_base_xml;
  if(!Array.isArray(bases)||bases.length<2||bases.length>4||new Set(bases).size!==bases.length||bases.some(b=>typeof b!=='string'||!fs.existsSync(path.resolve(projectRoot,b))))throw Error('local_base_xml list needs 2..4 distinct existing XML paths');
  if(request.local_plans)throw Error('local_plans are bound to one base XML; use a single local_base_xml');
- const share=Math.floor(budgetCalcs/bases.length);if(share<8)throw Error('budget-calcs too small: each scope needs at least 8 calculations');
+ const alloc=scopeAllocation(request,budgetCalcs,bases.length),share=alloc.share;
  const dir=path.resolve(out??path.join(projectRoot,'research/lab/designs','local-scopes-'+Date.now()));fs.mkdirSync(dir,{recursive:true});
  const scopes=[],rows=[];let reason=null;
+ const scopeRequest=base=>({...request,local_base_xml:base,local_scope_allocation:undefined,local_scope_reserve:undefined,robustness:undefined});
+ const runOne=(sub,base,budget)=>{const done=path.join(sub,'report.json');let r=fs.existsSync(done)?readJson(done):null;if(r?.status!=='done')r=runScope({request:scopeRequest(base),localPrices,out:sub,budgetCalcs:budget,checkpoint});if(r.status!=='done'&&/stop|wall/i.test(r.reason??''))reason=r.reason;return r;};
  for(const [i,base] of bases.entries()){
-  const sub=path.join(dir,'scope-'+i),done=path.join(sub,'report.json');
-  let r=fs.existsSync(done)?readJson(done):null;
-  if(r?.status!=='done'){
-   if(reason){scopes.push({scope:i,base,status:'omitted',reason});continue;}
-   r=generateLocalPackages({request:{...request,local_base_xml:base,robustness:undefined},localPrices,out:sub,budgetCalcs:share,checkpoint});
-  }
-  if(r.status!=='done'&&/stop|wall/i.test(r.reason??''))reason=r.reason;
-  scopes.push({scope:i,base,status:r.status,reason:r.reason??null,budget:share,used:r.calculations?.used??null,selected:r.selected,front:r.front});
-  for(const row of r.packages?.alternatives??[])rows.push({...row,scope:i,local_index:row.index,index:i*1000+row.index});
+  if(reason){scopes.push({scope:i,base,round:1,status:'omitted',reason});continue;}
+  const r=runOne(path.join(dir,'scope-'+i),base,share);
+  scopes.push({scope:i,base,round:1,status:r.status,reason:r.reason??null,budget:share,used:r.calculations?.used??null,selected:r.selected,front:r.front});
+  for(const row of r.packages?.alternatives??[])rows.push({...row,scope:i,round:1,local_index:row.index,index:i*1000+row.index});
  }
- const policy=request.preferences?.priority??'cost',ranked=rankPackages(rows,policy);
- const prototypes=rows.map(r=>({...r,id:`local-s${r.scope}-${r.local_index}`,status:r.eligible?'passed':'rejected',export_verification:{valid:r.export_valid,key:r.state_key,state_file:r.state_file,differences:[]}}));
+ const policy=request.preferences?.priority??'cost';
+ let second=null;
+ if(alloc.mode==='adaptive'){
+  const usedFirst=scopes.reduce((n,s)=>n+(s.used??0),0),budget=budgetCalcs-usedFirst,lead=rankPackages(rows,policy).selected,leader=rows.find(r=>r.index===lead);
+  const leaderXml=leader?.xml?path.resolve(projectRoot,leader.xml):null;
+  if(reason)second={status:'omitted',reason:'first round stopped: '+reason};
+  else if(!leader)second={status:'omitted',reason:'no selected kit after the first round'};
+  else if(!leaderXml||!fs.existsSync(leaderXml))second={status:'omitted',reason:'leading kit has no saved XML'};
+  else if(budget<8)second={status:'omitted',reason:`only ${budget} calculations left for the second round`};
+  else{
+   const r=runOne(path.join(dir,'round-2'),leaderXml,budget),idx=bases.length;
+   second={status:r.status,reason:r.reason??null,leader_scope:leader.scope,from:leader.xml,budget,used:r.calculations?.used??null,selected:r.selected};
+   scopes.push({scope:leader.scope,base:leader.xml,round:2,status:r.status,reason:r.reason??null,budget,used:r.calculations?.used??null,selected:r.selected,front:r.front});
+   for(const row of r.packages?.alternatives??[])rows.push({...row,scope:leader.scope,round:2,local_index:row.index,index:idx*1000+row.index});
+  }
+ }
+ const ranked=rankPackages(rows,policy);
+ const prototypes=rows.map(r=>({...r,id:`local-s${r.scope}${r.round===2?'-r2':''}-${r.local_index}`,status:r.eligible?'passed':'rejected',export_verification:{valid:r.export_valid,key:r.state_key,state_file:r.state_file,differences:[]}}));
  const selected=prototypes.find(r=>r.index===ranked.selected);
- const report={analysis:'design_generate',mode:'local_scopes',status:scopes.every(s=>s.status==='done')?'done':'partial',reason,request,scopes,equal_budget_per_scope:share,
+ const report={analysis:'design_generate',mode:'local_scopes',status:scopes.every(s=>s.status==='done')&&second?.status!=='partial'?'done':'partial',reason,request,scopes,allocation:{...alloc,second_round:second},equal_budget_per_scope:alloc.mode==='equal'?share:null,first_round_share:share,
   prototypes,front:ranked.pareto.map(i=>prototypes.find(p=>p.index===i).id),selected:selected?.id??null,best_verified:selected?[selected]:[],selection_policy:policy,tradeoffs:tradeoffReport(rows.map(r=>({...r,index:r.index})),ranked.pareto),
-  calculations:{used:scopes.reduce((n,s)=>n+(s.used??0),0),budget:budgetCalcs},omitted:['main skill changes inside one base','unequal or adaptive budget between scopes']};
+  calculations:{used:scopes.reduce((n,s)=>n+(s.used??0),0),budget:budgetCalcs},omitted:['main skill changes inside one base',...(alloc.mode==='equal'?['adaptive budget between scopes (opt-in local_scope_allocation: adaptive)']:[])]};
  const rb=robustnessOptions(request);
  if(rb)report.robustness=!selected?{status:'omitted',reason:'no_selected_xml'}:robustnessBrief(path.resolve(projectRoot,selected.xml),request,path.join(dir,'robustness'),rb,checkpoint?.stopFile??null);
  if(selected)fs.copyFileSync(path.resolve(projectRoot,selected.xml),path.join(dir,'selected.xml'));

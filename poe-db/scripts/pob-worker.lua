@@ -358,6 +358,58 @@ for _,slotName in ipairs(slotNames) do
     end
   end
 end
+-- flask_report (opt-in): PoB's own item tooltip per flask slot. PoB computes flask uptime only there (ItemsTab,
+-- "Flask uptime: X% average, Y% minimum", from passive charge generation alone). env_active is PoB's env.flasks
+-- (Mageblood applies magic utility flasks regardless of the slot toggle, CalcPerform). Each tooltip runs one misc
+-- calculation (toggleFlask), hence opt-in. Read-only; a failure leaves flask_report nil with flask_report_error.
+if request.flask_report then
+  local ok, err = pcall(function()
+    local env = build.calcsTab.mainEnv
+    local modDB = env and env.modDB
+    local left = modDB and modDB:Sum('BASE', nil, 'LeftActiveMagicUtilityFlasks') or 0
+    local right = modDB and modDB:Sum('BASE', nil, 'RightActiveMagicUtilityFlasks') or 0
+    -- Mageblood membership exactly as CalcPerform selects it (orderedSlots, magic utility flasks).
+    local magic, constant = {}, {}
+    for _, slot in ipairs(build.itemsTab.orderedSlots) do
+      local item = build.itemsTab.items[slot.selItemId]
+      if item and item.type == 'Flask' and item.rarity == 'MAGIC' and not (item.baseName:match('Life Flask') or item.baseName:match('Mana Flask') or item.baseName:match('Hybrid Flask')) then table.insert(magic, item) end
+    end
+    for i = 1, math.min(left, #magic) do constant[magic[i]] = true end
+    for i = #magic, math.max(#magic - right + 1, 1), -1 do if right > 0 then constant[magic[i]] = true end end
+    local report = {}
+    for n = 1, 5 do
+      local slotName = 'Flask ' .. n
+      local slot = build.itemsTab.slots[slotName]
+      local item = slot and slot.selItemId and slot.selItemId ~= 0 and build.itemsTab.items[slot.selItemId]
+      if item and item.base and item.base.flask then
+        local f = item.base.flask
+        local kind = (f.life and f.mana) and 'hybrid' or f.life and 'life' or f.mana and 'mana' or 'utility'
+        local tt = new('Tooltip'):Tooltip()
+        build.itemsTab:AddItemTooltip(tt, item, slot)
+        local lines, uptimeLine, chargesLine = {}, nil, nil
+        for _, l in ipairs(tt.lines) do
+          if l.text then
+            local t = StripEscapes(l.text)
+            if t:match('^Flask uptime:') then uptimeLine = t end
+            if t:match('^Charges generated:') then chargesLine = t end
+            if t:match('^Lasts ') or t:match('^Consumes ') or t:match('^Flask ') or t:match('^Charge') or t:match('^Chance to not consume') or t:match('recovered:') then table.insert(lines, t) end
+          end
+        end
+        local unsupported = {}
+        for _, key in ipairs({'explicitModLines','implicitModLines','enchantModLines','scourgeModLines','crucibleModLines'}) do
+          for _, line in ipairs(item[key] or {}) do if line.extra then table.insert(unsupported, line.line) end end
+        end
+        table.insert(report, { slot = slotName, name = item.name, base = item.baseName, rarity = item.rarity, kind = kind,
+          slot_active = slot.active and true or false, env_active = env and env.flasks[item] and true or false,
+          constant = constant[item] and 'mageblood' or nil, uptime_line = uptimeLine, charges_generated_line = chargesLine,
+          tooltip_lines = lines, unsupported_lines = unsupported,
+          base_duration_s = item.flaskData and item.flaskData.duration, charges_used = item.flaskData and item.flaskData.chargesUsed, charges_max = item.flaskData and item.flaskData.chargesMax })
+      end
+    end
+    result.flask_report = report
+  end)
+  if not ok then result.flask_report_error = tostring(err) end
+end
 -- Custom modifier lines that PoB cannot parse are dropped silently by BuildModList; report them.
 result.unparsed_custom_mods = {}
 if request.custom_mods then

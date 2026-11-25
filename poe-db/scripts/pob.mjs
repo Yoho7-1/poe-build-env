@@ -154,13 +154,15 @@ export function runPob({ input = null, scenario = 'imported', changes = {}, save
   if (control) timeout = control.timeout(timeout);
   if (process.platform !== 'win32') throw new Error('This pinned runtime adapter currently supports Windows x64 only');
   if (!scenarios[scenario]) throw new Error(`Unknown scenario: ${scenario}`);
-  const allowed = ['config','custom_mods','enemy_mods','add_support','replace_items','gem_levels','selection','sets','tree','jewels','skills','remove_nodes','variants','node_power','variant_keys'];
+  const allowed = ['config','custom_mods','enemy_mods','add_support','replace_items','gem_levels','selection','sets','tree','jewels','skills','remove_nodes','variants','node_power','variant_keys','flask_report'];
   if(!changes||typeof changes!=='object'||Array.isArray(changes))throw new Error('Changes must be a JSON object');
   for (const key of Object.keys(changes)) if (!allowed.includes(key)) throw new Error(`Unsupported change: ${key}`);
   if(changes.selection!=null) {
     if(typeof changes.selection!=='object'||Array.isArray(changes.selection))throw new Error('selection must be an object');
     for(const [key,value]of Object.entries(changes.selection))if(!['tree_spec','item_set','skill_set','character_level','main_socket_group'].includes(key)||!Number.isInteger(value)||value<1||key==='character_level'&&value>100)throw new Error(`Invalid selection.${key}`);
   }
+  // flask_report: opt-in read-only report of every flask slot from PoB's own item tooltip (uptime from charge generation).
+  if(changes.flask_report!=null&&typeof changes.flask_report!=='boolean')throw new Error('flask_report must be boolean');
   for(const key of ['custom_mods','add_support'])if(changes[key]!=null&&typeof changes[key]!=='string')throw new Error(`${key} must be a string`);
   if(changes.config!=null&&(typeof changes.config!=='object'||Array.isArray(changes.config)))throw new Error('config must be an object');
   for(const [key,value]of Object.entries(changes.config??{}))if(!['number','boolean','string'].includes(typeof value)||(typeof value==='number'&&!Number.isFinite(value)))throw new Error(`Invalid configuration value: ${key}`);
@@ -261,6 +263,7 @@ export function runPob({ input = null, scenario = 'imported', changes = {}, save
       tree_version:result.tree_version,migration:result.migration,minion_output:result.minion_output,
       selection:result.selection,
       equipped_items:result.equipped_items,
+      ...(changes.flask_report?{flask_report:result.flask_report??null,flask_report_error:result.flask_report_error}:{}),
       applied_supports: result.applied_supports, explode_mods: result.explode_mods, skill_disabled_reason:result.skill_disabled_reason, removed_nodes: result.removed_nodes, variants: result.variants, main_skill: result.main_skill,
       conversion: result.conversion, active_skills: result.active_skills, card_export_error: result.card_export_error,
       allocated_points:result.allocated_points,budget:result.budget,engine_warnings:result.engine_warnings,

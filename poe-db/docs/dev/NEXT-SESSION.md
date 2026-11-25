@@ -21,7 +21,11 @@
 
 ## Незавершённое на момент передачи
 
-- Нет. Automation учебного UI возвращён в enabled (pending 0) после S7 и сессий 25.11.2026.
+- Код заморожен после пакета 23 (8e965f5) ради обучения: до его итога `poe-db/scripts`, `poe-db/ui`, базы не менять.
+- Обучение: фоновый `research/lab/mt/pipeline.sh` (ablate-all ~450 новых билдов → learn → baseline/candidate/evaluate), ход — `research/lab/mt/pipeline.log`, итог — `research/lab/mt/evaluate.out` после строки `done`. Корпус 636 вариантов / 625 семей. Отчёт `progress/model-training.md` не написан — составить по этим файлам.
+- S8: `node research/lab/designs/s8-e2e-20261125/run2.mjs` (лимит 1000, затем локальная доводка 100 без цен) ждёт lock в очереди; вывод `run2.log`, `stage1/`, `stage2/`. Прежние попытки — `attempt1..3`.
+- Находки S8 (в навык `poe-build-design` ещё не внесены): `league` в запросе всегда отклоняется; `preferences.priority` только в локальном пути; с бюджетом и без цен rare все прототипы rejected `budget_not_verified` → фронт пуст, лидера брать из отклонённых только по бюджету; нет готового перехода «прототип → локальная доводка»; нужен авторасчёт лимита по числу прототипов и этапам.
+- Automation учебного UI enabled.
 
 ## План
 

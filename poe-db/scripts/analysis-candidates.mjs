@@ -180,8 +180,8 @@ const knowledge = () => once('knowledge', () => {
 });
 
 // ---------- build reading ----------
-export function readBuild(file) {
-  const { root } = decodeBuild(fs.readFileSync(file));
+export function readBuild(file, text = null) {
+  const { root } = decodeBuild(text ?? fs.readFileSync(file));
   const sets = asArray(root.Skills?.SkillSet);
   const active = sets.find(s => String(s.id) === String(root.Skills?.activeSkillSet)) ?? sets[0];
   const groups = asArray(active?.Skill ?? root.Skills?.Skill).map((s, i) => ({ index: i + 1, label: s.label ?? '', slot: s.slot ?? null, enabled: s.enabled !== 'false', source: s.source ?? null,

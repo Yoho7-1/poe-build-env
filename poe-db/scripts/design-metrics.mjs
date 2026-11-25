@@ -3,8 +3,8 @@ import {metrics as coreMetrics} from './analysis-core.mjs';
 import {damageOf} from './analysis-encounter.mjs';
 const round=(v,d=0)=>v==null||!Number.isFinite(v)?null:Math.round(v*10**d)/10**d;
 function bestDps(r){return r&&!r.error?damageOf(r.output??{},null,r.minion_output).best_dps??0:0;}
-// Unparsed lines that count against a kit; flask automation enchants are modelled by the slot's active flag.
-export const kitUnparsed = list => (list ?? []).filter(u => !(/^Flask \d/.test(u.slot ?? '') && /^Used when /.test(u.line ?? '')));
+import {kitUnparsed} from './design-state.mjs';
+export {kitUnparsed};
 export function summarise(final, boss, rare, gem, groups) {
   const o = final.output ?? {};
   const warnings = final.engine_warnings ?? [];

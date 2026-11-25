@@ -87,7 +87,7 @@ export function finalizeKits({xml,alternatives=null,plans=null,quotes,out,league
  if(list.length+bundles.length>12)throw Error('At most 12 alternatives including plans');
  const dir=path.resolve(out);fs.mkdirSync(dir,{recursive:true});const rows=[...completedRows];
  const report={schema:'poe-local-final/2',status:'unconfirmed',selected:null,certified:false,alternatives:rows,pareto:[],request,selection_policy:request?.preferences?.priority??'cost',omitted:['probabilistic craftsim routes and route costs','independent acquisition verification','nested cluster reproduction'],limitations:['Conditional PoB calculation, not game test','Delivered item quotes must include all acquisition operations']};
- const persist=()=>{Object.assign(report,rankPackages(rows,report.selection_policy));report.tradeoffs=tradeoffReport(rows,report.pareto);const chosen=rows.find(r=>r.index===report.selected);report.certified=!!chosen&&!chosen.unknown_checks.length;report.status=chosen?'selected_conditional':'unconfirmed';atomicJson(path.join(dir,'report.json'),report);atomicJson(path.join(dir,'quote-requests.json'),estimatedQuoteRequests(quoteRequests(rows),request?.craft_estimates));if(chosen)fs.copyFileSync(path.resolve(projectRoot,chosen.xml),path.join(dir,'selected.xml'));else fs.rmSync(path.join(dir,'selected.xml'),{force:true});};
+ const persist=()=>{Object.assign(report,rankPackages(rows,report.selection_policy));report.tradeoffs=tradeoffReport(rows,report.pareto);const chosen=rows.find(r=>r.index===report.selected);report.certified=!!chosen&&!chosen.unknown_checks.length&&!(chosen.failed_checks??[]).length;report.status=chosen?'selected_conditional':'unconfirmed';atomicJson(path.join(dir,'report.json'),report);atomicJson(path.join(dir,'quote-requests.json'),estimatedQuoteRequests(quoteRequests(rows),request?.craft_estimates));if(chosen)fs.copyFileSync(path.resolve(projectRoot,chosen.xml),path.join(dir,'selected.xml'));else fs.rmSync(path.join(dir,'selected.xml'),{force:true});};
  persist();
  for(const [index,candidate] of [{file:xml},...list.map(file=>({file})),...bundles.map(plan=>({plan}))].entries()){
   if(rows.some(r=>r.index===index))continue;
@@ -107,8 +107,8 @@ export function finalizeKits({xml,alternatives=null,plans=null,quotes,out,league
    if(request&&(request.themes.length||request.avoid_themes.length))failures.push({code:'theme_validation_unknown',status:'unknown'});
    const ledger=quoteKit(kitManifest(file),data,{league:league??data.league,platform:platform??data.platform,budgetChaos});
    const stateFile=file+'.state.json';atomicJson(stateFile,result.state);
-   const unknown=Object.entries(result.state.checks).filter(([,v])=>v.status==='unknown').map(([k])=>k);
-   rows.push({index,plan:candidate.plan?.id??null,xml:path.relative(projectRoot,file),state_key:result.state.key,state_file:path.relative(projectRoot,stateFile),calculation_id:result.run.calculation_id,export_valid:result.valid,unknown_checks:unknown,ledger,metrics,failures,encounters:{boss:boss?.calculation_id??null,rare:rare?.calculation_id??null},diagnostics:result.state.validation,eligible:result.valid&&!failures.length&&ledger.status==='within_budget'});persist();
+   const unknown=Object.entries(result.state.checks).filter(([,v])=>v.status==='unknown').map(([k])=>k),failedChecks=Object.entries(result.state.checks).filter(([,v])=>v.status==='fail').map(([k])=>k);
+   rows.push({index,plan:candidate.plan?.id??null,xml:path.relative(projectRoot,file),state_key:result.state.key,state_file:path.relative(projectRoot,stateFile),calculation_id:result.run.calculation_id,export_valid:result.valid,unknown_checks:unknown,failed_checks:failedChecks,ledger,metrics,failures,encounters:{boss:boss?.calculation_id??null,rare:rare?.calculation_id??null},diagnostics:result.state.validation,eligible:result.valid&&!failures.length&&ledger.status==='within_budget'});persist();
   }catch(e){persist();throw e;}
  }
  return report;

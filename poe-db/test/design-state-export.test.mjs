@@ -26,7 +26,9 @@ test('shared state mutation replays exact exported XML and rejects metric or byt
   assert.equal(checked.valid,true,JSON.stringify(checked.differences));
   assert.equal(checked.state.checks.export.status,'pass');
   assert.equal(checked.run.output.Life,edited.output.Life);
-  assert.equal(checked.state.checks.resources.status,'unknown');
+  // Resources carry calculation evidence (mana unreserved/cost/sustain) instead of a blanket unknown.
+  assert.ok(['pass','fail'].includes(checked.state.checks.resources.status));assert.ok(Number.isFinite(checked.state.checks.resources.mana_sustain));
+  assert.equal(checked.state.checks.engine.status,'pass');assert.equal(checked.state.checks.scenarios.status,'pass');
   const wrong=structuredClone(edited);wrong.output.Life+=1;
   const drift=verifyStateExport({state,expectedRun:wrong,scenario:'sustained'});
   assert.equal(drift.valid,false);assert.ok(drift.differences.includes('output.Life'));
@@ -57,4 +59,15 @@ test('shared state does not certify missing provenance or unknown replay metrics
  assert.equal(state.checks.tree.status,'unknown');
  assert.ok(replayDifferences({output:{}},{output:{}}).includes('output_unknown'));
  assert.ok(replayDifferences({output:{Life:10},applied_supports:['A']},{output:{Life:10},applied_supports:['B']}).includes('applied_supports'));
+});
+
+test('evidence checks: no evidence stays unknown, wrong scenario and unparsed kit mods fail',async()=>{
+ const {evidenceChecks}=await import('../scripts/design-state.mjs');
+ const {dbRoot}=await import('../scripts/workspace.mjs');const xml=fs.readFileSync(path.join(dbRoot,'fixtures/fireball-control.xml'),'utf8');
+ const context={name:'sustained',definition:{config:{a:true}},config:null};
+ const none=evidenceChecks({xml,run:{scenario:'sustained'},scenario:'sustained',context});
+ assert.equal(none.engine.status,'unknown');assert.equal(none.configuration,undefined);assert.equal(none.resources,undefined);assert.equal(none.items,undefined);
+ const bad=evidenceChecks({xml,run:{scenario:'burst',config:{a:false},unparsed_item_modifiers:[{slot:'Amulet',line:'x'},{slot:'Flask 2',line:'Used when Charges reach full'}]},scenario:'sustained',context});
+ assert.equal(bad.scenarios.status,'fail');assert.deepEqual(bad.configuration.mismatch,['a']);assert.equal(bad.items.unparsed,1);
+ assert.equal(bad.masteries.status,'pass');
 });

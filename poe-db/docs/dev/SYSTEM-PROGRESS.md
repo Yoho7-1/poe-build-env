@@ -274,3 +274,9 @@
 - CLI: item acquire --estimate --policy auto → craft_routes.
 - Пример (Hubris Circlet, life + fire res, 20 эпизодов): alch_chaos 30% успеха (около 79 Chaos Orb и 3 Alchemy на успех), Deafening Essence of Anger 100% (около 9.6 эссенций на успех), Deafening Essence of Greed 0 успехов — unknown. Пояс прототипа (10 эпизодов): essence-маршруты 0 успехов — unknown на малой выборке. Добавлены fossil-маршруты: одиночный fossil с наибольшим весом тегов целевых модов, без fossil, блокирующих тег цели (Alchemy, затем fossil с Primitive Chaotic Resonator). На том же шлеме Pristine Fossil 55% успеха против 30% у chaos spam. Это модель Craft Lab v2, не игровой тест; harvest и пары fossil автоматически не подбираются.
 - Проверки: craft-estimate 4/4 (новый тест: одинаковые настройки маршрутов, essence и fossil маршруты, без цен best null).
+
+## Пакет 18 — скорость пула ходов и вложенные кластеры (25.11.2026)
+
+- Профиль proposeBuildMoves на прототипе: около 17 с на вызов, из них unique-кандидаты 12.8 с (5 слотов по ~2.5 с, SQLite-цены по каждому unique), supports 3.9 с. Пул unique зависит только от слота, классов, уровня, текущего предмета и параметров поиска: generateUniqueCandidates кэширует его на время процесса (без limit, до 64 ключей). Повторный вызов 2–5 мс вместо 2.3–3.1 с, кандидаты те же. Поиск с несколькими состояниями экономит секунды на каждом состоянии; модель-упорядочивание (limit) не кэшируется.
+- Вложенные кластеры: в локальном корпусе (2094 XML) нет сокета на узле кластера (id >= 65536) — проверить replay нечем; items остаётся unknown для таких билдов (пакет 16). Нужен реальный билд с nested cluster.
+- Проверки: candidates + design-search 16/16 pass.

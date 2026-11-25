@@ -310,6 +310,9 @@ export function generateSupportCandidates({ file, group = null, replace = 'auto'
       ...(target.provisional ? ['Replacement target "weakest" is resolved by removal probes at run time; --plan shows the last support as a provisional target.'] : [])] };
 }
 
+// The pool depends only on slot classes, character level, the equipped item name and search options,
+// not on the rest of the build: cache it per process (price snapshot and catalogs are fixed while running).
+const uniquePoolCache = new Map();
 export function generateUniqueCandidates({ file, slot, search = null, limit = null, includeLegacy = false } = {}) {
   const build = readBuild(file);
   const s = normalizeSlot(slot);
@@ -317,6 +320,13 @@ export function generateUniqueCandidates({ file, slot, search = null, limit = nu
   const current = build.slots.get(s);
   const k = knowledge();
   if (current && s.startsWith('Weapon')) { const cls = k.baseClass.get(itemBase(current)); if (cls) classes = [cls]; }
+  const cacheKey = limit == null ? JSON.stringify([s, classes, build.level, current ? itemName(current) : null, search, includeLegacy]) : null;
+  if (cacheKey && uniquePoolCache.has(cacheKey)) return structuredClone(uniquePoolCache.get(cacheKey));
+  const result = uniquePool({ build, s, classes, current, search, limit, includeLegacy });
+  if (cacheKey) { if (uniquePoolCache.size > 64) uniquePoolCache.delete(uniquePoolCache.keys().next().value); uniquePoolCache.set(cacheKey, structuredClone(result)); }
+  return result;
+}
+function uniquePool({ build, s, classes, current, search, limit, includeLegacy }) {
   const catalog = uniquesCatalog().filter(r => classes.includes(r.item_class) && r.availability?.status === 'source_asserted_obtainable');
   const byName = new Map();
   for (const r of catalog) { if (!byName.has(r.name)) byName.set(r.name, []); byName.get(r.name).push(r); }

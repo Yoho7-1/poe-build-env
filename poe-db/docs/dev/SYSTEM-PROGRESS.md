@@ -1,6 +1,6 @@
 # Прогресс SYSTEM-ROADMAP
 
-Обновлено 25.11.2026, после пакета 19 (последний коммит пакетов см. `git log`). План этапов — [SYSTEM-ROADMAP.md](SYSTEM-ROADMAP.md); точка входа и следующий план — [NEXT-SESSION.md](NEXT-SESSION.md). Полный журнал пакетов 1–19 с числами и доказательствами — [archive/SYSTEM-PROGRESS-journal-20261125.md](archive/SYSTEM-PROGRESS-journal-20261125.md); отчёты параллельных сессий — [progress/](progress/).
+Обновлено 26.11.2026, после пакета 24 (последний коммит пакетов см. `git log`). План этапов — [SYSTEM-ROADMAP.md](SYSTEM-ROADMAP.md); точка входа и следующий план — [NEXT-SESSION.md](NEXT-SESSION.md). Полный журнал пакетов 1–19 с числами и доказательствами — [archive/SYSTEM-PROGRESS-journal-20261125.md](archive/SYSTEM-PROGRESS-journal-20261125.md); отчёты параллельных сессий — [progress/](progress/).
 
 Субъективные проценты готовности не используются. Числа PoB — условный расчёт, не игровой тест; цены в демонстрациях — SYNTHETIC.
 
@@ -35,6 +35,8 @@
 23. S8-находки: остановка по лимиту больше не теряет оценённые прототипы (частичный отчёт с метриками и фронтом, задачи и novelty не стартуют без запаса лимита); corpus seed падал на config.customMods (теперь пустое значение очищает блоки custom mods).
 
 26.11, наблюдение (пакет реализации ещё не завершён). Подтверждены живые абляции фонового pipeline и прежний active `b5b35fd34d122cc399252856`; рост корпуса не означает рост качества. `evaluate` не активирует модель, требуется отдельный guard accept. S8 run2 уже упал (stage1 exit 3221225794 → ENOENT report), прежняя запись об ожидании lock исправлена. Источники/данные не менялись из-за freeze. Факты и оставшийся пакет — `progress/model-training.md`, `progress/s8-e2e.md`.
+
+24. Обучение закончено (26.11, 02:29 МСК). Устранена настоящая утечка split: 25/41 held-out карточек, включая 6/10 validation; XML и старый manifest сохранены без замены. Reservations защищены в общем импорте и train/snapshot, полный overlap/hash preflight выполняется до truths. Один исправленный evaluation кандидата `f462671f6d260767dc78dc43` (657 builds / 49 678 components): **rejected** — accuracy 0.689655 → 0.675862, macro-F1 0.528442 → 0.521832, регрессии items/supports/skills и Elementalist/Deadeye; reused validation 10 builds / 145 components. Active остался `b5b35fd34d122cc399252856`; quality control pass, checksums/fingerprint совпали. 2 целевых теста pass. Freeze снят, automation возвращён enabled, pending/active 0. Локальные pipeline/watch исправлены для честного terminal status; S8/чужие staging не интегрировались. Полный отчёт — `progress/model-training.md`, evidence — `research/lab/mt/repair-20261126/`.
 
 ## Найденные и исправленные ошибки (для контроля)
 

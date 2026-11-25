@@ -2,9 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { projectRoot, dbRoot, readJson, atomicJson, hashFile, flags } from './workspace.mjs';
-import { readCards, qualityFilter, loadAblationRows, trainTierModel, predictTier } from './corpus-learn.mjs';
+import { readCards, readTrainingCards, trainingSplit, qualityFilter, loadAblationRows, trainTierModel, predictTier } from './corpus-learn.mjs';
 import { learningDirectory } from './model-order.mjs';
 import {runQualitySuite,hasQualityProof} from './model-quality.mjs';
+import {decodeBuild} from './pob.mjs';
 
 export const POLICY = Object.freeze({ schema:3, validation_builds:10, validation_components_per_kind:3, min_components:100, max_kind_regression:0,
   generator_ascendancies:['Juggernaut','Elementalist','Necromancer','Deadeye'], generator_skills:{Juggernaut:'Ground Slam',Elementalist:'Fireball',Necromancer:'Summon Raging Spirit',Deadeye:'Barrage'}, generator_calculations:400, generator_screen:6, generator_limit:1,
@@ -29,15 +30,17 @@ export function learningStatus(root=projectRoot) {
   return {active,versions:versions.sort((a,b)=>b.created_at.localeCompare(a.created_at)),evaluations,policy:POLICY};
 }
 export function snapshotModel(root=projectRoot) {
-  const quality=qualityFilter(readCards(path.join(root,'research/lab/cards')),{allowSimilar:true});
+  const trainingDir=path.join(root,'research/lab/cards'),reserved=readCards(path.join(root,'research/lab/corpus/heldout/cards'));
+  const split=trainingSplit(readCards(trainingDir),reserved);
+  const quality=qualityFilter(split.keep,{allowSimilar:true});
   const directory=path.join(root,'research/lab/corpus/ablation');
   const reports=fs.existsSync(directory)?fs.readdirSync(directory).filter(f=>f.endsWith('.json')&&quality.keep.has(f.slice(0,-5))).sort().map(f=>({file:`research/lab/corpus/ablation/${f}`,sha256:hashFile(path.join(directory,f))})):[];
   const rows=loadAblationRows({directory,keep:quality.keep});
-  const cards=readCards(path.join(root,'research/lab/cards')).filter(c=>quality.keep.has(path.basename(c.identity.file,'.xml')));
+  const cards=readTrainingCards(trainingDir).filter(c=>quality.keep.has(path.basename(c.identity.file,'.xml')));
   const model=trainTierModel(rows);
   const code=fs.readdirSync(path.join(dbRoot,'scripts')).filter(f=>/\.(mjs|lua|ps1)$/.test(f)).sort().map(f=>[f,hashFile(path.join(dbRoot,'scripts',f))]);
   for(const f of fs.readdirSync(path.join(dbRoot,'ui')).filter(f=>/\.(mjs|js)$/.test(f)).sort())code.push(['ui/'+f,hashFile(path.join(dbRoot,'ui',f))]);
-  const provenance={environment:readJson(path.join(dbRoot,'environment.lock.json')),code_sha256:digest(code),norms_sha256:digest(cards),reports,signatures:cards.map(c=>c.signature).sort()};
+  const provenance={environment:readJson(path.join(dbRoot,'environment.lock.json')),code_sha256:digest(code),norms_sha256:digest(cards),reports,signatures:cards.map(c=>c.signature).sort(),split:{schema:1,reserved:reserved.map(c=>({sha256:c.identity.pob_sha256,signature:c.signature})),excluded:split.excluded}};
   const dataset_sha256=digest(reports),id=digest({dataset_sha256,provenance,model,policy:POLICY}).slice(0,24);
   const v={schema:1,id,created_at:new Date().toISOString(),dataset_sha256,model_sha256:digest(model),model,provenance,
     norm_cards:cards, training_hashes:[...new Set(rows.map(r=>r.build))].sort(),training_signatures:[...new Set(cards.map(c=>c.signature))].sort(),policy:POLICY};
@@ -126,6 +129,22 @@ export function decideUpdate(validation,generator,policy=POLICY) {
   const improved=validation.candidate.accuracy>validation.baseline.accuracy+1e-9||validation.candidate.macro_f1>validation.baseline.macro_f1+1e-9||generator.pairs.some(p=>p.status==='improved');
   return {decision:improved?'accepted':'unchanged',reasons:[improved?'Проверки прогнозов и генератора пройдены без регрессий':'Измеримого улучшения нет; сохранена активная модель']};
 }
+// Preflight the entire frozen set before computing any truth; do not silently replace sources.
+export function validateValidationManifest(manifest,cards,models,directory){
+  const hashes=new Set(),signatures=new Set();
+  for(const c of manifest.builds){
+    if(hashes.has(c.sha256)||signatures.has(c.signature))throw Error('Duplicate validation hash or family');
+    hashes.add(c.sha256);signatures.add(c.signature);
+    if(!cards.some(h=>h.identity.pob_sha256===c.sha256&&h.signature===c.signature))throw Error('Validation card missing or changed: '+c.file);
+    if(models.some(v=>v.training_hashes.includes(c.sha256)||v.training_signatures.includes(c.signature)))throw Error('Validation manifest overlaps training: '+c.file);
+    if(path.basename(c.file)!==c.file)throw Error('Invalid validation filename');
+    const file=path.join(directory,c.file);
+    if(!fs.existsSync(file))throw Error('Validation XML missing: '+c.file);
+    const canonical=decodeBuild(fs.readFileSync(file)).xml;
+    if(createHash('sha256').update(canonical).digest('hex')!==c.sha256)throw Error('Validation XML checksum changed: '+c.file);
+  }
+  return {builds:manifest.builds.length,manifest_sha256:digest(manifest)};
+}
 export async function evaluateCandidate(id,{root=projectRoot,notify=()=>{},force=false}={}) {
   const baseline=ensureBaseline(root),a=readVersion(baseline,root),b=readVersion(id,root);
   const runtime_sha256=runtimeFingerprint();
@@ -133,19 +152,20 @@ export async function evaluateCandidate(id,{root=projectRoot,notify=()=>{},force
   if(!force&&a.model_sha256===b.model_sha256)return {baseline,candidate:id,decision:'unchanged',reasons:['Данные и прогнозы модели не изменились']};
   const {analyzeAblation}=await import('./analysis-ablation.mjs');
   const {generate,loadGems}=await import('./design-generate.mjs');
-  const heldout=readCards(path.join(root,'research/lab/corpus/heldout/cards')).filter(c=>!criticalBuildWarnings(c.quality?.engine_warnings).length).filter(c=>!a.training_hashes.includes(c.identity.pob_sha256)&&!b.training_hashes.includes(c.identity.pob_sha256)&&!a.training_signatures.includes(c.signature)&&!b.training_signatures.includes(c.signature));
+  const heldout=readCards(path.join(root,'research/lab/corpus/heldout/cards')).filter(c=>!criticalBuildWarnings(c.quality?.engine_warnings).length);
   const manifestFile=path.join(learningDirectory(root),'validation-manifest-v2.json');
   let manifest;
   if(fs.existsSync(manifestFile))manifest=readJson(manifestFile);
   else {
-    const sorted=heldout.sort((x,y)=>(x.features.ascendancy+'|'+x.identity.file).localeCompare(y.features.ascendancy+'|'+y.identity.file));
+    const sorted=heldout.filter(c=>![a,b].some(v=>v.training_hashes.includes(c.identity.pob_sha256)||v.training_signatures.includes(c.signature))).sort((x,y)=>(x.features.ascendancy+'|'+x.identity.file).localeCompare(y.features.ascendancy+'|'+y.identity.file));
     const chosen=[],seen=new Set(),signatures=new Set(),hashes=new Set();for(const c of sorted){if(seen.has(c.features.ascendancy)||signatures.has(c.signature)||hashes.has(c.identity.pob_sha256))continue;signatures.add(c.signature);hashes.add(c.identity.pob_sha256);chosen.push(c);seen.add(c.features.ascendancy);if(chosen.length===POLICY.validation_builds)break;}
     for(const c of sorted)if(chosen.length<POLICY.validation_builds&&!signatures.has(c.signature)&&!hashes.has(c.identity.pob_sha256)){chosen.push(c);signatures.add(c.signature);hashes.add(c.identity.pob_sha256);}
     manifest={schema:1,policy:POLICY,created_at:new Date().toISOString(),reuse:'Fixed validation set, not an untouched final test',builds:chosen.map(c=>({file:path.basename(c.identity.file),sha256:c.identity.pob_sha256,signature:c.signature}))};atomicJson(manifestFile,manifest);
   }
+  const preflight=validateValidationManifest(manifest,heldout,[a,b],path.join(root,'research/lab/corpus/heldout/xml'));
+  atomicJson(path.join(dir,id+'.preflight.json'),{...preflight,baseline:a.id,candidate:b.id,runtime_sha256,made_at:new Date().toISOString(),scope:'Fixed reused validation; no independent final-test claim'});
   const cases=[],excluded=[];
   for(const c of manifest.builds){
-    if(!heldout.some(h=>h.identity.pob_sha256===c.sha256&&h.signature===c.signature))throw new Error('Validation manifest overlaps training or its source changed');
     const file=path.join(root,'research/lab/corpus/heldout/xml',c.file);
     if(!fs.existsSync(file))continue;
     notify(`Validation: ${c.file}`);

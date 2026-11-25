@@ -70,6 +70,24 @@ export function readCards(directory = cardDirectory()) {
   if (!fs.existsSync(directory)) return [];
   return fs.readdirSync(directory).filter(f => f.endsWith('.json')).sort().map(f => ({ ...readJson(path.join(directory, f)), _card: f }));
 }
+// Held-out reservations are permanent, including aliases imported after the split.
+// Keep source cards/ablations on disk, but never expose their hashes or families to training.
+export function trainingSplit(cards, reserved) {
+  const hashes=new Set(reserved.map(c=>c.identity?.pob_sha256).filter(Boolean));
+  const signatures=new Set(reserved.map(c=>c.signature).filter(Boolean));
+  const keep=[],excluded=[];
+  for(const c of cards){
+    const reasons=[];
+    if(c.identity?.held_out)reasons.push('held_out_marker');
+    if(c.identity?.pob_sha256&&hashes.has(c.identity.pob_sha256))reasons.push('held_out_hash');
+    if(c.signature&&signatures.has(c.signature))reasons.push('held_out_family');
+    (reasons.length?excluded:keep).push(reasons.length?{card:c._card??null,file:c.identity?.file??null,sha256:c.identity?.pob_sha256??null,signature:c.signature??null,reasons}:c);
+  }
+  return {keep,excluded};
+}
+export function readTrainingCards(directory=cardDirectory()) {
+  return trainingSplit(readCards(directory),readCards(path.join(path.dirname(directory),'corpus/heldout/cards'))).keep;
+}
 const stem = f => String(f ?? '').replace(/\.(xml|json)$/i, '');
 const cardStem = c => stem(c.identity?.file ?? c._card);
 export function qualityFilter(cards, { minLevel = 80, allowSimilar = false } = {}) {
@@ -110,14 +128,14 @@ export function loadAblationRows({ directory = ablationDirectory(), excludeSha =
 }
 
 // Default training rows: stored ablations of the builds that pass the quality filter.
-export function qualityAblationRows({ cards = cardDirectory(), minLevel = 80, ...options } = {}) { return loadAblationRows({ ...options, keep: qualityFilter(readCards(cards), { minLevel }).keep }); }
+export function qualityAblationRows({ cards = cardDirectory(), minLevel = 80, ...options } = {}) { return loadAblationRows({ ...options, keep: qualityFilter(readTrainingCards(cards), { minLevel }).keep }); }
 
 // Ablate every corpus XML that has no stored ablation yet (resumable; PoB does the work). Without all=true only builds
 // whose card passes the quality filter are ablated (an XML without a card is skipped: nothing to judge it by).
 export function ablateCorpus({ limit = null, concurrency, scenario = 'sustained', all = false, minLevel = 80, cards = cardDirectory(), directory = corpusDirectory(), analyze = analyzeAblation } = {}) {
   const xmlDir = path.join(directory, 'xml');
   const out = path.join(directory, 'ablation');
-  const cardList = all ? [] : readCards(cards);
+  const cardList = all ? [] : readTrainingCards(cards);
   const quality = all ? null : qualityFilter(cardList, { minLevel });
   const withCard = new Set(cardList.map(cardStem)), withoutCard = [];
   fs.mkdirSync(out, { recursive: true });
@@ -164,8 +182,8 @@ export function learnCommand(args) {
   const [op] = positional;
   if (op === 'ablate-all') return ablateCorpus({ limit: options.limit ? Number(options.limit) : null, concurrency: options.concurrency ? Number(options.concurrency) : undefined, all: !!options.all, minLevel });
   if (op === 'learn' || op === 'insights') {
-    const quality = options.all ? null : qualityFilter(readCards(), { minLevel });
-    const model = { ...trainTierModel(loadAblationRows({ keep: quality?.keep ?? null })), quality_filter: quality ? { min_level: minLevel, kept: quality.kept, excluded: quality.excluded.length } : 'off (--all)' };
+    const training=readTrainingCards(),quality = options.all ? null : qualityFilter(training, { minLevel });
+    const model = { ...trainTierModel(loadAblationRows({ keep: quality?.keep ?? new Set(training.map(cardStem)) })), quality_filter: quality ? { min_level: minLevel, kept: quality.kept, excluded: quality.excluded.length } : 'off except held-out reservations (--all)' };
     const file = path.join(corpusDirectory(), 'tier-model.json');
     atomicJson(file, model);
     const result = { ...(op === 'learn' ? { model_file: file, builds: model.builds, components: model.rows, keys: Object.keys(model.keys).length }

@@ -7,6 +7,40 @@ import { ensureBaseline,snapshotModel,readVersion,learningStatus,activate,decide
 import { orderByModel } from '../scripts/model-order.mjs';
 import { atomicJson } from '../scripts/workspace.mjs';
 import {qualitySuiteHash,QUALITY_CASES} from '../scripts/model-quality.mjs';
+import {trainingSplit,readTrainingCards} from '../scripts/corpus-learn.mjs';
+import {validateValidationManifest} from '../scripts/learning.mjs';
+import {createHash} from 'node:crypto';
+
+test('held-out reservation excludes later exact and family aliases from a frozen training snapshot',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'poe-split-'));
+ try{
+  const card=(file,hash,signature)=>({identity:{file,pob_sha256:hash,level:95},features:{ascendancy:'Elementalist'},signature});
+  const reserved=card('reserved.xml','reserved-hash','family');
+  atomicJson(path.join(root,'research/lab/corpus/heldout/cards/reserved.json'),reserved);
+  const cards=[card('exact.xml','reserved-hash','alias'),card('family.xml','new-hash','family'),card('clean.xml','clean-hash','clean')];
+  for(const c of cards){atomicJson(path.join(root,'research/lab/cards',c.identity.file+'.json'),c);atomicJson(path.join(root,'research/lab/corpus/ablation',c.identity.file.replace('.xml','.json')),{contract:{input_sha256:c.identity.pob_sha256},rows:[{kind:'supports',label:'X',tier:'core'}]});}
+  assert.equal(trainingSplit(cards,[reserved]).excluded.length,2);
+  assert.equal(readTrainingCards(path.join(root,'research/lab/cards')).length,1);
+  const v=snapshotModel(root);assert.equal(v.model.rows,1);assert.deepEqual(v.training_hashes,['clean-hash']);assert.deepEqual(v.training_signatures,['clean']);assert.equal(v.provenance.split.excluded.length,2);
+  assert(fs.existsSync(path.join(root,'research/lab/corpus/ablation/exact.json')));
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('validation preflight preserves canonical XML hashes and rejects late overlap or changed source',()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'poe-validation-'));
+ try{
+  const xml='<PathOfBuilding><Build level="95"/></PathOfBuilding>',hash=createHash('sha256').update(xml).digest('hex');
+  const manifest={builds:[{file:'one.xml',sha256:hash,signature:'family'},{file:'two.xml',sha256:'other',signature:'late'}]};
+  fs.writeFileSync(path.join(dir,'one.xml'),xml+'\n');
+  const cards=[{identity:{pob_sha256:hash},signature:'family'},{identity:{pob_sha256:'other'},signature:'late'}];
+  const models=[{training_hashes:[],training_signatures:['late']}];
+  assert.throws(()=>validateValidationManifest(manifest,cards,models,dir),/overlaps training: two/);
+  manifest.builds.pop();models[0].training_signatures=[];
+  assert.equal(validateValidationManifest(manifest,cards,models,dir).builds,1);
+  fs.writeFileSync(path.join(dir,'one.xml'),'<PathOfBuilding><Build level="96"/></PathOfBuilding>');
+  assert.throws(()=>validateValidationManifest(manifest,cards,models,dir),/checksum changed/);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
 
 const score=(accuracy=.6)=>({builds:10,components:150,accuracy,macro_f1:accuracy,by_kind:{supports:{n:30,accuracy}}});
 const goodPairs=()=>({quality:{passed:true,tests_sha256:qualitySuiteHash(),checks:Object.fromEntries(QUALITY_CASES.map(k=>[k,true]))},pairs:POLICY.generator_ascendancies.map(ascendancy=>({ascendancy,status:'same'}))});

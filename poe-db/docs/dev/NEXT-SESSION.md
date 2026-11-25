@@ -1,4 +1,4 @@
-# Точка входа мастер-сессии — 25.11.2026 (после пакета 21)
+# Точка входа мастер-сессии — 26.11.2026 (после пакета 24)
 
 Разработка продолжается по поручению пользователя. Работа закоммичена локально на ветке `wp2-wp9-corpus-generator` (без push; ветка опережает `main`). Незакоммиченные изменения других сессий не сбрасывать и не считать мусором.
 
@@ -21,19 +21,19 @@
 
 ## Незавершённое на момент передачи
 
-- Код заморожен после пакета 23 (8e965f5) ради обучения: до его итога `poe-db/scripts`, `poe-db/ui`, базы не менять.
-- Обучение: сессия model-training отключена пользователем; работает фоновый `research/lab/mt/pipeline.sh` (ожидание ablate-all → resumable ablate-all → learn → baseline/candidate/evaluate). На проверке 26.11 абляции продолжают писать результаты; UI enabled, pending 0, active runs 0. Корпус 730 cards / 688 eligible / 676 families / 41 held-out. Активна исходная `b5b35fd34d122cc399252856`; новый вердикт пока неизвестен. `progress/model-training.md` содержит проверенный порядок и риски скрипта: ненулевые exit codes не останавливают следующие этапы, поэтому строка done не доказывает успех. Сверять *.out и evaluation report; отдельный accept только после accepted, с guard expected active, до правок кода. Без повторного обучения/evaluation ради результата и без отката.
+- Обучение завершено 26.11, 02:29 МСК, freeze снят. Старый pipeline упал на настоящем overlap: 25/41 held-out карточек (6/10 validation) попали в training. XML/manifest не менялись. Исправлены общие reservations в импорте/обучении и полный preflight manifest до truths; данные и старые отчёты сохранены.
+- Один исправленный evaluation: кандидат `f462671f6d260767dc78dc43` (657 builds / 49 678 components) **rejected**. Validation 10 builds / 145 components, accuracy 0.689655 → 0.675862, macro-F1 0.528442 → 0.521832; регрессии items/supports/skills и генератора Elementalist/Deadeye. Quality control pass, fingerprint совпал. Active остался `b5b35fd34d122cc399252856`, checksum проверен. Прирост качества не доказан. Это reused validation, не независимый final test. Подробности — `progress/model-training.md`, evidence — `research/lab/mt/repair-20261126/` и `research/lab/learning/evaluations/f462671f6d260767dc78dc43.json`.
 - S8 run2 завершился сбоем, не ждёт lock: stage1 exit 3221225794, пустые stdout/stderr, затем ENOENT stage1/report.json из-за слепого чтения. Причина завершения дочернего процесса не установлена. Новый долгий прогон не запущен. Диагноз и план пакета — `progress/s8-e2e.md`; артефакты — `research/lab/designs/s8-e2e-20261125/run2.log`, `stage1.stdout.json`, `stage1.stderr.log`.
 - Находки S8 (в навык `poe-build-design` ещё не внесены): `league` в запросе всегда отклоняется; `preferences.priority` только в локальном пути; с бюджетом и без цен rare все прототипы rejected `budget_not_verified` → фронт пуст, лидера брать из отклонённых только по бюджету; нет готового перехода «прототип → локальная доводка»; нужен авторасчёт лимита по числу прототипов и этапам.
 - Automation учебного UI enabled.
 
-26.11 пользователь попросил вынести ожидание в фон и экономить токены. Отдельный `research/lab/mt/watch.mjs` наблюдает существующий pipeline, пишет `watch-status.json`/`watch.log` и `result.md`; не запускает обучение или S8. Для accepted выполняет только штатный guard accept; для ошибки — needs_attention и сохранение freeze. Перед продолжением читать эти файлы и сверять active/processes. Документация исправлена; пакет исходных правок S8 пока не начат.
+Фоновое ожидание и исправленный цикл закончены: `research/lab/mt/watch-status.json` и `result.md` содержат terminal rejected, source_freeze=false. Операционный lease и активные вычисления отсутствуют. Automation восстановлен enabled=true, pending 0, active runs 0 (`training-repair-after.json`). Локальный pipeline прекращает цикл при ненулевом rc и не перезаписывает старые результаты; watcher больше не привязан к PID и фиксированному active ID. S8 и чужие staged patches в этот цикл не включались; два чужих audit progress файла оставлены без изменений.
 
 ## План
 
 1. **S8:** один реальный сквозной прогон ассистента по навыкам: design request → generate с robustness и craft_estimates → quote-requests → импорт цен пользователя → финал → RU-гайд; записать, где навык не повёл. Шаг импорта цен требует цен, записанных пользователем (без них quote-requests остаются unknown — это честный итог, не заполнять догадками).
 2. **S4:** сравнение equal против adaptive на нескольких задачах с разными базами при равном лимите; включать adaptive по умолчанию только при улучшении без регрессий. Отдельно: проверить, не объясняется ли прирост joint search лишними ~27 расчётами (сравнение с равным фактическим расходом).
-3. **S7/обучение:** кандидат модели на расширенном корпусе (сессия training-sources добавила ссылки) — `learning baseline|candidate|evaluate` на замороженном коде.
+3. **S7/обучение:** цикл расширенного корпуса закончен rejected; не повторять ради acceptance. Следующий эксперимент требует отдельной гипотезы о регрессиях и нового зафиксированного протокола; текущую активную модель сохранить.
 4. **S2/S3 по мере данных:** replay вложенных кластеров на реальном билде; цены эссенций и fossil в локальном снимке; swap Harvest без assume при появлении данных.
 5. **S6:** заряды фласок от убийств/критов PoB не считает — uptime остаётся нижней границей; синхронизация metadata аур после мутаций joint search.
 6. **Выпуск (согласие):** один полный `node --test`, `doctor --deep`, PR ветки в `main`, data release при изменении данных.

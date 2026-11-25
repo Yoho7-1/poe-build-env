@@ -60,6 +60,10 @@ export function addToCorpus({ file, source = null, trust = 'unknown', originPatc
   } else throw new Error(`Tree ${audit.tree_version} is not supported (3_28/3_29 migrate, 3_30 direct)`);
   const card = buildCard({ file: target, scenario, source: source ?? path.basename(file), trust });
   card.identity.origin = { file: path.basename(file), source_sha256: sha, origin_patch: originPatch ?? (audit.tree_version === '3_30' ? '3.30' : audit.tree_version.replace('_', '.')), migration };
+  if(!heldOut){
+    const reserved=listCards(heldOutCards()).find(c=>c.pob_sha256===card.identity.pob_sha256||c.signature===card.signature);
+    if(reserved)throw new Error(`training refused: held-out reservation (${reserved.file})`);
+  }
   if (heldOut) {
     const why = heldOutCheck(card, heldOut);
     if (why) { if (created || migration?.trees) fs.rmSync(target, { force: true }); throw new Error(`held-out refused: ${why}`); }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { parseFeedHtml, linkLine, discoverPoebuilds, discoverCommand } from '../scripts/corpus-discover.mjs';
+import { parseFeedHtml, linkLine, discoverPoebuilds, discoverCommand, withRetry, POE1_TAGS } from '../scripts/corpus-discover.mjs';
 
 // Shape of one poebuilds.cc feed card (/api/builds `html`), trimmed; text is synthetic.
 const card = ({ id, title, version = '3.30 Covens', asc = 'Luminary', cls = 'Scion', author = 'Someone', links = [] }) =>
@@ -23,9 +23,9 @@ const page1 = card({ id: 'aaa', title: 'Arc &amp; &quot;Spark&quot; Luminary', l
 test('feed outage falls back only to a permitted public class listing',async()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'poe-listing-fallback-')),urls=[];
  try{
- const report=await discoverPoebuilds({out:dir,classes:['witch'],views:['latest'],delayMs:0,fetchSource:async url=>{urls.push(url);if(url.includes('/api/'))throw Error('ECONNRESET');return {bytes:Buffer.from(page1)};}});
+ const report=await discoverPoebuilds({out:dir,classes:['witch'],views:['latest'],delayMs:0,retryMs:0,fetchSource:async url=>{urls.push(url);if(url.includes('/api/'))throw Error('ECONNRESET');return {bytes:Buffer.from(page1)};}});
  assert.equal(report.stop,'public_listing_fallback');assert.equal(report.cards,4);
- assert.equal(urls[1],'https://www.poebuilds.cc/poe1/witch?league=covens');
+ assert.equal(urls.at(-1),'https://www.poebuilds.cc/poe1/witch?league=covens');
  assert.ok(fs.existsSync(path.join(dir,'index.json')));
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
@@ -74,4 +74,21 @@ test('discover command validates its source and options', () => {
   assert.throws(() => discoverCommand(['discover']), /Use corpus discover poebuilds/);
   assert.throws(() => discoverCommand(['discover', 'maxroll']), /Use corpus discover poebuilds/);
   assert.throws(() => discoverCommand(['discover', 'poebuilds', '--max-pages', '0']), /positive integer/);
+});
+
+test('transient fetch errors are retried and tag feeds are walked', async () => {
+  let calls = 0;
+  assert.equal(await withRetry(async () => { if (++calls < 3) throw Error('ECONNRESET'); return 'ok'; }, { baseMs: 0 }), 'ok');
+  assert.equal(calls, 3);
+  await assert.rejects(withRetry(async () => { throw Error('HTTP 404'); }, { baseMs: 0 }), /404/);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'poe-discover-tags-')), paths = [];
+  try {
+    let n = 0;
+    const fetchSource = async url => { const p = new URL(url).searchParams.get('path'); paths.push(p); if (++n % 2) throw Error('ECONNRESET'); return { bytes: Buffer.from(JSON.stringify({ html: page1, hasMore: false, lastId: null })) }; };
+    const r = await discoverPoebuilds({ out: dir, tags: ['spell', 'miscellaneous'], views: ['latest'], delayMs: 0, retryMs: 0, fetchSource });
+    assert.deepEqual(r.feeds.map(f => f.class), ['spell', 'miscellaneous']);
+    assert.ok(paths.includes('/poe1/spell?league=covens') && paths.includes('/poe1/miscellaneous?league=covens'));
+    assert.ok(POE1_TAGS.includes('mageblood'));
+    assert.throws(() => discoverCommand(['discover', 'poebuilds', '--tags', 'bogus']), /--tags must be/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

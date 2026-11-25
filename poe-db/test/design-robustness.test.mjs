@@ -27,15 +27,17 @@ test('robustness: real PoB scenarios, per-scenario criteria, unknown is not pass
   // The fixture has no gear: uncapped resistances fail everywhere.
   assert.equal(r.summary.criteria.mandatory_resistance_fire.status, 'fail');
   assert.equal(boss.status, 'fail');
-  // Exposure changes the player: mana sustain is not reported per encounter and stays unknown, never pass.
-  assert.equal(exposure.metrics.mana_sustain, null);
-  assert.equal(exposure.criteria.find(c => c.code === 'mandatory_mana_sustained').status, 'unknown');
+  // Mana sustain is read from the scenario row itself (exposure changes the player); judged, not inherited.
+  assert.equal(exposure.metrics.mana_sustain_basis, 'scenario');
+  assert.ok(Number.isFinite(exposure.metrics.mana_sustain));
+  assert.equal(exposure.criteria.find(c => c.code === 'mandatory_mana_sustained').status, exposure.metrics.mana_sustain >= 0 ? 'pass' : 'fail');
+  assert.ok('recovery_pct' in exposure.vs_clean);
   assert.ok(exposure.vs_clean && exposure.verdict);
   // Map mods are stress scenarios by default: judged and reported, outside the mandatory summary.
   assert.deepEqual(r.scenarios.map(s => s.role), ['mandatory', 'mandatory', 'stress']);
-  assert.equal(r.summary.stress.criteria.mandatory_mana_sustained.status, 'unknown');
+  assert.equal(r.summary.stress.criteria.mandatory_mana_sustained.status, exposure.metrics.mana_sustain >= 0 ? 'pass' : 'fail');
   assert.deepEqual(r.summary.missing_mandatory, []);
-  // Made mandatory explicitly, the same unknown keeps the requirement from passing.
+  // Made mandatory explicitly, the stress result decides the requirement too (fail or unknown, never a silent pass).
   const all = robustnessReport({ xml, budgetCalcs: 6, mapMods: ['exposure'], bossTiers: ['map_boss'], unbuffed: false, progression: false, mandatoryScenarios: 'all',
     request: request({ mandatory: { mana_sustained: true } }) });
   assert.notEqual(all.summary.criteria.mandatory_mana_sustained.status, 'pass');
@@ -57,4 +59,12 @@ test('robustness: calculation limit gives a partial report with omitted scenario
   assert.equal(r.summary.criteria.minimum_rare_dps.status, 'not_checked');
   assert.notEqual(r.summary.overall, 'pass');
   assert.deepEqual(r.summary.missing_mandatory, ['rare']);
+});
+
+test('map mod verdict includes sustained recovery loss', async () => {
+  const { sweepVerdict } = await import('../scripts/analysis-encounter.mjs');
+  const row = recovery => ({ vs_clean: { recovery_pct: recovery }, defence: { verdict: 'survives_hit' }, build_checks: [], modifiers: [{ method: 'pob_map_affix' }] });
+  assert.equal(sweepVerdict(row(-10)).verdict, 'ok');
+  assert.deepEqual(sweepVerdict(row(-60)), { verdict: 'caution', reasons: ['recovery -60%'] });
+  assert.equal(sweepVerdict(row(-100)).verdict, 'avoid');
 });

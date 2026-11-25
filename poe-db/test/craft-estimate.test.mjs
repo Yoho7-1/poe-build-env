@@ -1,0 +1,55 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {rareAcquisition} from '../scripts/design-acquisition.mjs';
+import {craftEstimate,attachCraftEstimates,POLICIES} from '../scripts/craft-estimate.mjs';
+import {loadCatalog} from '../experiments/craft-lab/v2/catalog.mjs';
+import {train} from '../experiments/craft-lab/v2/training.mjs';
+
+const helmet=['Rarity: RARE','Test Rare','Hubris Circlet','Item Level: 84','Quality: 0','Sockets: B-B-B-B','Implicits: 2',
+ '{exarch}14% of Physical Damage taken Recouped as Life','{eater}24% increased Attack Damage',
+ '+107 to maximum Life','+39% to Fire Resistance','+39% to Cold Resistance','+40 to Intelligence'].join('\n');
+const base=rareAcquisition(helmet,{slot:'Helmet'});
+const withTarget=all=>({...base,craftsim_scenario:{...base.craftsim_scenario,target:{all}}});
+const easy=withTarget([base.craftsim_scenario.target.all[0]]);
+const opts={episodes:10,seed:7,max_steps:25};
+
+test('estimate is deterministic, matches craftsim train and stays estimated',()=>{
+ const a=craftEstimate(easy,opts),b=craftEstimate(easy,opts);
+ assert.deepEqual(a,b);
+ assert.equal(a.game_validated,false);assert.equal(a.model.id,'craft-lab-v2');assert.equal(a.policy,'alch_chaos');assert.equal(a.seed,7);assert.equal(a.episodes,10);
+ assert(a.contract);assert(a.rules.length&&a.rules.every(r=>r.confidence));assert(a.rules.some(r=>r.id==='orb.chaos'));
+ // Same loop as `craftsim train`: identical outcomes and spending.
+ const {seed:_s,...start}=easy.craftsim_scenario;
+ const t=train(loadCatalog(),{start,policy:POLICIES.alch_chaos},{episodes:10,seed:7,max_steps:25});
+ assert.deepEqual(a.simulation.outcomes,t.outcomes);assert.deepEqual(a.simulation.total_spent,t.total_spent);
+ assert(a.success_rate>0);assert.equal(a.status,'estimated');assert.equal(a.cost.class,'estimated');
+ assert.notEqual(a.cost.class,'exact');assert.equal(a.cost.units,'craftsim_currency_counts');
+ assert(a.cost.per_success['Chaos Orb']>0);assert.equal(a.cost.chaos.chaos,null);assert.equal(a.cost.chaos.reason,'no_price_context');
+ assert.deepEqual(a.never,['exact','within_budget']);assert.equal('within_budget' in a.cost||'budget' in a,false);
+ assert.notDeepEqual(craftEstimate(easy,{...opts,seed:8}).simulation.total_spent,a.simulation.total_spent);
+});
+
+test('impossible or missing targets give unknown, never a cost',()=>{
+ // Weapon-only affix type on a helmet: no episode can succeed.
+ const e=craftEstimate(withTarget([{min_tier:[{type:'LocalPhysicalDamagePercent',tier:1}]}]),{episodes:4,seed:1,max_steps:10});
+ assert.equal(e.status,'unknown');assert.equal(e.cost.class,'unknown');assert.equal(e.cost.per_success,null);assert.equal(e.success_rate,0);
+ assert(e.simulation.spent_all_attempts['Chaos Orb'].mean>0);
+ assert.equal(craftEstimate({...base,complete:false}).status,'not_estimable');
+ assert.equal(craftEstimate({...base,craftsim_scenario:null}).cost.class,'unknown');
+ assert.throws(()=>craftEstimate(easy,{episodes:2000,max_steps:500}),/max_steps/);
+});
+
+test('Chaos only from exact dated quotes; quote-request rows get craft_estimate',()=>{
+ const quotes={'Orb of Alchemy':{cost_class:'exact',chaos:0.5,date:'2026-11-20T00:00:00Z',source:'local snapshot',confidence:'high'}};
+ const prices={quote:c=>quotes[c.name]??{cost_class:'unknown',chaos:null},inconsistent_categories:new Set()};
+ const a=craftEstimate(easy,{...opts,prices});
+ const want=a.cost.per_success_with_bench['Chaos Orb']+0.5*a.cost.per_success_with_bench['Orb of Alchemy'];
+ assert.equal(a.cost.chaos.chaos,Math.round(want*100)/100);assert.deepEqual(a.cost.chaos.dates,['2026-11-20T00:00:00Z']);
+ delete quotes['Orb of Alchemy'];
+ const b=craftEstimate(easy,{...opts,prices});assert.equal(b.cost.chaos.chaos,null);assert.deepEqual(b.cost.chaos.missing,['Orb of Alchemy']);
+ const c=craftEstimate(easy,{...opts,prices:{...prices,inconsistent_categories:new Set(['Currency'])}});assert.equal(c.cost.chaos.reason,'inconsistent_currency_conversion');
+ const doc={schema:'poe-quote-requests/1',requests:[{id:'item:Helmet',kind:'rare',acquisition:easy},{id:'gem:x',kind:'gem'},{id:'item:Ring',kind:'rare',acquisition:{...base,craftsim_scenario:null}}]};
+ const out=attachCraftEstimates(doc,{...opts,limit:1});
+ assert.equal(out.requests[0].craft_estimate.cost.class,'estimated');assert.equal(out.requests[1].craft_estimate,undefined);
+ assert.equal(out.requests[2].craft_estimate.status,'not_estimable');assert.equal(doc.requests[0].craft_estimate,undefined);
+});

@@ -33,6 +33,29 @@ test('rare acquisition lists operations and neighbours stay consistent',()=>{
  assert.equal(rareAcquisition('Rarity: UNIQUE\nX\nY'),null);
 });
 
+test('bench neighbours fill one open affix and two-slot rare packages combine neighbours',async()=>{
+ const {rarePackages}=await import('../scripts/design-acquisition.mjs');
+ assert(!rareVariants({text:helmet,slot:'Helmet',limit:2}).variants.some(v=>v.operation.op==='bench'));
+ const {variants,coverage}=rareVariants({text:helmet,slot:'Helmet',limit:2,bench:3});
+ const bench=variants.filter(v=>v.operation.op==='bench');
+ assert.equal(bench.length,3);assert.deepEqual(coverage.bench.open,{prefix:2,suffix:0});
+ for(const v of bench){
+  const text=v.changes.replace_items[0].text,added=text.split('\n').filter(l=>l.startsWith('{crafted}'));
+  assert(added.length>=1);assert(text.startsWith(helmet));assert.equal(v.operation.side,'prefix');
+  assert(!/^ItemGeneration/.test(v.operation.type));assert(Object.keys(v.operation.recipe.cost).length);
+  assert(v.acquisition.complete);assert(v.acquisition.operations.some(o=>o.op==='bench_craft'&&o.mod===v.operation.mod));
+ }
+ // A crafted mod already present: no second bench neighbour (multimod not modelled).
+ const crafted=bench[0].changes.replace_items[0].text;
+ assert.equal(rareVariants({text:crafted,slot:'Helmet',limit:1,bench:2}).coverage.bench.skipped,'crafted_mod_present');
+ const other=variants.map(v=>({...v,id:v.id.replace('Helmet','Gloves'),resource:'Gloves',changes:{replace_items:[{...v.changes.replace_items[0],slot:'Gloves'}]}}));
+ const pk=rarePackages([{slot:'Helmet',variants},{slot:'Gloves',variants:other},{slot:'Ring',variants:[]}],{limit:3});
+ assert.equal(pk.length,3);
+ for(const p of pk){assert.deepEqual(p.changes.replace_items.map(r=>r.slot),['Helmet','Gloves']);assert.equal(p.operation.parts.length,2);assert(p.acquisition.Helmet&&p.acquisition.Gloves);}
+ assert.equal(new Set(pk.map(p=>p.id)).size,3);
+ assert.deepEqual(rarePackages([{slot:'Helmet',variants}]),[]);
+});
+
 test('PoB-saved rare variant keeps acquisition and stays unpriced without a quote',()=>{
  const base=path.join(projectRoot,'poe-db/fixtures/fireball-control.xml');
  const dir=fs.mkdtempSync(path.join(projectRoot,'research/lab/designs/acq-test-')),out=path.join(dir,'variant.xml');
@@ -55,4 +78,14 @@ test('price-aware allocation rotates categories and skips tried moves',async()=>
  assert.deepEqual(allocateMoves(pool,{pressure:'improve',cursor:0,limit:1}).moves.map(m=>m.id),['r2']);
  assert.deepEqual(allocateMoves(pool,{pressure:'reduce',cursor:0,limit:1,tried:new Set(['d'])}).moves.map(m=>m.id),['r1']);
  assert.deepEqual(allocateMoves(pool,{pressure:'improve',limit:4}).moves.map(m=>m.id),['r2','u','t','r1']);
+});
+
+test('quote requests get cached opt-in craft estimates that never price the item',async()=>{
+ const {estimatedQuoteRequests}=await import('../scripts/price-finalize.mjs');
+ const acq=rareAcquisition(helmet,{slot:'Helmet'}),doc={schema:'poe-quote-requests/1',requests:[{id:'item:Helmet',variant:'a'.repeat(64),kind:'item',acquisition:acq,candidates:[0]},{id:'gem:1:1',variant:'b'.repeat(64),kind:'gem',acquisition:null,candidates:[0]}]};
+ assert.equal(estimatedQuoteRequests(doc,undefined),doc);
+ const t0=Date.now(),a=estimatedQuoteRequests(doc,{episodes:5,max_steps:10}),first=Date.now()-t0;
+ const est=a.requests[0].craft_estimate;assert(['estimated','unknown'].includes(est.cost?.class??est.status));assert.equal(a.requests[1].craft_estimate,undefined);
+ assert(!JSON.stringify(est).includes('"exact"')||JSON.stringify(est.never??[]).includes('exact'));
+ const t1=Date.now(),b=estimatedQuoteRequests(doc,{episodes:5,max_steps:10});assert.deepEqual(b.requests[0].craft_estimate,est);assert(Date.now()-t1<=first+5);
 });

@@ -3,6 +3,8 @@ import {metrics as coreMetrics} from './analysis-core.mjs';
 import {damageOf} from './analysis-encounter.mjs';
 const round=(v,d=0)=>v==null||!Number.isFinite(v)?null:Math.round(v*10**d)/10**d;
 function bestDps(r){return r&&!r.error?damageOf(r.output??{},null,r.minion_output).best_dps??0:0;}
+// Unparsed lines that count against a kit; flask automation enchants are modelled by the slot's active flag.
+export const kitUnparsed = list => (list ?? []).filter(u => !(/^Flask \d/.test(u.slot ?? '') && /^Used when /.test(u.line ?? '')));
 export function summarise(final, boss, rare, gem, groups) {
   const o = final.output ?? {};
   const warnings = final.engine_warnings ?? [];
@@ -23,7 +25,7 @@ export function summarise(final, boss, rare, gem, groups) {
     unmet_requirements: warnings.filter(w => /do not meet|too many gems|not enough sockets/i.test(w)), skill_disabled: final.skill_disabled_reason ?? null,
     // Flask activation triggers ("Used when Charges reach full", the kit's automatic flasks) carry no stat: PoB leaves
     // them unparsed and models them through the slot's active flag, so they are not unparsed kit modifiers.
-    unparsed_item_mods: (final.unparsed_item_modifiers ?? []).filter(u => !(/^Flask \d/.test(u.slot ?? '') && /^Used when /.test(u.line ?? ''))).length, engine_warnings: warnings,
+    unparsed_item_mods: kitUnparsed(final.unparsed_item_modifiers).length, engine_warnings: warnings,
     budget: final.budget ?? null
   };
 }

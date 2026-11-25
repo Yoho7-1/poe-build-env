@@ -6,6 +6,7 @@ import {runPob} from './pob.mjs';
 import {calculatedState} from './design-state.mjs';
 import {valuesOf} from './design-optimize.mjs';
 import {finalizeKits} from './price-finalize.mjs';
+import {kitUnparsed} from './design-metrics.mjs';
 import {atomicJson} from './workspace.mjs';
 import {currentCalculationControl} from './calculation-control.mjs';
 
@@ -36,7 +37,7 @@ export function automaticLocalSearch({request,quotes,dir,budgetCalcs,gems}) {
  const out=path.join(dir,'packages'),searchDir=path.join(dir,'search');fs.mkdirSync(searchDir,{recursive:true});
  const args={xml:request.local_base_xml,quotes,request,budgetChaos:request.budget.amount,out};
  let report=finalizeKits(args); // durable baseline before spending exploration budget
- const coverage={considered:[],rares:[],omitted:['probabilistic craftsim routes and route costs','independent availability verification','NestedClusters replay','alternate main skill architectures'],errors:[]};
+ const coverage={considered:[],rares:[],rejected_before_finalize:[],omitted:['probabilistic craftsim routes and route costs','independent availability verification','NestedClusters replay','alternate main skill architectures'],errors:[]};
  const save=()=>atomicJson(path.join(dir,'automatic-search.json'),coverage);
  report.automatic_search='automatic-search.json';report.omitted.push(...coverage.omitted);save();atomicJson(path.join(out,'report.json'),report);
  const files=[],moves=[],attempt=randomUUID(),triedFrom=new Map();let cursor=0;
@@ -47,6 +48,10 @@ export function automaticLocalSearch({request,quotes,dir,budgetCalcs,gems}) {
    const run=runPob({input:fs.readFileSync(input),changes,scenario:'sustained',saveXml:file});
    const snapshot=calculatedState({xml:fs.readFileSync(file,'utf8'),run,scenario:'sustained'});
    const valid=snapshot.validation.valid,values=valuesOf(run.output,run.minion_output);
+   // A state PoB cannot fully parse would fail the finalizer's hard filter anyway; skip its
+   // encounter/ledger calculations and keep it out of the beam.
+   const unparsed=kitUnparsed(run.unparsed_item_modifiers).length; // same rule as the finalizer hard filter
+   if(parent&&unparsed){coverage.rejected_before_finalize.push({move:move.id,kind:move.kind,reason:'unparsed_item_mods',count:unparsed});save();return {key:snapshot.key,file,run,values,valid:false,admissible:false,kind:move.kind};}
    if(parent){files.push(file);moves.push({id:move.id,kind:move.kind,members:move.members??null,parent:parent.key,resources:move.resource,preconditions:{parent_state:parent.key},changes});}
    return {key:snapshot.key,file,run,values,valid,admissible:valid,kind:move.kind};
   },

@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { runBatch, defaultConcurrency } from './analysis-engine.mjs';
-import { canonicalJson, effectiveDps } from './analysis-core.mjs';
+import { canonicalJson, effectiveDps, metrics as coreMetrics } from './analysis-core.mjs';
 import { buildEncounter, cleanSpec, mergeChanges, parseEnemy, isBossOnly } from './encounter.mjs';
 import { loadEnemyDb, bandOfTier, enemyLife } from './enemy-db.mjs';
 import { loadBossScenarios, dotOf } from './analysis-bosses.mjs';
@@ -20,6 +20,7 @@ export const thresholds = {
   dangerous: 'one enemy hit takes >= 70% of the effective pool',
   avoid: 'map mod causes a new one-shot, or costs >= 40% DPS, hits-to-die or max hit of a damage type, or a reflect risk',
   caution: 'map mod costs >= 15% DPS or >= 20% hits-to-die, max hit of a damage type or EHP, or has an engine-unmodelled risk for this build',
+  recovery: 'heuristic: sustained life/ES recovery per second (regen + leech) falls >= 40% (caution) or >= 80% (avoid) against the clean enemy; recovery between hits is not simulated',
   degen: 'boss degen: sustained when recovery >= taken per second; dangerous below 4 s to die'
 };
 const disclaimer = 'Numeric PoB experiment against modelled enemies; not a game test. Avoidance between hits, layout, density, ground effects, reflect and on-death effects are not calculated; see not_modelled and build_checks.';
@@ -42,7 +43,9 @@ export function defenceOf(o) {
     pool: { life: num(o.Life), energy_shield: num(o.EnergyShield), mana: num(o.Mana) },
     resists: { fire: num(o.FireResist), cold: num(o.ColdResist), lightning: num(o.LightningResist), chaos: num(o.ChaosResist) },
     avoidance: { block: num(o.EffectiveBlockChance) ?? num(o.BlockChance), spell_block: num(o.EffectiveSpellBlockChance) ?? num(o.SpellBlockChance), suppression: num(o.EffectiveSpellSuppressionChance) ?? num(o.SpellSuppressionChance) },
-    recovery_per_s: { life_regen: round(regen, 1), life_leech: round(leech, 1), es_regen: round(esRegen, 1), total: round(regen + leech + esRegen, 1) }
+    recovery_per_s: { life_regen: round(regen, 1), life_leech: round(leech, 1), es_regen: round(esRegen, 1), total: round(regen + leech + esRegen, 1) },
+    // Same reading as design metrics: recovery + leech minus spending per second; null when PoB reports no cost/regen.
+    mana: { sustain: round(coreMetrics.mana_sustain.read(o), 1), cost: num(o.ManaCost), unreserved: num(o.ManaUnreserved) }
   };
 }
 
@@ -147,7 +150,7 @@ function summarize(encounter, result, clean) {
     const maxHit = types.map(t => ({ type: t, pct: pct(cd.max_hit[t], row.defence.max_hit[t]) })).filter(x => x.pct != null).sort((a, b) => a.pct - b.pct)[0] ?? null;
     row.vs_clean = { dps_pct: pct(best(damageOf(c, null, clean.minion_output)), best(row.damage)), hits_to_die_pct: pct(cd.hits_to_die, row.defence.hits_to_die),
       max_hit_pct: maxHit?.pct ?? null, max_hit_type: maxHit?.pct < 0 ? maxHit.type : null,
-      ehp_pct: pct(cd.ehp, row.defence.ehp), enemy_hit_pct: pct(cd.enemy_hit_after_mods, row.defence.enemy_hit_after_mods), clean_verdict: cd.verdict };
+      ehp_pct: pct(cd.ehp, row.defence.ehp), recovery_pct: pct(cd.recovery_per_s.total, row.defence.recovery_per_s.total), enemy_hit_pct: pct(cd.enemy_hit_after_mods, row.defence.enemy_hit_after_mods), clean_verdict: cd.verdict };
   }
   if (row.unparsed_custom_mods.length) row.assumptions = [...row.assumptions, `PoB could not parse: ${row.unparsed_custom_mods.map(u => u.line).join('; ')}`];
   return row;
@@ -182,12 +185,14 @@ export function sweepVerdict(row) {
   if (v.dps_pct != null && v.dps_pct <= -40) reasons.push(`DPS ${v.dps_pct}%`);
   if (v.hits_to_die_pct != null && v.hits_to_die_pct <= -40) reasons.push(`hits to die ${v.hits_to_die_pct}%`);
   if (v.max_hit_pct != null && v.max_hit_pct <= -40) reasons.push(`${v.max_hit_type} max hit ${v.max_hit_pct}%`);
+  if (v.recovery_pct != null && v.recovery_pct <= -80) reasons.push(`recovery ${v.recovery_pct}%`);
   if (risk.some(c => c.axis.startsWith('reflect'))) reasons.push('reflect risk');
   if (reasons.length) return { verdict: 'avoid', reasons };
   if (v.dps_pct != null && v.dps_pct <= -15) reasons.push(`DPS ${v.dps_pct}%`);
   if (v.hits_to_die_pct != null && v.hits_to_die_pct <= -20) reasons.push(`hits to die ${v.hits_to_die_pct}%`);
   if (v.max_hit_pct != null && v.max_hit_pct > -40 && v.max_hit_pct <= -20) reasons.push(`${v.max_hit_type} max hit ${v.max_hit_pct}%`);
   if (v.ehp_pct != null && v.ehp_pct <= -20) reasons.push(`EHP ${v.ehp_pct}%`);
+  if (v.recovery_pct != null && v.recovery_pct > -80 && v.recovery_pct <= -40) reasons.push(`recovery ${v.recovery_pct}%`);
   if (risk.length) reasons.push(...risk.map(c => c.axis));
   if (reasons.length) return { verdict: 'caution', reasons };
   if (row.modifiers.every(m => ['not_modelled', 'no_combat_effect'].includes(m.method))) {

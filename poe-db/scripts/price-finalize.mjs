@@ -9,6 +9,7 @@ import {summarise} from './design-metrics.mjs';
 import * as B from './design-blueprint.mjs';
 import {calculatedState,verifyStateExport} from './design-state.mjs';
 import {atomicJson,readJson,projectRoot} from './workspace.mjs';
+import {attachCraftEstimates} from './craft-estimate.mjs';
 const sha=x=>createHash('sha256').update(x).digest('hex');
 // Exact delivered variants that still need a dated local quote. Rare rows carry
 // their acquisition operations so the quote can state what it includes.
@@ -19,6 +20,34 @@ export function quoteRequests(rows){
   seen.get(key).candidates.push(r.index);
  }
  return {schema:'poe-quote-requests/1',note:'Fill a poe-local-prices/1 quote per row from recorded evidence; the base price is not the item cost',requests:[...seen.values()]};
+}
+// Opt-in craftsim route estimates for quote-request rows (request.craft_estimates). Estimates are a separate
+// estimated class for the user; they never enter the ledger or within_budget. Cached per exact variant because
+// finalize persists after every candidate and the search calls it repeatedly.
+const estimateCache=new Map();
+export function estimatedQuoteRequests(doc,options){
+ if(!options)return doc;
+ const opts={episodes:options.episodes??40,seed:options.seed??1,max_steps:options.max_steps??50};
+ const key=r=>[r.id,r.variant,opts.episodes,opts.seed,opts.max_steps].join('|');
+ const fresh={...doc,requests:doc.requests.filter(r=>!estimateCache.has(key(r)))};
+ const done=attachCraftEstimates(fresh,{...opts,limit:options.limit??8});
+ for(const r of done.requests)if(r.craft_estimate&&r.craft_estimate.status!=='omitted')estimateCache.set(key(r),r.craft_estimate);
+ return {...doc,craft_estimate_options:opts,craft_estimate_note:done.craft_estimate_note,requests:doc.requests.map(r=>estimateCache.has(key(r))?{...r,craft_estimate:estimateCache.get(key(r))}:(done.requests.find(x=>x.id===r.id&&x.variant===r.variant)??r))};
+}
+// S5: price of each trade-off. Steps along the feasible front ordered by exact cost, plus every
+// eligible kit against the base kit (row 0). Chaos per unit of change is a ratio of two PoB-conditional
+// numbers on synthetic or imported prices, not a market recommendation; non-positive gains have no rate.
+const UNITS={boss_dps:10000,ehp:1000,weakest_max_hit:100};
+const delta=(a,b)=>{const d={chaos:round2(b.ledger.exact_chaos.high-a.ledger.exact_chaos.high)};for(const [k,u] of Object.entries(UNITS)){const x=b.metrics?.[k],y=a.metrics?.[k];d[k]=Number.isFinite(x)&&Number.isFinite(y)?round2(x-y):null;d['chaos_per_'+u+'_'+k]=d[k]>0&&d.chaos>0?round2(d.chaos/(d[k]/u)):null;d['chaos_saved_per_'+u+'_'+k+'_lost']=d[k]<0&&d.chaos<0?round2(-d.chaos/(-d[k]/u)):null;}return d;};
+const round2=x=>Math.round(x*100)/100;
+export function tradeoffReport(rows,front=[]){
+ const priced=r=>r?.ledger&&Number.isFinite(r.ledger.exact_chaos?.high)&&['within_budget','over_budget','priced'].includes(r.ledger.status);
+ const path_=rows.filter(r=>front.includes(r.index)&&priced(r)).sort((a,b)=>a.ledger.exact_chaos.high-b.ledger.exact_chaos.high);
+ const base=rows.find(r=>r.index===0);
+ return {units:UNITS,note:'Conditional PoB metrics and local quotes; rates exist only for a gain bought with positive cost, or a loss paid back with savings',
+  front_steps:path_.slice(1).map((r,i)=>({from:path_[i].index,to:r.index,...delta(path_[i],r)})),
+  vs_base:priced(base)?rows.filter(r=>r.index!==0&&r.eligible&&priced(r)).map(r=>({index:r.index,plan:r.plan??null,...delta(base,r)})):[],
+  unpriced:rows.filter(r=>!priced(r)).map(r=>r.index)};
 }
 export function rankPackages(rows,priority='cost'){
  const eligible=rows.filter(r=>r.eligible);
@@ -58,7 +87,7 @@ export function finalizeKits({xml,alternatives=null,plans=null,quotes,out,league
  if(list.length+bundles.length>12)throw Error('At most 12 alternatives including plans');
  const dir=path.resolve(out);fs.mkdirSync(dir,{recursive:true});const rows=[...completedRows];
  const report={schema:'poe-local-final/2',status:'unconfirmed',selected:null,certified:false,alternatives:rows,pareto:[],request,selection_policy:request?.preferences?.priority??'cost',omitted:['probabilistic craftsim routes and route costs','independent acquisition verification','nested cluster reproduction'],limitations:['Conditional PoB calculation, not game test','Delivered item quotes must include all acquisition operations']};
- const persist=()=>{Object.assign(report,rankPackages(rows,report.selection_policy));const chosen=rows.find(r=>r.index===report.selected);report.certified=!!chosen&&!chosen.unknown_checks.length;report.status=chosen?'selected_conditional':'unconfirmed';atomicJson(path.join(dir,'report.json'),report);atomicJson(path.join(dir,'quote-requests.json'),quoteRequests(rows));if(chosen)fs.copyFileSync(path.resolve(projectRoot,chosen.xml),path.join(dir,'selected.xml'));else fs.rmSync(path.join(dir,'selected.xml'),{force:true});};
+ const persist=()=>{Object.assign(report,rankPackages(rows,report.selection_policy));report.tradeoffs=tradeoffReport(rows,report.pareto);const chosen=rows.find(r=>r.index===report.selected);report.certified=!!chosen&&!chosen.unknown_checks.length;report.status=chosen?'selected_conditional':'unconfirmed';atomicJson(path.join(dir,'report.json'),report);atomicJson(path.join(dir,'quote-requests.json'),estimatedQuoteRequests(quoteRequests(rows),request?.craft_estimates));if(chosen)fs.copyFileSync(path.resolve(projectRoot,chosen.xml),path.join(dir,'selected.xml'));else fs.rmSync(path.join(dir,'selected.xml'),{force:true});};
  persist();
  for(const [index,candidate] of [{file:xml},...list.map(file=>({file})),...bundles.map(plan=>({plan}))].entries()){
   if(rows.some(r=>r.index===index))continue;

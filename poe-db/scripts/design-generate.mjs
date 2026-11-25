@@ -1,7 +1,7 @@
 import {automaticLocalSearch} from './design-local-search.mjs';
 import {robustnessReport} from './design-robustness.mjs';
 import {summarise} from './design-metrics.mjs';
-import {finalizeKits} from './price-finalize.mjs';
+import {finalizeKits,rankPackages,tradeoffReport} from './price-finalize.mjs';
 import {kitManifest,quoteKit,importLocalQuotes} from './price-ledger.mjs';
 // WP5 Build Request Mode: request -> candidate architectures -> PoB prototypes -> hard filters -> Pareto front.
 // Every choice is made by code over local data or by PoB probes; the agent picks the request and interprets.
@@ -830,6 +830,7 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
   localPrices ??= request.local_prices ? importLocalQuotes(request.local_prices) : null;
   B.assertSupportedCriteria(request);
   if(request.preferences?.priority && !request.local_plans&&!request.local_base_xml)throw Error('Preference priority currently requires local_plans');
+  const robustness=robustnessOptions(request);
   if(request.local_base_xml)return generateLocalPackages({request,localPrices,out,budgetCalcs,checkpoint});
   if (!Number.isSafeInteger(noProgressLimit) || noProgressLimit < 1) throw Error('noProgressLimit must be a positive integer');
   if (!['both', 'only', 'none'].includes(seed)) throw new Error('--seed must be both|only|none');
@@ -1086,6 +1087,12 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
     calculations: { used: control.used, budget: budgetCalcs, final_budget_checks: finalBudget.used, accounting:'reserved PoB evaluations including cache lookups, auxiliary calls and explicit variants; batch reservations retained on interruption', legacy_stage_used:budget.used+finalBudget.used }, timing_s: round((Date.now() - started) / 1000),
     disclaimer
   };
+  // Optional S6 stage on the best front prototypes (front order), each with its own limit outside the search budget.
+  if (robustness) {
+    const ids = front.front.map(r => r.id).slice(0, robustness.maxPrototypes);
+    report.robustness = ids.length ? ids.map(id => ({ prototype: id, ...robustnessBrief(path.resolve(projectRoot, results.find(x => x.id === id).xml), request, path.join(dir, 'robustness', id), robustness, checkpoint?.stopFile ?? null) }))
+      : { status: 'omitted', reason: 'no_passing_prototype' };
+  }
   atomicJson(path.join(dir, 'candidates.json'), { rows: cand.rows.slice(0, 200), excluded: cand.excluded, screened });
   for (const r of results) if (r.blueprint) atomicJson(path.join(dir, 'blueprints', `${r.id}.json`), { blueprint: r.blueprint, metrics: r.metrics, supports: r.supports, utility: r.utility, tree: r.tree, kit_notes: r.kit_notes, failures: r.failures, variants: r.variants });
   atomicJson(path.join(dir, 'report.json'), report);
@@ -1103,7 +1110,7 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
       verified.push({xml:path.relative(projectRoot,xmlFile),state_file:path.relative(projectRoot,stateFile),key:state.key,calculation_id:state.calculation_id,status:'verified_export',budget_status:'unconfirmed'});
     }
     journal?.flush();
-    const report={analysis:'design_generate',status:'partial',reason:error.message,run:runId,screen:[],request,prototypes:verified,best_verified:journal?.state.best_verified??[],front:[],omitted:['unfinished architecture','remaining search','final monetary selection'],calculations:{used:control.used,budget:budgetCalcs},timing_s:round((Date.now()-started)/1000)};
+    const report={analysis:'design_generate',status:'partial',reason:error.message,run:runId,screen:[],request,prototypes:verified,best_verified:journal?.state.best_verified??[],front:[],omitted:['unfinished architecture','remaining search','final monetary selection'],calculations:{used:control.used,budget:budgetCalcs},...(robustness?{robustness:{status:'omitted',reason:'generation_stopped: '+error.message}}:{}),timing_s:round((Date.now()-started)/1000)};
     atomicJson(path.join(dir,'report.json'),report);
     fs.writeFileSync(path.join(dir,'report.md'),'# Partial generation\n\nStopped: '+error.message+'\nVerified exports: '+verified.length+'\nBudget remains unconfirmed.\n');
     return report;
@@ -1291,7 +1298,52 @@ export function bindFinalMetadata(r) {
 }
 
 // Bounded local package generation reuses the same request, money and export gates.
+// S6 stage options are validated before any search so a bad field never wastes a long run.
+export function robustnessOptions(request){
+ const rb=request.robustness;if(rb==null)return null;
+ if(typeof rb!=='object'||!Number.isInteger(rb.budget_calcs)||rb.budget_calcs<3)throw Error('request.robustness.budget_calcs must be an integer >= 3');
+ if(rb.max_prototypes!=null&&(!Number.isInteger(rb.max_prototypes)||rb.max_prototypes<1||rb.max_prototypes>6))throw Error('request.robustness.max_prototypes must be 1..6');
+ return {budgetCalcs:rb.budget_calcs,maxPrototypes:rb.max_prototypes??1,...(rb.mandatory_scenarios?{mandatoryScenarios:rb.mandatory_scenarios}:{})};
+}
+function robustnessBrief(xml,request,out,options,stopFile){
+ const r=robustnessReport({xml,request,out,budgetCalcs:options.budgetCalcs,...(options.mandatoryScenarios?{mandatoryScenarios:options.mandatoryScenarios}:{}),stopFile});
+ return {status:r.status,stop_reason:r.stop_reason,overall:r.summary.overall,criteria:r.summary.criteria,stress_failed:r.summary.stress.failed,map_mods_to_avoid:r.summary.map_mods_to_avoid,missing_mandatory:r.summary.missing_mandatory,budget:r.budget,report:r.report};
+}
+// S4 entry: several local base XMLs (different main skills or architectures) searched with an
+// identical calculation share each, then one Pareto/priority selection over all verified kits.
+// Plans are bound to one base hash and are rejected here. A finished scope is reused on rerun.
+export function generateLocalScopes({request,localPrices,out,budgetCalcs,checkpoint}){
+ const bases=request.local_base_xml;
+ if(!Array.isArray(bases)||bases.length<2||bases.length>4||new Set(bases).size!==bases.length||bases.some(b=>typeof b!=='string'||!fs.existsSync(path.resolve(projectRoot,b))))throw Error('local_base_xml list needs 2..4 distinct existing XML paths');
+ if(request.local_plans)throw Error('local_plans are bound to one base XML; use a single local_base_xml');
+ const share=Math.floor(budgetCalcs/bases.length);if(share<8)throw Error('budget-calcs too small: each scope needs at least 8 calculations');
+ const dir=path.resolve(out??path.join(projectRoot,'research/lab/designs','local-scopes-'+Date.now()));fs.mkdirSync(dir,{recursive:true});
+ const scopes=[],rows=[];let reason=null;
+ for(const [i,base] of bases.entries()){
+  const sub=path.join(dir,'scope-'+i),done=path.join(sub,'report.json');
+  let r=fs.existsSync(done)?readJson(done):null;
+  if(r?.status!=='done'){
+   if(reason){scopes.push({scope:i,base,status:'omitted',reason});continue;}
+   r=generateLocalPackages({request:{...request,local_base_xml:base,robustness:undefined},localPrices,out:sub,budgetCalcs:share,checkpoint});
+  }
+  if(r.status!=='done'&&/stop|wall/i.test(r.reason??''))reason=r.reason;
+  scopes.push({scope:i,base,status:r.status,reason:r.reason??null,budget:share,used:r.calculations?.used??null,selected:r.selected,front:r.front});
+  for(const row of r.packages?.alternatives??[])rows.push({...row,scope:i,local_index:row.index,index:i*1000+row.index});
+ }
+ const policy=request.preferences?.priority??'cost',ranked=rankPackages(rows,policy);
+ const prototypes=rows.map(r=>({...r,id:`local-s${r.scope}-${r.local_index}`,status:r.eligible?'passed':'rejected',export_verification:{valid:r.export_valid,key:r.state_key,state_file:r.state_file,differences:[]}}));
+ const selected=prototypes.find(r=>r.index===ranked.selected);
+ const report={analysis:'design_generate',mode:'local_scopes',status:scopes.every(s=>s.status==='done')?'done':'partial',reason,request,scopes,equal_budget_per_scope:share,
+  prototypes,front:ranked.pareto.map(i=>prototypes.find(p=>p.index===i).id),selected:selected?.id??null,best_verified:selected?[selected]:[],selection_policy:policy,tradeoffs:tradeoffReport(rows.map(r=>({...r,index:r.index})),ranked.pareto),
+  calculations:{used:scopes.reduce((n,s)=>n+(s.used??0),0),budget:budgetCalcs},omitted:['main skill changes inside one base','unequal or adaptive budget between scopes']};
+ const rb=robustnessOptions(request);
+ if(rb)report.robustness=!selected?{status:'omitted',reason:'no_selected_xml'}:robustnessBrief(path.resolve(projectRoot,selected.xml),request,path.join(dir,'robustness'),rb,checkpoint?.stopFile??null);
+ if(selected)fs.copyFileSync(path.resolve(projectRoot,selected.xml),path.join(dir,'selected.xml'));
+ atomicJson(path.join(dir,'report.json'),report);return report;
+}
 export function generateLocalPackages({request,localPrices,out,budgetCalcs,checkpoint}){
+ robustnessOptions(request);
+ if(Array.isArray(request.local_base_xml))return generateLocalScopes({request,localPrices,out,budgetCalcs,checkpoint});
  const dir=path.resolve(out??path.join(projectRoot,'research/lab/designs','local-'+Date.now()));fs.mkdirSync(dir,{recursive:true});
  if(!localPrices||request.budget?.currency!=='chaos'||!Number.isFinite(request.budget.amount))throw Error('Local generation requires local_base_xml, local_plans, local_prices and chaos budget');
  const progressFile=path.join(dir,'checkpoint.json');
@@ -1305,13 +1357,11 @@ export function generateLocalPackages({request,localPrices,out,budgetCalcs,check
  const report={analysis:'design_generate',status:reason?'partial':'done',reason,request,prototypes,front:result.pareto.map(i=>'local-'+i),selected:selected?.id??null,best_verified:selected?[selected]:[],packages:result,calculations:{used:control.used,budget:budgetCalcs}};
  // Optional S6 stage on the selected XML only, with its own calculation limit (not taken from the search budget).
  // It never changes the selection: it reports whether the chosen kit holds on mandatory and stress scenarios.
- const rb=request.robustness;
- if(rb!=null){
-  if(!Number.isInteger(rb.budget_calcs)||rb.budget_calcs<3)throw Error('request.robustness.budget_calcs must be an integer >= 3');
+ const rb=robustnessOptions(request);
+ if(rb){
   if(!selected)report.robustness={status:'omitted',reason:'no_selected_xml'};
   else if(reason)report.robustness={status:'omitted',reason:'generation_stopped: '+reason};
-  else{const r=robustnessReport({xml:path.resolve(projectRoot,selected.xml),request,out:path.join(dir,'robustness'),budgetCalcs:rb.budget_calcs,...(rb.mandatory_scenarios?{mandatoryScenarios:rb.mandatory_scenarios}:{}),stopFile:checkpoint?.stopFile??null});
-   report.robustness={status:r.status,stop_reason:r.stop_reason,overall:r.summary.overall,criteria:r.summary.criteria,stress_failed:r.summary.stress.failed,map_mods_to_avoid:r.summary.map_mods_to_avoid,missing_mandatory:r.summary.missing_mandatory,budget:r.budget,report:r.report};}
+  else report.robustness=robustnessBrief(path.resolve(projectRoot,selected.xml),request,path.join(dir,'robustness'),rb,checkpoint?.stopFile??null);
  }
  atomicJson(path.join(dir,'report.json'),report);atomicJson(progressFile,{engine_used:control.used,steps:{},best_verified:report.best_verified,progress:null});return report;
 }

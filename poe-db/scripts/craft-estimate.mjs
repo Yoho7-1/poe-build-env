@@ -1,0 +1,152 @@
+// Craft route estimates for rare acquisition records (S3). Runs the pinned Craft Lab v2
+// model on the craftsim scenario exported by rareAcquisition(); no crafting rule lives here.
+// The episode loop mirrors craft-lab v2 train() exactly (same per-episode seed derivation,
+// same createSession/step/meets calls), so `craftsim train` with the same scenario, policy,
+// seed, episodes and max steps reports the same outcomes; this module additionally keeps the
+// per-episode spend so a distribution can be reported.
+//
+// Output is a model estimate: cost class `estimated` (or `unknown`), never `exact`, never a
+// budget verdict. Costs stay in craftsim's own currency counts; a Chaos figure appears only
+// when every spent currency has an exact dated quote in the local price snapshot.
+import {createHash} from 'node:crypto';
+import {loadCatalog,currencyName} from '../experiments/craft-lab/v2/catalog.mjs';
+import {createSession,step,meets,validateCondition,model} from '../experiments/craft-lab/v2/session.mjs';
+import {normalizeAction} from '../experiments/craft-lab/v2/actions.mjs';
+import {rules} from '../experiments/craft-lab/v2/rules.mjs';
+
+let cached=null;const catalog=()=>cached??=loadCatalog();
+export const POLICIES=Object.freeze({
+ // Generic reforge route: Alchemy from normal, then Chaos until the target holds.
+ alch_chaos:[{when:{rarity:'normal'},action:'Orb of Alchemy'},{action:'Chaos Orb'}],
+});
+export const LIMITS=Object.freeze({episodes:[1,2000],max_steps:[1,500],total_steps:20000});
+const SCHEMA='poe-craft-estimate/1';
+const INTERPRETATION='Conditional Monte Carlo under the declared craft-lab-v2 model with the stated policy; not a game test. Natural affixes only (target min_tier by type); bench crafts are added at their recipe cost. Market availability of the finished item is not considered.';
+
+const quantile=(sorted,q)=>sorted.length?sorted[Math.min(sorted.length-1,Math.ceil(sorted.length*q)-1)]:null;
+function spread(rows,names){
+ const out={};for(const n of names){const v=rows.map(r=>r[n]??0).sort((a,b)=>a-b);out[n]={mean:v.reduce((a,b)=>a+b,0)/Math.max(1,v.length),p50:quantile(v,0.5),p95:quantile(v,0.95),max:v.at(-1)??null};}
+ return out;
+}
+function wilson(k,n){const p=k/n,z=1.959963984540054,d=1+z*z/n,c=(p+z*z/(2*n))/d,h=z*Math.sqrt(p*(1-p)/n+z*z/(4*n*n))/d;return [Math.max(0,c-h),Math.min(1,c+h)];}
+function resolvePolicy(policy){
+ if(policy==null)return {id:'alch_chaos',rules:POLICIES.alch_chaos};
+ if(typeof policy==='string'){if(!Object.hasOwn(POLICIES,policy))throw Error('Unknown policy: '+policy+' (known: '+Object.keys(POLICIES).join(', ')+')');return {id:policy,rules:POLICIES[policy]};}
+ if(Array.isArray(policy))return {id:'custom',rules:structuredClone(policy)};
+ throw Error('policy must be a known id or an array of craftsim policy rules');
+}
+// Bench crafts listed in the acquisition: deterministic recipe cost per craft.
+function benchCosts(cat,acq){
+ const cls=acq.operations.find(o=>o.op==='base')?.item_class,rows=[],total={};
+ for(const o of acq.operations.filter(o=>o.op==='bench_craft')){
+  const recipe=[...cat.recipes.values()].find(r=>r.actions?.add_explicit_mod===o.mod&&(!cls||r.item_classes.includes(cls)));
+  if(!recipe){rows.push({mod:o.mod,recipe:null,cost:null});continue;}
+  const cost=Object.fromEntries(Object.entries(recipe.cost).map(([id,n])=>[currencyName(cat,id),n]));
+  for(const [k,n] of Object.entries(cost))total[k]=(total[k]??0)+n;
+  rows.push({mod:o.mod,recipe:recipe.id,cost});
+ }
+ return {rows,total,complete:rows.every(r=>r.cost),note:rows.length>1?'More than one crafted modifier also needs the multimod bench craft, not included':null};
+}
+// Chaos value only from exact dated Currency quotes; anything else keeps the counts alone.
+function toChaos(counts,prices){
+ if(!prices)return {chaos:null,reason:'no_price_context'};
+ if(prices.inconsistent_categories?.has?.('Currency'))return {chaos:null,reason:'inconsistent_currency_conversion'};
+ let chaos=0;const basis=[],missing=[];
+ for(const [name,n] of Object.entries(counts)){
+  if(!n)continue;
+  if(name==='Chaos Orb'){chaos+=n;continue;}
+  const q=prices.quote({kind:'currency',name});
+  if(q?.cost_class!=='exact'||!Number.isFinite(q.chaos)){missing.push(name);continue;}
+  chaos+=n*q.chaos;basis.push({currency:name,chaos_each:q.chaos,date:q.date,source:q.source,confidence:q.confidence});
+ }
+ if(missing.length)return {chaos:null,reason:'currency_price_unknown',missing,basis};
+ return {chaos:Math.round(chaos*100)/100,basis,dates:[...new Set(basis.map(b=>b.date))]};
+}
+
+// craftEstimate(acquisition,{episodes,seed,policy,max_steps,prices})
+// prices: optional {quote(component)->prices-model quote, inconsistent_categories:Set} built from
+// a local priceContext; see priceAdapter().
+export function craftEstimate(acquisition,{episodes=40,seed=1,policy=null,max_steps=50,prices=null}={}){
+ const pol=resolvePolicy(policy);
+ const head={schema:SCHEMA,slot:acquisition?.slot??null,base:acquisition?.base??null,model:{...model},contract:null,policy:pol.id,policy_rules:pol.rules,seed,episodes,max_steps,game_validated:false};
+ const bad=reason=>({...head,status:'not_estimable',reason,success_rate:null,cost:{class:'unknown',reason}});
+ if(!acquisition?.craftsim_scenario)return bad('no_craftsim_scenario');
+ if(!acquisition.complete)return bad('acquisition_incomplete');
+ const sc=acquisition.craftsim_scenario;
+ if(!sc.target?.all?.length)return bad('no_tiered_natural_target');
+ for(const [v,[lo,hi],name] of [[episodes,LIMITS.episodes,'episodes'],[max_steps,LIMITS.max_steps,'max_steps']])if(!Number.isInteger(v)||v<lo||v>hi)throw Error(`${name} must be ${lo}..${hi}`);
+ if(!Number.isInteger(seed)||seed<0||seed>0xffffffff)throw Error('seed must be 0..4294967295');
+ if(episodes*max_steps>LIMITS.total_steps)throw Error(`episodes*max_steps must be <= ${LIMITS.total_steps}`);
+ const cat=catalog();head.contract=cat.contract;
+ for(const r of pol.rules){if(r.when!==undefined)validateCondition(cat,r.when);if(r.action!==undefined)normalizeAction(r.action);}
+ const {seed:_s,...start}=sc;
+ const outcomes={success:0,step_limit:0,policy_stopped:0,no_rule:0,action_rejected:0,budget_exhausted:0,destroyed:0,unique_outcome:0};
+ const episodesOut=[],used=new Set(),rejected=new Map();
+ for(let i=0;i<episodes;i++){
+  // Same derivation as craft-lab v2 train(): episode i of batch seed S.
+  const episodeSeed=createHash('sha256').update(`craft-lab-v2:${seed}:${i}`).digest().readUInt32LE(0);
+  let session=createSession(cat,{...start,seed:episodeSeed}),outcome='step_limit';
+  for(let j=0;j<max_steps;j++){
+   if(meets(cat,session,session.initial.target)){outcome='success';break;}
+   const rule=pol.rules.find(r=>r.when===undefined||meets(cat,session,r.when));
+   if(!rule){outcome='no_rule';break;}
+   if(rule.stop){outcome='policy_stopped';break;}
+   try{session=step(cat,session,rule.action,{validate:false});}
+   catch(e){outcome=e.message.startsWith('Budget exhausted:')?'budget_exhausted':'action_rejected';rejected.set(e.message,(rejected.get(e.message)??0)+1);break;}
+   if(session.status!=='active'){outcome=session.status;break;}
+  }
+  if(meets(cat,session,session.initial.target))outcome='success';
+  outcomes[outcome]++;for(const ev of session.history)for(const id of ev.rules)used.add(id);
+  episodesOut.push({outcome,steps:session.revision,spent:{...session.spent}});
+ }
+ const names=[...new Set(episodesOut.flatMap(e=>Object.keys(e.spent)))].sort();
+ const total=Object.fromEntries(names.map(n=>[n,episodesOut.reduce((a,e)=>a+(e.spent[n]??0),0)]));
+ const wins=episodesOut.filter(e=>e.outcome==='success');
+ const ruleRows=[...used].sort().map(id=>({id,confidence:rules[id]?.conf??'unregistered',patch:rules[id]?.patch??null}));
+ const byConf={};for(const r of ruleRows)byConf[r.confidence]=(byConf[r.confidence]??0)+1;
+ const bench=benchCosts(cat,acquisition);
+ const simulation={outcomes,success_rate:outcomes.success/episodes,wilson_95:wilson(outcomes.success,episodes),
+  steps:spread(episodesOut.map(e=>({steps:e.steps})),['steps']).steps,
+  spent_all_attempts:spread(episodesOut.map(e=>e.spent),names),total_spent:total,
+  rejections:[...rejected].map(([reason,count])=>({reason,count})),acquisition_cost_included:start.start_cost!=null};
+ let cost;
+ if(!wins.length)cost={class:'unknown',reason:'no_success_in_episodes',units:'craftsim_currency_counts',per_success:null,chaos:null,
+  note:'Zero successes is not a cost; spending of failed attempts is in simulation.spent_all_attempts'};
+ else{
+  // Renewal estimate: all spending (failed and censored attempts included) over successes.
+  const perSuccess=Object.fromEntries(names.map(n=>[n,total[n]/wins.length]));
+  const withBench={...perSuccess};for(const [k,n] of Object.entries(bench.total))withBench[k]=(withBench[k]??0)+n;
+  cost={class:'estimated',units:'craftsim_currency_counts',method:'renewal_ratio: total spend over all episodes / successes, plus bench recipe cost',
+   per_success:perSuccess,bench:bench.total,per_success_with_bench:withBench,bench_complete:bench.complete,
+   successful_episode_spend:spread(wins.map(e=>e.spent),names),low_sample:wins.length<5,
+   chaos:toChaos(withBench,prices)};
+ }
+ return {...head,status:wins.length?'estimated':'unknown',success_rate:simulation.success_rate,wilson_95:simulation.wilson_95,
+  simulation,bench_crafts:bench.rows,cost,rules:ruleRows,rules_by_confidence:byConf,
+  approximations:ruleRows.filter(r=>!['data','official'].includes(r.confidence)).map(r=>r.id),
+  interpretation:INTERPRETATION,never:['exact','within_budget']};
+}
+
+// Local price adapter (read-only snapshot; no network). Returns null when no snapshot is available.
+export async function priceAdapter({platform}={}){
+ try{
+  const {openPriceDb,priceContext,quoteNamed}=await import('./prices-model.mjs');
+  const ctx=priceContext({db:openPriceDb(),...(platform?{platform}:{})});
+  return {quote:c=>quoteNamed(c,ctx),inconsistent_categories:ctx.inconsistent_categories,platform:ctx.platform,league:ctx.league,close:()=>{try{ctx.db.close?.();}catch{}}};
+ }catch{return null;}
+}
+
+// Adds craft_estimate to rows of a poe-quote-requests/1 document that carry a rare acquisition.
+// Pure: returns a new document; bounded by `limit` rows (the rest get craft_estimate:{status:'omitted'}).
+export function attachCraftEstimates(doc,{episodes=40,seed=1,policy=null,max_steps=50,prices=null,limit=8}={}){
+ let n=0;
+ const requests=(doc?.requests??[]).map(r=>{
+  if(r.kind!=='rare'&&!r.acquisition)return r;
+  if(!r.acquisition?.craftsim_scenario)return {...r,craft_estimate:{schema:SCHEMA,status:'not_estimable',reason:'no_craftsim_scenario'}};
+  if(n>=limit)return {...r,craft_estimate:{schema:SCHEMA,status:'omitted',reason:'estimate_limit'}};
+  n++;
+  try{return {...r,craft_estimate:craftEstimate(r.acquisition,{episodes,seed,policy,max_steps,prices})};}
+  catch(e){return {...r,craft_estimate:{schema:SCHEMA,status:'not_estimable',reason:'error: '+e.message}};}
+ });
+ return {...doc,requests,craft_estimate_note:'craft_estimate is a craft-lab-v2 model estimate (cost class estimated/unknown); it never prices the delivered item. A dated quote of the exact variant is still required.'};
+}

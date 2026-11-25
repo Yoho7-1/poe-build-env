@@ -66,7 +66,9 @@ export function scenarioMetrics(base, row, { kind, playerChanged }) {
     ehp: d.ehp ?? null, weakest_max_hit: hits.length ? Math.min(...hits) : null, weakest_type: d.weakest_type ?? null, max_hit: d.max_hit ?? null,
     hits_to_die: d.hits_to_die ?? null, hits_to_die_rare: kind === 'rare' ? d.hits_to_die ?? null : null, hits_to_die_boss: kind === 'boss' ? d.hits_to_die ?? null : null, hit_verdict: d.verdict ?? null, life: d.pool?.life ?? null, energy_shield: d.pool?.energy_shield ?? null,
     resists: { ...d.resists }, resists_capped: Math.min(...res.map(v => v ?? -100)),
-    mana_sustain: playerChanged ? null : base.mana_sustain, mana_sustain_basis: playerChanged ? 'unknown_player_changed_by_scenario' : 'baseline' };
+    // Scenario rows now report mana; the baseline value is used only for unchanged players without a row value.
+    mana_sustain: num(d.mana?.sustain) ?? (playerChanged ? null : base.mana_sustain),
+    mana_sustain_basis: num(d.mana?.sustain) != null ? 'scenario' : playerChanged ? 'unknown_player_changed_by_scenario' : 'baseline' };
 }
 
 // Pass/fail/unknown per requested criterion. A minimum of the other DPS kind is not applicable to the scenario.

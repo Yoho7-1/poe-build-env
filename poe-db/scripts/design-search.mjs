@@ -17,7 +17,7 @@ import {damageOf} from './analysis-encounter.mjs';
 import {readCards} from './corpus-learn.mjs';
 import {neutralConfig} from './design-seed.mjs';
 import {calculatedState,verifyStateExport} from './design-state.mjs';
-import {isRareText,rareVariants} from './design-acquisition.mjs';
+import {isRareText,rareVariants,rarePackages} from './design-acquisition.mjs';
 
 const measured=run=>({...valuesOf(run.output,run.minion_output),dps:damageOf(run.output??{},null,run.minion_output).best_dps??null});
 const broadAxes=[{axis:'offence',pattern:/damage|attack speed|cast speed|critical strike/i,weight:1},{axis:'pool',pattern:/maximum Life|maximum Energy Shield/i,weight:1},{axis:'defence',pattern:/resistance|block|suppression|armour|evasion/i,weight:0.7},{axis:'resource',pattern:/mana|reservation/i,weight:0.5}];
@@ -130,7 +130,7 @@ export function proposeBuildMoves({file,run,gems,axes=broadAxes,round=0,limit=16
   try{moves.push(...generateAnointCandidates({file,limit:3}).candidates.map(c=>({...c,kind:'anoint',resource:'Amulet'})));}catch{}
   // Opt-in: bounded rare neighbours with explicit acquisition records. Stable
   // search and training keep their previous pool unless the caller asks.
-  if(rares){const slots=[...build.slots].filter(([,t])=>isRareText(t)),n=Math.min(3,slots.length);for(const [slot,text] of slots.filter((x,i)=>(i-(round*n)%slots.length+slots.length)%slots.length<n)){ /* three rare slots per round, rotating */const r=rareVariants({text,slot,limit:2,offset:round});rareCoverage?.push(r.coverage);moves.push(...r.variants);}}
+  if(rares){const groupsForPackages=[],slots=[...build.slots].filter(([,t])=>isRareText(t)),n=Math.min(3,slots.length);for(const [slot,text] of slots.filter((x,i)=>(i-(round*n)%slots.length+slots.length)%slots.length<n)){ /* three rare slots per round, rotating */const r=rareVariants({text,slot,limit:2,offset:round,bench:1});rareCoverage?.push(r.coverage);moves.push(...r.variants);groupsForPackages.push({slot,variants:r.variants});}moves.push(...rarePackages(groupsForPackages,{limit:2}));}
   const routes=allocationRoutes(t,rootsFor(t,cls,allocated,null),allocated);
   const sockets=[...t.nodes.values()].filter(n=>n.type==='jewel_socket'&&(allocated.has(n.id)||(routes.dist.get(n.id)??Infinity)<=unspent)).sort((a,b)=>(allocated.has(a.id)?0:routes.dist.get(a.id))-(allocated.has(b.id)?0:routes.dist.get(b.id))).slice(0,2);
   for(const socket of sockets){const tree=allocated.has(socket.id)?{}:{tree:{allocate:[socket.id]}};for(const j of ordinaryJewelTexts(axes,family))moves.push({id:'jewel-'+socket.id+'-'+j.base,kind:'jewel',resource:'jewel-'+socket.id,changes:{...tree,jewels:[{node:socket.id,text:j.text}]}});
@@ -151,6 +151,11 @@ export function proposeBuildMoves({file,run,gems,axes=broadAxes,round=0,limit=16
  if(packed.length<enabled.length)moves.push({id:'shared-enlighten',kind:'auras',resource:'skills',changes:{skills:{remove_groups:build.groups.filter(g=>!g.source).map(g=>g.index),add_groups:packed}}});
  for(const group of build.groups.filter(g=>g.enabled&&!g.source&&g.index!==build.main_socket_group))
   moves.unshift({id:'simplify-group-'+group.index,kind:'simplification',resource:'skills',changes:{skills:{remove_groups:[group.index]}}});
+ // Dependent removals as one operation: every auxiliary group at once (fewest buttons) and, when there
+ // are several, the two auxiliary groups together. PoB measures the whole result; nothing is assumed cheaper.
+ const aux=build.groups.filter(g=>g.enabled&&!g.source&&g.index!==build.main_socket_group).map(g=>g.index);
+ if(aux.length>=2)moves.push({id:'simplify-groups-'+aux.slice(0,2).join('-'),kind:'simplification',resource:'skills',changes:{skills:{remove_groups:aux.slice(0,2)}}});
+ if(aux.length>=3)moves.push({id:'simplify-all-auxiliary',kind:'simplification',resource:'skills',changes:{skills:{remove_groups:aux}}});
  if(active?.level>1)moves.unshift({id:'simplify-main-level',kind:'downgrade',resource:'skills',changes:{skills:{groups:[{group:main.index,replace_gems:[{gem:active.index,name:active.name,level:active.level-1,quality:active.quality}]}]}}});
  const singles=diversifyMoves(moves,Math.max(limit,12));
  return diversifyMoves([...singles.slice(0,Math.ceil(limit/2)),...packages(singles,Math.ceil(limit/2)),...singles],limit);

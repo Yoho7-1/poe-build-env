@@ -207,10 +207,19 @@ function withPriceDb(fn) {
   try { db = referenceDb(undefined, { readOnly: true }); } catch (e) { return fn(null, e.message); }
   try { return fn(db, null); } finally { db.close(); }
 }
+// Price rows of one name; the local snapshot is read-only during a process, so lookups are memoized
+// (the database file's mtime is part of the key, so a refreshed snapshot is read again).
+const priceRowCache = new Map();
 function priceRows(db, name) {
   if (!db) return { rows: [], error: 'price_db_unavailable' };
-  try { return { rows: priceQuery('get', name, db, { platform: 'pc', limit: 100, history: false }).results, error: null }; }
+  let stamp = 'unknown'; try { stamp = String(fs.statSync(path.join(dbRoot, 'data/workbench-3.30.sqlite')).mtimeMs); } catch {}
+  const key = stamp + '|' + name;
+  if (priceRowCache.has(key)) return structuredClone(priceRowCache.get(key));
+  let out;
+  try { out = { rows: priceQuery('get', name, db, { platform: 'pc', limit: 100, history: false }).results, error: null }; }
   catch (e) { return { rows: [], error: e.message }; }
+  if (priceRowCache.size > 5000) priceRowCache.clear();
+  priceRowCache.set(key, structuredClone(out)); return out;
 }
 
 // A support-only group feeds the active skill an item grants in the same slot (e.g. Death Aura from Death's Oath):

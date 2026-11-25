@@ -7,6 +7,11 @@ import {loadPlans,rankPackages,finalizeKits,tradeoffReport} from '../scripts/pri
 import {hardFilters} from '../scripts/design-blueprint.mjs';
 import {readBuild} from '../scripts/analysis-candidates.mjs';
 import {projectRoot} from '../scripts/workspace.mjs';
+
+// Test outputs live in research/lab/tmp-tests and are removed after the file's tests finish.
+const tmpDirs=[];const tmpDir=prefix=>{const base=path.join(projectRoot,'research/lab/tmp-tests');fs.mkdirSync(base,{recursive:true});const d=fs.mkdtempSync(path.join(base,prefix));tmpDirs.push(d);return d;};
+test.after(()=>{for(const d of tmpDirs)fs.rmSync(d,{recursive:true,force:true});});
+
 test('package dependencies, Pareto preferences and unknown mandatory criteria',()=>{
  const base='example',hash=createHash('sha256').update(base).digest('hex');
  const data={schema:'poe-local-plans/1',base_sha256:hash,plans:[{id:'paired',steps:[{id:'weapon',resources:['Weapon 1'],changes:{replace_items:[]}},{id:'gems',requires:['weapon'],resources:['skills'],changes:{skills:{}}}]}]};
@@ -24,7 +29,7 @@ test('real local bundle applies gem change, verifies export and enforces request
  const input=fs.readFileSync(base,'utf8'),build=readBuild(base),main=build.groups.find(g=>g.index===build.main_socket_group),gem=main.gems[0];
  const plans={schema:'poe-local-plans/1',base_sha256:createHash('sha256').update(input).digest('hex'),plans:[{id:'gem19',steps:[{id:'gem',resources:['skills'],changes:{skills:{groups:[{group:main.index,replace_gems:[{gem:gem.index,name:gem.name,level:19,quality:gem.quality}]}]}}}]}]};
  const request={schema:'poe-design-request/1',classes:[{ascendancy:'Juggernaut'}],themes:[],avoid_themes:[],level:95,map_tier:16,minimum_requirements:{boss_dps:1e99},mandatory:{mana_sustained:true},preferences:{priority:'boss_dps'}};
- const out=path.join(projectRoot,'research/lab/designs/s10-test-'+Date.now());
+ const out=tmpDir('s10-');
  fs.mkdirSync(out,{recursive:true});fs.writeFileSync(path.join(out,'plans.json'),JSON.stringify(plans,null,2));
  const result=finalizeKits({xml:base,plans,quotes:path.join(projectRoot,'research/lab/designs/s8-final/quotes.json'),out,request,budgetChaos:25});
  assert.equal(result.alternatives.length,2);assert.equal(result.selected,null);
@@ -38,8 +43,8 @@ test('local generate runs the robustness stage on the selected XML only',async()
  const input=fs.readFileSync(base,'utf8'),build=readBuild(base),main=build.groups.find(g=>g.index===build.main_socket_group),gem=main.gems[0];
  const plans={schema:'poe-local-plans/1',base_sha256:createHash('sha256').update(input).digest('hex'),plans:[{id:'gem19',steps:[{id:'gem',resources:['skills'],changes:{skills:{groups:[{group:main.index,replace_gems:[{gem:gem.index,name:gem.name,level:19,quality:gem.quality}]}]}}}]}]};
  const request={schema:'poe-design-request/1',classes:[{ascendancy:'Juggernaut'}],themes:[],avoid_themes:[],level:95,map_tier:16,budget:{amount:25,currency:'chaos'},minimum_requirements:{boss_dps:500000},local_base_xml:base,local_plans:plans,robustness:{budget_calcs:4}};
- assert.throws(()=>generateLocalPackages({request:{...request,robustness:{budget_calcs:1}},localPrices:quotes,out:path.join(projectRoot,'research/lab/designs/s11-rob-bad-'+Date.now()),budgetCalcs:20}),/budget_calcs/);
- const r=generateLocalPackages({request,localPrices:quotes,out:path.join(projectRoot,'research/lab/designs/s11-rob-test-'+Date.now()),budgetCalcs:20});
+ assert.throws(()=>generateLocalPackages({request:{...request,robustness:{budget_calcs:1}},localPrices:quotes,out:tmpDir('rob-bad-'),budgetCalcs:20}),/budget_calcs/);
+ const r=generateLocalPackages({request,localPrices:quotes,out:tmpDir('rob-'),budgetCalcs:20});
  assert.equal(r.selected,'local-1');
  // Four calculations: baseline + replay + map boss; rare does not fit, so the mandatory rare scenario is missing.
  assert.equal(r.robustness.status,'partial');assert(r.robustness.budget.used<=4);
@@ -51,7 +56,7 @@ test('local scopes validate bases, reject plans and require an equal useful shar
  const base=path.join(projectRoot,'research/lab/designs/s7-smoke/prototypes/boneshatter--juggernaut.xml');
  if(!fs.existsSync(base))return;
  const req=extra=>({schema:'poe-design-request/1',classes:[],themes:[],avoid_themes:[],level:95,map_tier:16,budget:{amount:25,currency:'chaos'},...extra});
- const out=path.join(projectRoot,'research/lab/designs/s14-scopes-bad-'+Date.now());
+ const out=tmpDir('scopes-bad-');
  assert.throws(()=>generateLocalScopes({request:req({local_base_xml:[base,base]}),localPrices:{},out,budgetCalcs:40}),/distinct/);
  assert.throws(()=>generateLocalScopes({request:req({local_base_xml:[base,'missing.xml']}),localPrices:{},out,budgetCalcs:40}),/distinct existing/);
  const other=path.join(out,'copy.xml');fs.mkdirSync(out,{recursive:true});fs.copyFileSync(base,other);
@@ -60,7 +65,7 @@ test('local scopes validate bases, reject plans and require an equal useful shar
 });
 test('opt-in main-skill move switches the main group inside one base and PoB applies it',async()=>{
  const {proposeBuildMoves,normaliseChanges}=await import('../scripts/design-search.mjs');const {loadGems}=await import('../scripts/design-generate.mjs');const {runPob}=await import('../scripts/pob.mjs');
- const fixture=path.join(projectRoot,'poe-db/fixtures/fireball-control.xml'),dir=fs.mkdtempSync(path.join(projectRoot,'research/lab/designs/main-skill-test-')),two=path.join(dir,'two.xml'),out=path.join(dir,'switched.xml');
+ const fixture=path.join(projectRoot,'poe-db/fixtures/fireball-control.xml'),dir=tmpDir('main-skill-'),two=path.join(dir,'two.xml'),out=path.join(dir,'switched.xml');
  runPob({input:fs.readFileSync(fixture),scenario:'sustained',changes:{skills:{add_groups:[{label:'Second',slot:null,gems:[{name:'Freezing Pulse',level:20,quality:0}]}]}},saveXml:two});
  const gems=loadGems(),run=runPob({input:fs.readFileSync(two),scenario:'sustained'});
  const move=proposeBuildMoves({file:two,run,gems,limit:60,mainSkills:true}).find(m=>m.kind==='main-skill');assert(move,'main-skill move expected');

@@ -8,6 +8,11 @@ import {quoteRequests} from '../scripts/price-finalize.mjs';
 import {runPob} from '../scripts/pob.mjs';
 import {projectRoot} from '../scripts/workspace.mjs';
 
+// Test outputs live in research/lab/tmp-tests and are removed after the file's tests finish.
+const tmpDirs=[];const tmpDir=prefix=>{const base=path.join(projectRoot,'research/lab/tmp-tests');fs.mkdirSync(base,{recursive:true});const d=fs.mkdtempSync(path.join(base,prefix));tmpDirs.push(d);return d;};
+test.after(()=>{for(const d of tmpDirs)fs.rmSync(d,{recursive:true,force:true});});
+
+
 const helmet=['Rarity: RARE','Test Rare','Hubris Circlet','Item Level: 84','Quality: 0','Sockets: B-B-B-B','Implicits: 2',
  '{exarch}14% of Physical Damage taken Recouped as Life','{eater}24% increased Attack Damage',
  '+107 to maximum Life','+39% to Fire Resistance','+39% to Cold Resistance','+40 to Intelligence'].join('\n');
@@ -58,7 +63,7 @@ test('bench neighbours fill one open affix and two-slot rare packages combine ne
 
 test('PoB-saved rare variant keeps acquisition and stays unpriced without a quote',()=>{
  const base=path.join(projectRoot,'poe-db/fixtures/fireball-control.xml');
- const dir=fs.mkdtempSync(path.join(projectRoot,'research/lab/designs/acq-test-')),out=path.join(dir,'variant.xml');
+ const dir=tmpDir('acq-'),out=path.join(dir,'variant.xml');
  const v=rareVariants({text:helmet,slot:'Helmet',limit:1}).variants[0];
  runPob({input:fs.readFileSync(base),changes:{replace_items:[{slot:'Helmet',text:v.changes.replace_items[0].text}]},scenario:'sustained',saveXml:out});
  const manifest=kitManifest(out),row=manifest.components.find(c=>c.id==='item:Helmet');

@@ -16,7 +16,7 @@ const mod = {
   learning: lazy('./learning.mjs'), query: lazy('./compact-query.mjs'), environment: lazy('./environment.mjs'), mechanics: lazy('./mechanics.mjs'),
   store: lazy('./build-store.mjs'), pob: lazy('./pob.mjs'), pobPool: lazy('./pob-pool.mjs'), pobCli: lazy('./pob-cli.mjs'), analysis: lazy('./analysis-cli.mjs'),
   reference: lazy('./reference-store.mjs'), data: lazy('./data-cli.mjs'), craftSim: lazy('../experiments/craft-lab/v2/cli.mjs'),
-  item: lazy('./item-builder.mjs'), appraise: lazy('./item-appraise.mjs'), acquire: lazy('./design-acquisition.mjs'), robustness: lazy('./design-robustness.mjs'), compare: lazy('./search-compare.mjs'), observe: lazy('./observations.mjs'), lab: lazy('./lab.mjs'),
+  item: lazy('./item-builder.mjs'), appraise: lazy('./item-appraise.mjs'), acquire: lazy('./design-acquisition.mjs'), robustness: lazy('./design-robustness.mjs'), compare: lazy('./search-compare.mjs'), searchBench: lazy('./bench-design-search.mjs'), observe: lazy('./observations.mjs'), lab: lazy('./lab.mjs'),
   bench: lazy('./lab-bench.mjs'), card: lazy('./build-card.mjs'), corpus: lazy('./corpus.mjs'), learn: lazy('./corpus-learn.mjs'),
   discover: lazy('./corpus-discover.mjs'), novelty: lazy('./novelty.mjs'), norms: lazy('./corpus-norms.mjs'), design: lazy('./design-generate.mjs'),
   taxonomy: lazy('./mechanic-taxonomy.mjs'), principles: lazy('./corpus-principles.mjs')
@@ -68,7 +68,7 @@ export function helpIndex(full, commands) {
 export function agent(args) {
   const [group, op] = args;
   const help = args.includes('--help') || args.includes('-h') || op === 'help';
-  const conflict = (group === 'design' && ['generate','search','optimize','verify','robustness'].includes(op)) ||
+  const conflict = (group === 'design' && ['generate','search','optimize','verify','robustness'].includes(op)) || (group === 'compare' && op === 'run') ||
     (group === 'learning' && ['baseline','candidate','evaluate','accept','rollback'].includes(op)) ||
     (group === 'corpus' && (!['insights','norms','principles','novelty','list','show','summary','held-out','help'].includes(op) || args.includes('--backfill') || args.includes('--calibrate'))) ||
     (group === 'lab' && ['bench','create','update'].includes(op)) ||
@@ -97,6 +97,7 @@ function agentUnlocked(args) {
   if(command==='lab'&&rest[0]==='bench') return mod.bench().benchCommand(rest.slice(1));
   if(command==='lab') return mod.lab().labCommand(rest);
   if(command==='design'&&rest[0]==='robustness') return mod.robustness().robustnessCommand(rest.slice(1));
+  if(command==='compare'&&rest[0]==='run'){const {options}=flags(rest.slice(1),['out','budget'],[]);if(!options.out)throw Error('compare run --out <new dir> [--budget 400]');const r=mod.searchBench().compareDesignSearch({out:path.resolve(options.out),budget:Number(options.budget??400)});return {verdict:r.verdict??null,keep_baseline:r.keep_baseline??null,out:options.out,next:'compare summary '+options.out};}
   if(command==='compare') return mod.compare().searchCompareCommand(rest);
   if(command==='design') return mod.design().designCommand(rest);
   // price status|refresh (freshness, network refresh) live in price-refresh.mjs; list|get|import stay below.
@@ -223,6 +224,7 @@ function agentUnlocked(args) {
     ...mod.acquire().acquireHelp,
     [mod.robustness().robustnessHelp.usage]:mod.robustness().robustnessHelp.note,
     ...mod.compare().searchCompareHelp,
+    'compare run --out <new dir> [--budget 400]':'Real equal-budget comparison of design search sides (default joint_search off vs on) on the 8 neutral tasks; long CPU run under the operation lock; run only with user consent and a code/data freeze (fingerprint checked per side)',
     ...priceHelp,
     ...mod.observe().observeHelp,
     ...mod.lab().labHelp,

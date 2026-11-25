@@ -169,10 +169,23 @@ export function essencePolicies(acquisition,{limit=2}={}){
  return out;
 }
 
+// Fossil routes: single fossils ranked by how much their positive tag weights favour the target
+// natural mods; a fossil that zeroes (blocks) a tag of any target mod is excluded. Data lookup only.
+export function fossilPolicies(acquisition,{limit=1}={}){
+ const cat=catalog(),natural=(acquisition?.operations??[]).filter(o=>o.op==='natural_affix').map(o=>cat.mods.get(o.mod)).filter(Boolean);
+ if(!natural.length)return [];
+ const scored=[...cat.fossils.values()].filter(fz=>fz.name&&!fz.forced_mods?.length&&!fz.mirrors).map(fz=>{
+  const neg=new Map((fz.negative_mod_weights??[]).map(w=>[w.tag,w.weight])),pos=new Map((fz.positive_mod_weights??[]).map(w=>[w.tag,w.weight]));
+  if(natural.some(m=>m.implicit_tags.some(t=>neg.get(t)===0)))return null;
+  const score=natural.reduce((n,m)=>n+Math.max(0,...m.implicit_tags.map(t=>pos.get(t)??0)),0);
+  return score>0?{fz,score}:null;}).filter(Boolean).sort((a,b)=>b.score-a.score||(a.fz.name<b.fz.name?-1:1));
+ return scored.slice(0,limit).map(({fz,score})=>({id:'fossil:'+fz.name,favours:score,fossil:fz.name,rules:[{when:{rarity:'normal'},action:'Orb of Alchemy'},{action:{type:'fossils',fossils:[fz.name]}}]}));
+}
+
 // Same scenario, same seed and episode count for every candidate route. A best route is named only
 // when every candidate has a Chaos value from local exact quotes; otherwise units are not comparable.
-export function compareCraftPolicies(acquisition,{episodes=40,seed=1,max_steps=50,prices=null,essences=2}={}){
- const candidates=[{id:'alch_chaos',rules:null},...essencePolicies(acquisition,{limit:essences})];
+export function compareCraftPolicies(acquisition,{episodes=40,seed=1,max_steps=50,prices=null,essences=2,fossils=1}={}){
+ const candidates=[{id:'alch_chaos',rules:null},...essencePolicies(acquisition,{limit:essences}),...fossilPolicies(acquisition,{limit:fossils})];
  const rows=candidates.map(c=>{let est;try{est=craftEstimate(acquisition,{episodes,seed,max_steps,prices,policy:c.rules??'alch_chaos'});}catch(e){est={status:'not_estimable',reason:'error: '+e.message,cost:{class:'unknown'}};}
   return {policy:c.id,guarantees:c.guarantees??null,status:est.status,success_rate:est.success_rate??null,chaos:est.cost?.chaos?.chaos??null,per_success:est.cost?.per_success_with_bench??null,low_sample:est.cost?.low_sample??null,estimate:est};});
  const priced=rows.filter(r=>r.status==='estimated'&&Number.isFinite(r.chaos));

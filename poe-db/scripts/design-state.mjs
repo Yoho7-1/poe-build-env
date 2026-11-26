@@ -7,7 +7,19 @@ import {metrics as coreMetrics} from './analysis-core.mjs';
 import {loadTree,treeSpecFields} from './tree-graph.mjs';
 import {readBuild} from './analysis-candidates.mjs';
 // Unparsed lines that count against a kit; flask automation enchants are modelled by the slot's active flag.
-export const kitUnparsed=list=>(list??[]).filter(u=>!(/^Flask \d/.test(u.slot??'')&&/^Used when /.test(u.line??'')));
+// Statless lines (vendor price, crafted-mod cap, socket colours, radius label, cosmetics, fishing, gem XP) change no PoB number.
+const STATLESS=/^Item sells for |^Can have up to \d+ Crafted Modifiers|^Has (no )?\d* ?(Red|Green|Blue|White) Sockets?$|^Passage$|Footprints$|\bFish(ing)?\b|Thaumaturgical Lure|Experience Gain of Gems/;
+export const kitUnparsed=list=>(list??[]).filter(u=>!(/^Flask \d/.test(u.slot??'')&&/^Used when /.test(u.line??''))&&!STATLESS.test(u.line??''));
+// authorItems: true (every line belongs to the author's items) or the seed's own unparsed list (delta: only lines
+// absent from it are ours, so a break caused by our item replacement is still caught). Author lines are not
+// modelled by PoB: they are reported separately, never counted as parsed.
+export function splitUnparsed(list,authorItems=false){
+ const lines=kitUnparsed(list);
+ if(!authorItems)return {ours:lines,author:[]};
+ if(authorItems===true)return {ours:[],author:lines};
+ const key=u=>u.slot+'|'+u.line,base=new Set(kitUnparsed(authorItems).map(key));
+ return {ours:lines.filter(u=>!base.has(key(u))),author:lines.filter(u=>base.has(key(u)))};
+}
 const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 export const STATE_CHECKS=REQUIRED_DELIVERY_CHECKS;
 export function buildState({xml,scenario,versions}){
@@ -30,13 +42,13 @@ export function mutateState(state,{xml=state.xml,scenario=state.scenario,version
 // Evidence-based statuses for checks the calculation itself can establish. They describe the state and
 // never add validation failures: policy (hard filters, finalizer) decides what a fail means. A check
 // without evidence stays unknown.
-export function evidenceChecks({xml,run,scenario,context}){
+export function evidenceChecks({xml,run,scenario,context,authorItems=false}){
  const c={};
  c.engine=run.engine&&run.calculation_contract_sha256&&run.calculation_id?{status:'pass',engine:run.engine,contract:run.calculation_contract_sha256}:{status:'unknown'};
  c.scenarios=!context.definition?{status:'unknown',reason:'scenario_not_defined'}:{status:run.scenario===scenario?'pass':'fail',name:scenario};
  const want=context.definition?.config??null;
  if(want&&run.config){const mismatch=Object.entries(want).filter(([k,v])=>run.config[k]!==v&&!(v===false&&run.config[k]==null)).map(([k])=>k);c.configuration={status:mismatch.length?'fail':'pass',checked:Object.keys(want).length,mismatch};}
- if(Array.isArray(run.unparsed_item_modifiers)){const bad=kitUnparsed(run.unparsed_item_modifiers);c.items={status:bad.length?'fail':'pass',unparsed:bad.length};}
+ if(Array.isArray(run.unparsed_item_modifiers)){const {ours,author}=splitUnparsed(run.unparsed_item_modifiers,authorItems);c.items={status:ours.length?'fail':'pass',unparsed:ours.length,...(author.length?{author_unparsed:author.length,basis:'author item lines not modelled by PoB; numbers are a lower bound'}:{})};}
  const o=run.output??{},sustain=coreMetrics.mana_sustain.read(o);
  if(Number.isFinite(o.ManaUnreserved)&&Number.isFinite(o.ManaCost)&&Number.isFinite(sustain))c.resources={status:o.ManaUnreserved>=o.ManaCost&&sustain>=0?'pass':'fail',mana_unreserved:o.ManaUnreserved,mana_cost:o.ManaCost,mana_sustain:Math.round(sustain*10)/10,basis:'sustained mana without flask-only recovery claims'};
  try{const b=readBuild(null,xml),t=loadTree(),bad=[];
@@ -49,7 +61,7 @@ export function evidenceChecks({xml,run,scenario,context}){
  }catch(e){c.masteries={status:'unknown',reason:String(e.message).slice(0,200)};}
  return c;
 }
-export function calculatedState({xml,run,scenario,parent=null,accepted=true}) {
+export function calculatedState({xml,run,scenario,parent=null,accepted=true,authorItems=false}) {
  const versions={engine:run.engine??null,contract:run.calculation_contract_sha256??null};
  const context={name:scenario,definition:scenarios[scenario]??null,config:run.config??null};
  let next=buildState({xml,scenario:context,versions});
@@ -74,7 +86,7 @@ export function calculatedState({xml,run,scenario,parent=null,accepted=true}) {
   if(sockets.length){next.checks.sockets={status:'fail',warnings:sockets};failures.push('sockets');}
   else next.checks.sockets={status:'pass',basis:'pinned PoB socket warnings'};
  }
- Object.assign(next.checks,evidenceChecks({xml,run,scenario,context}));
+ Object.assign(next.checks,evidenceChecks({xml,run,scenario,context,authorItems}));
  let feasibility;
  try{
   feasibility=inspectFeasibility(xml);
@@ -96,6 +108,7 @@ export function calculatedState({xml,run,scenario,parent=null,accepted=true}) {
  }
  next.validation=validation;
  next.calculation_id=run.calculation_id??null;
+ if(authorItems)next.author_items=authorItems; // the export replay judges items the same way
  return next;
 }
 
@@ -126,7 +139,7 @@ export function verifyStateExport({state,expectedRun,scenario,xml=state.xml,runn
  const replay=runner({input:state.xml,scenario,full:true});
  const differences=replayDifferences(expectedRun,replay);
  if(replay.input_sha256!==createHash('sha256').update(decodeBuild(state.xml).xml).digest('hex'))differences.push('replay_input_sha256');
- const next=calculatedState({xml:state.xml,run:replay,scenario,accepted:state.validation?.valid===true});
+ const next=calculatedState({xml:state.xml,run:replay,scenario,accepted:state.validation?.valid===true,authorItems:state.author_items??false});
  next.revision=state.revision;
  next.checks.export={status:differences.length?'fail':'pass',differences,calculation_id:replay.calculation_id??null};
  next.validation.valid=next.validation.valid&&!differences.length;

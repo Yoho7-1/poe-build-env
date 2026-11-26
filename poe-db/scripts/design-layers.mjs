@@ -35,8 +35,11 @@ export function layerGuard(withV, without) {
   if (without.unmet > withV.unmet) return 'removing it leaves attribute requirements unmet';
   return null;
 }
+// The other direction: a layer whose presence breaks mana sustain is not taken, whatever it gains (a deficit build is rejected).
+export const layerBreaksMana = (withV, without) => withV.sustain < 0 && without.sustain >= 0;
 export function decideLayer(withV, without, opts = {}) {
   const gain = layerGain(withV, without, opts), guard = layerGuard(withV, without);
+  if (layerBreaksMana(withV, without)) return { taken: false, gain, guard: 'it leaves mana unsustained' };
   return { taken: gain.total > 0 || !!guard, gain, guard };
 }
 // decided_by says what settled the layer, so a reader (and the basics check) never has to parse the prose reason:

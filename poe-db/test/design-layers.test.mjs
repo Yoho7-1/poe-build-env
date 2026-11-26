@@ -11,6 +11,8 @@ test('layer decision: taken only when it beats the alternative or a guard holds'
   assert.equal(decideLayer(v(110, 100), v(100, 100)).taken, true);
   assert.equal(decideLayer(v(99, 100), v(100, 100)).taken, false);
   assert.equal(decideLayer(v(99, 100, 1), v(100, 100, -5)).guard, 'removing it leaves mana unsustained');
+  // A layer that gains but breaks mana sustain is not taken.
+  assert.equal(decideLayer(v(150, 120, -3), v(100, 100, 2)).taken, false);
   assert.equal(decideLayer(v(99, 100, 1, 0), v(100, 100, 1, 1)).taken, true);
   assert.equal(layerGain(v(100, 100, 1, 0, 1.2), v(100, 100), { ms: true }).total, 20);
 });

@@ -3,10 +3,12 @@ import {metrics as coreMetrics,resourceModel} from './analysis-core.mjs';
 import {damageOf} from './analysis-encounter.mjs';
 const round=(v,d=0)=>v==null||!Number.isFinite(v)?null:Math.round(v*10**d)/10**d;
 function bestDps(r){return r&&!r.error?damageOf(r.output??{},null,r.minion_output).best_dps??0:0;}
-import {kitUnparsed} from './design-state.mjs';
-export {kitUnparsed};
-export function summarise(final, boss, rare, gem, groups) {
+import {kitUnparsed,splitUnparsed} from './design-state.mjs';
+export {kitUnparsed,splitUnparsed};
+// authorItems: see splitUnparsed (false = every line is ours; true = all author; array = the seed's own lines, delta).
+export function summarise(final, boss, rare, gem, groups, { authorItems = false } = {}) {
   const o = final.output ?? {};
+  const unparsed = splitUnparsed(final.unparsed_item_modifiers, authorItems);
   const warnings = final.engine_warnings ?? [];
   const minion = !!final.main_skill?.minion || (!(bestDps({ output: o }) > 0) && !!final.minion_output);
   const buttons = B.countButtons(groups);
@@ -26,7 +28,9 @@ export function summarise(final, boss, rare, gem, groups) {
     unmet_requirements: warnings.filter(w => /do not meet|too many gems|not enough sockets/i.test(w)), skill_disabled: final.skill_disabled_reason ?? null,
     // Flask activation triggers ("Used when Charges reach full", the kit's automatic flasks) carry no stat: PoB leaves
     // them unparsed and models them through the slot's active flag, so they are not unparsed kit modifiers.
-    unparsed_item_mods: kitUnparsed(final.unparsed_item_modifiers).length, engine_warnings: warnings,
+    // Author lines stay visible (PoB numbers are a lower bound for them) but are not a kit failure.
+    unparsed_item_mods: unparsed.ours.length, author_unparsed_item_mods: unparsed.author.length,
+    author_unparsed_item_modifiers: unparsed.author.map(u => ({ slot: u.slot ?? null, line: u.line ?? null })), engine_warnings: warnings,
     budget: final.budget ?? null
   };
 }

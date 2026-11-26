@@ -95,3 +95,11 @@ test('opt-in main-skill move switches the main group inside one base and PoB app
  const r=runPob({input:fs.readFileSync(two),scenario:'sustained',changes:move.changes,saveXml:out}); // gearless fixture: no sockets to plan, so changes are applied as proposed
  const b=readBuild(out);assert.equal(b.groups.find(g=>g.index===b.main_socket_group).gems[0].name,'Freezing Pulse');assert(r.output);
 });
+
+test('local search judges children by the unparsed delta against the root (S1 D)', async () => {
+ const {splitUnparsed}=await import('../scripts/design-metrics.mjs');
+ const root=[{slot:'Belt',line:'Unnerve on Hit'},{slot:'Ring 1',line:'Reflects opposite Ring'}];
+ assert.equal(splitUnparsed(root,root).ours.length,0); // same author set: move admissible
+ assert.equal(splitUnparsed([...root,{slot:'Gloves',line:'Maim on Hit'}],root).ours.length,1); // new line: rejected_before_finalize
+ assert.equal(splitUnparsed(root,false).ours.length,2); // root itself: unchanged rule
+});

@@ -171,3 +171,22 @@ test('support cap keeps the supports sharing most tags with the skill', async ()
   assert.deepEqual(capSupports(pool, g, 2).pool.map(s => s.name), ['B', 'C']);
   assert.equal(capSupports(pool, g, 5).capped, 0);
 });
+
+test('author unparsed lines: separate from kit failures, statless lines ignored (S1 A, C)', async () => {
+  const { summarise, kitUnparsed } = await import('../scripts/design-metrics.mjs');
+  const req = { constraints: { no_mana_flask: true } };
+  assert.deepEqual(B.hardFilters({ dps: 1, mana_unreserved: 500, mana_cost: 20, mana_sustain: 5, unmet_requirements: [], unparsed_item_mods: 0, author_unparsed_item_mods: 5 }, req), []);
+  assert.deepEqual(kitUnparsed([{ slot: 'Weapon 2', line: 'Item sells for much more to vendors' }, { slot: 'Amulet', line: 'Has no Blue Sockets' }]), []);
+  assert.equal(kitUnparsed([{ slot: 'Ring 1', line: 'Reflects opposite Ring' }]).length, 1);
+  const seed = [{ slot: 'Belt', line: 'Unnerve on Hit' }, { slot: 'Ring 1', line: 'Reflects opposite Ring' }];
+  const run = lines => ({ output: {}, unparsed_item_modifiers: lines });
+  const gem = { types: [], minion_types: [] };
+  const plain = summarise(run(seed), null, null, gem, []);
+  assert.equal(plain.unparsed_item_mods, 2); assert.equal(plain.author_unparsed_item_mods, 0);
+  const all = summarise(run(seed), null, null, gem, [], { authorItems: true });
+  assert.equal(all.unparsed_item_mods, 0); assert.equal(all.author_unparsed_item_mods, 2);
+  assert.deepEqual(all.author_unparsed_item_modifiers[0], { slot: 'Belt', line: 'Unnerve on Hit' });
+  // Delta: a line our replacement introduced still counts; the seed's own lines do not.
+  const delta = summarise(run([...seed, { slot: 'Gloves', line: 'Maim on Hit' }]), null, null, gem, [], { authorItems: seed });
+  assert.equal(delta.unparsed_item_mods, 1); assert.equal(delta.author_unparsed_item_mods, 2);
+});

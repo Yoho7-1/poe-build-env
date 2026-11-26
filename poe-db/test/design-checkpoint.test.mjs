@@ -44,3 +44,14 @@ test('structured requirements reject unknown and insufficient metrics without in
   assert.equal(hardFilters({...m,buttons:3},{buttons:{max:2}}).find(x=>x.code==='buttons_limit').status,'fail');
   assert.equal(request.preferences,null);
 });
+
+test('items evidence: author unparsed lines pass with a count, kit lines fail (S1 B)', async () => {
+  const { evidenceChecks } = await import('../scripts/design-state.mjs');
+  const seed = [{ slot: 'Belt', line: 'Unnerve on Hit' }];
+  const items = (lines, authorItems) => evidenceChecks({ xml: '', run: { output: {}, unparsed_item_modifiers: lines }, scenario: 'sustained', context: { definition: null }, authorItems }).items;
+  assert.equal(items(seed).status, 'fail');
+  const author = items(seed, true);
+  assert.equal(author.status, 'pass'); assert.equal(author.author_unparsed, 1); assert.equal(author.unparsed, 0);
+  assert.equal(items(seed, seed).status, 'pass');
+  assert.equal(items([...seed, { slot: 'Gloves', line: 'Maim on Hit' }], seed).status, 'fail');
+});

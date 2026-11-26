@@ -9,7 +9,7 @@ import {runPob} from './pob.mjs';
 import {calculatedState} from './design-state.mjs';
 import {valuesOf} from './design-optimize.mjs';
 import {finalizeKits} from './price-finalize.mjs';
-import {kitUnparsed} from './design-metrics.mjs';
+import {splitUnparsed} from './design-metrics.mjs';
 import {atomicJson} from './workspace.mjs';
 import {currentCalculationControl} from './calculation-control.mjs';
 
@@ -48,7 +48,7 @@ export function automaticLocalSearch({request,quotes,dir,budgetCalcs,gems}) {
  const coverage={trajectories:[],considered:[],rares:[],rejected_before_finalize:[],omitted:['probabilistic craftsim routes and route costs','independent availability verification','NestedClusters replay','alternate main skill architectures'],errors:[]};
  const save=()=>atomicJson(path.join(dir,'automatic-search.json'),coverage);
  report.automatic_search='automatic-search.json';report.omitted.push(...coverage.omitted);save();atomicJson(path.join(out,'report.json'),report);
- const files=[],moves=[],attempt=randomUUID(),triedFrom=new Map();let cursor=0;
+ const files=[],moves=[],attempt=randomUUID(),triedFrom=new Map();let cursor=0,rootUnparsed=[];
  // Baseline: sustained + replay + two mandatory encounters. Each new state uses one exploration and four finalization requests.
  const plan={baseline:4,per_state:{exploration:1,finalization:2,scenarios:2},states:Math.max(1,Math.floor((budgetCalcs-4)/5))};coverage.budget_plan=plan;
  const result=beamSearch({seeds:[{file:request.local_base_xml}],budget:plan.states,rounds:Math.min(8,Math.max(3,Math.ceil(plan.states/4))),width:3,keep:0,score:(state,start)=>requestScore(request,state,start),
@@ -58,12 +58,14 @@ export function automaticLocalSearch({request,quotes,dir,budgetCalcs,gems}) {
    const changes=parent?move.changes:{};
    const trajectory=trajectoryBefore({parent,move:{...move,changes},input:fs.readFileSync(input,'utf8'),request});coverage.trajectories.push(trajectory);save();
    let run;try{run=runPob({input:fs.readFileSync(input),changes,scenario:'sustained',saveXml:file});}catch(e){Object.assign(trajectory,{status:e.stopped?'partial':'failed',error:{message:e.message,code:e.code??null}});save();throw e;}
-   const snapshot=calculatedState({xml:fs.readFileSync(file,'utf8'),run,scenario:'sustained'});
+   if(!parent)rootUnparsed=run.unparsed_item_modifiers??[];
+   // Children are judged by the delta against the root: lines already in the base (e.g. a corpus seed's author items) are not ours.
+   const snapshot=calculatedState({xml:fs.readFileSync(file,'utf8'),run,scenario:'sustained',authorItems:parent?rootUnparsed:false});
    trajectoryAfter(trajectory,{snapshot,run,values:explorationValues(run)});save();
    const valid=snapshot.validation.valid&&!Object.values(snapshot.checks).some(c=>c.status==='fail'),values=explorationValues(run);
    // A state PoB cannot fully parse would fail the finalizer's hard filter anyway; skip its
    // encounter/ledger calculations and keep it out of the beam.
-   const unparsed=kitUnparsed(run.unparsed_item_modifiers).length; // same rule as the finalizer hard filter
+   const unparsed=splitUnparsed(run.unparsed_item_modifiers,parent?rootUnparsed:false).ours.length; // same rule as the finalizer hard filter
    if(parent&&unparsed){coverage.rejected_before_finalize.push({move:move.id,kind:move.kind,reason:'unparsed_item_mods',count:unparsed});save();return {key:snapshot.key,file,run,values,valid:false,admissible:false,kind:move.kind};}
    if(parent){files.push(file);moves.push({id:move.id,kind:move.kind,members:move.members??null,parent:parent.key,resources:move.resource,preconditions:{parent_state:parent.key},changes});}
    const architecture=architectureOf(readBuild(file),run,loadTree());

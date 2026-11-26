@@ -343,49 +343,69 @@ function supportPool(g, request, gems) {
 export function capSupports(pool, g, cap, context = {}) {
   if (pool.length <= cap) return { pool: orderByModel(pool,s=>({kind:'supports',label:s.name,context})), capped: 0 };
   const want = new Set([...g.tags, ...g.types.map(x => x.toLowerCase()), ...g.minion_types.map(x => x.toLowerCase())]);
-  const score = s => Object.keys(s.pob_tags ?? {}).filter(k => want.has(k)).length;
+  const actionTags=new Set(['spell','attack','minion'].filter(k=>want.has(k)));
+  const score = s => Object.keys(s.pob_tags ?? {}).reduce((v,k)=>v+(want.has(k)?actionTags.has(k)?4:1:0),0);
   const ranked = [...pool].sort((a, b) => score(b) - score(a) || a.name.localeCompare(b.name));
   return { pool: orderByModel(ranked, s=>({kind:'supports',label:s.name,context}), {limit:cap}), capped: pool.length-cap };
 }
 
-function probeSupports({ file, base, g, request, gems, budget, concurrency, links, cap = 40 }) {
+// Match pinned granted-effect relations and the actually selected action.
+export function authorActionIdentity(group,target,run,table=pobGems()) {
+ const selected=(run.active_skills??[]).find(s=>s.main&&s.group===group.index);
+ const source=group.gems.filter(x=>x.enabled!==false).map(gem=>({gem,data:table.get(gem.skill_id)??[...table.values()].find(y=>y.key===gem.gem_id||y.name===gem.name)})).find(x=>x.data&&(x.data.grantedEffectId===target.id||x.data.vaalGem&&x.data.secondaryGrantedEffectId===target.id));
+ const same=!!source&&table.has(target.id)&&selected?.id===target.id;
+ return {same_action:same,selected_effect:selected?.id??null,target_effect:target.id,source_effect:source?.data.grantedEffectId??null,relation:!same?'requires_provider_revalidation':source.data.grantedEffectId===target.id?'exact':'vaal_secondary',gems:same?group.gems.filter(x=>x.enabled!==false).map(x=>({name:x===source.gem?target.name:x.name,level:x===source.gem?Math.min(20,target.natural_max_level??20):x.level,quality:x===source.gem?20:x.quality})):null};
+}
+
+function probeSupports({ file, base, g, request, gems, budget, concurrency, links, cap = 40, prior = null }) {
   const all = supportPool(g, request, gems), excluded = all.excluded;
   const { pool, capped } = capSupports(all.pool, g, cap, {main_skill:g.name,ascendancy:request.ascendancy??null});
   if (capped) excluded.capped_low_tag_overlap = capped;
   const mk = s => ({ ...base, skills: { ...base.skills, add_groups: base.skills.add_groups.map((gr, i) => i === 0 ? { ...gr, gems: [...gr.gems, gemSpec(s)] } : gr) } });
   // Reserve bounded verification from this existing quota, never add an unbounded probe phase.
-  const verificationReserve = 0; // S1g reserve reduced shortlist coverage; diagnostics use leftovers only.
+  const initialQuota=budget.left();
+  // Opt-in coverage tradeoff is explicit. Default shortlist is unchanged.
+  const verificationReserve=request.support_joint_search===true&&initialQuota>=24?7:prior?1:0;
   const res = batch(file, [base, ...pool.map(mk)], budget.sub(budget.left()-verificationReserve), concurrency);
-  if (!res.get) return { chosen: [], probes: [], excluded, truncated: res.truncated };
+  if (!res.get) return { chosen: prior?.gems.filter(x=>[...gems.values()].some(g=>g.is_support&&g.name===x.name)).map(x=>x.name)??[], chosen_gems:prior?.gems??null, probes: [], excluded, truncated: res.truncated, joint_replacements:[{status:'omitted_budget'}] };
   const b0 = bestDps(res.get(base));
   // E2: a support whose PoB gain ignores a cost the rules can judge (Sacrifice life) is vetoed, with the reason kept.
   const probes = pool.map(s => { const r = res.get(mk(s)), veto = r && !r.error ? supportProbeVeto(s.name, r) : null; return { name: s.name, applied: !!r && !r.error && (r.applied_supports ?? []).some(a => a.name === s.name), dps: bestDps(r), error: r?.error ?? null, ...(veto ? { vetoed: veto.id, veto_evidence: veto.evidence } : {}) }; })
     .filter(p => p.applied).map(p => ({ ...p, gain_pct: b0 > 0 ? round((p.dps / b0 - 1) * 100, 1) : null })).sort((a, b) => b.dps - a.dps);
-  const chosen = [];
-  for (const p of probes) { if (chosen.length >= links - 1) break; if (p.dps > b0 && !p.vetoed) chosen.push(p.name); }
-  const combination = names => ({...base,skills:{...base.skills,add_groups:base.skills.add_groups.map((gr,i)=>i===0?{...gr,gems:[...gr.gems,...names.map(n=>gemSpec([...gems.values()].find(x=>x.name===n&&x.is_support)))]}:gr)}});
+  const chosen = prior ? prior.gems.filter(x=>[...gems.values()].some(g=>g.is_support&&g.name===x.name)).map(x=>x.name) : [];
+  for (const p of prior ? [] : probes) { if (chosen.length >= links - 1) break; if (p.dps > b0 && !p.vetoed) chosen.push(p.name); }
+  const combination = (names, preserve = false) => ({...base,skills:{...base.skills,add_groups:base.skills.add_groups.map((gr,i)=>i===0?{...gr,gems:[...(prior?prior.gems.filter(x=>![...gems.values()].some(g=>g.is_support&&g.name===x.name)):gr.gems),...names.map(n=>(preserve?prior?.gems.find(x=>x.name===n):null)??gemSpec([...gems.values()].find(x=>x.name===n&&x.is_support)))]}:gr)}});
   // Joint neighbours use only this stage's remaining allocation; never displace
   // a measured whole architecture with a sum of isolated gains.
-  let whole=combination(chosen),wholeRun=null;
+  let whole=combination(chosen,true),wholeRun=prior?.run??null;
   const jointEvidence=[];
-  if(budget.left()>0){const v=batch(file,[whole],budget,concurrency);wholeRun=v.get?.(whole);}
+  if(!wholeRun&&budget.left()>0){const v=batch(file,[whole],budget,concurrency);wholeRun=v.get?.(whole);}
+  // Compare a complete isolated-ranked challenger before retaining an author link.
+  if(prior&&budget.left()>0){
+    const ranked=probes.filter(p=>p.dps>b0&&!p.vetoed).slice(0,links-1).map(p=>p.name);
+    if(ranked.length===chosen.length){const c=combination(ranked),r=batch(file,[c],budget.sub(1),concurrency).get?.(c),applied=new Set((r?.applied_supports??[]).map(x=>x.name));
+      if(r&&!r.error&&ranked.every(n=>applied.has(n)&&!supportProbeVeto(n,r))&&sustainOf(r)>=Math.min(0,sustainOf(wholeRun))&&bestDps(r)>bestDps(wholeRun)*1.01){chosen.splice(0,chosen.length,...ranked);whole=c;wholeRun=r;}
+    }
+  }
   const alternatives=probes.filter(p=>!p.vetoed&&p.dps>b0&&!chosen.includes(p.name)).slice(0,2);
   const proposals=[];
   for(let i=chosen.length-1;i>=0&&proposals.length<4;i--)for(const a of alternatives){const names=chosen.map((n,j)=>i===j?a.name:n);if(new Set(names).size===names.length)proposals.push(names);if(proposals.length>=4)break;}
   if(chosen.length>=2&&alternatives.length===2)proposals.push([...chosen.slice(0,-2),...alternatives.map(p=>p.name)]);
-  const changes=request.support_joint_search===true?proposals.map(combination):[];
-  const compared=batch(file,changes,budget.sub(Math.min(5,budget.left())),concurrency);
+  const changes=request.support_joint_search===true&&verificationReserve>=7?proposals.map(names=>combination(names)):[];
+  if(request.support_joint_search===true&&verificationReserve<7)jointEvidence.push({status:'omitted_budget',reason:'joint requires 24 calls to retain shortlist coverage',limit:initialQuota});
+  const compared=batch(file,changes,budget.sub(Math.min(5,Math.max(0,budget.left()-1))),concurrency);
   for(let i=0;i<changes.length;i++){
     const r=compared.get?.(changes[i]),names=proposals[i],applied=new Set((r?.applied_supports??[]).map(s=>s.name));
     const valid=!!r&&!r.error&&!!wholeRun&&!wholeRun.error&&names.every(n=>applied.has(n)&&!supportProbeVeto(n,r))&&sustainOf(r)>=Math.min(0,sustainOf(wholeRun));
-    const accepted=valid&&bestDps(r)>bestDps(wholeRun)*1.001;
+    const replay=valid&&bestDps(r)>bestDps(wholeRun)*1.01&&budget.left()>0?batch(file,[changes[i]],budget.sub(1),concurrency).get?.(changes[i]):null;
+    const accepted=!!replay&&!replay.error&&bestDps(replay)>bestDps(wholeRun)*1.01;
     jointEvidence.push({supports:names,status:r?(accepted?'accepted':valid?'no_meaningful_gain':'constraints_or_measurement_unknown'):'omitted_budget',selected_damage:r?selectedDamage(r):null,calculation_id:r?.calculation_id??null});
-    if(accepted){chosen.splice(0,chosen.length,...names);whole=changes[i];wholeRun=r;}
+    if(accepted){chosen.splice(0,chosen.length,...names);whole=changes[i];wholeRun=replay;}
   }
-  const wholeDps=bestDps(wholeRun),removals=chosen.map(n=>combination(chosen.filter(x=>x!==n)));
+  const wholeDps=bestDps(wholeRun),removals=chosen.map(n=>combination(chosen.filter(x=>x!==n),!!prior&&wholeRun===prior.run));
   const verification=batch(file,removals,budget,concurrency);
   const marginals=chosen.map((name,i)=>{const r=verification.get?.(removals[i]);return {name,status:!r||r.error||!wholeRun||wholeRun.error?'unknown':wholeDps>bestDps(r)?'positive':'nonpositive',without_dps:r&&!r.error?bestDps(r):null,whole_dps:wholeRun&&!wholeRun.error?wholeDps:null};});
-  return {base_dps:round(b0),chosen,joint_replacements:jointEvidence,marginal_verification:marginals,usefulness_policy:'bounded whole-link replacements; positive damage does not certify strong or utility',probes:probes.slice(0,12),excluded,candidates:pool.length,truncated:res.truncated};
+  return {base_dps:round(b0),chosen,chosen_gems:prior?whole.skills.add_groups[0].gems:null,calculation_id:wholeRun?.calculation_id??null,selected_damage:wholeRun?selectedDamage(wholeRun):null,origin:prior?'author_first_whole_comparison':'isolated_shortlist_whole_comparison',quota:{limit:initialQuota,reserved:verificationReserve,used:initialQuota-budget.left(),shortlist_omitted:res.truncated},joint_replacements:jointEvidence,marginal_verification:marginals,usefulness_policy:'bounded whole-link replacements; positive damage does not certify strong or utility',probes:probes.slice(0,12),excluded,candidates:pool.length,truncated:res.truncated};
 }
 
 function utilityPools(gems) {
@@ -846,21 +866,26 @@ function evaluateSeeded({ dir, row, request, gems, budget, concurrency, links, s
   const authorRun = runPob({ input: fs.readFileSync(file), scenario: 'sustained', full: true });
   const author = authorRun.config ?? {};
   budget.take(1);
-  const nc = neutralConfig(author, defaults, Object.keys(scenarios.sustained.config), pobConfigVars(), { sameAction: grp.gems.some(x => x.name === g.name) });
+  const actionIdentity=authorActionIdentity(grp,g,authorRun);
+  const nc = neutralConfig(author, defaults, Object.keys(scenarios.sustained.config), pobConfigVars(), { sameAction: actionIdentity.same_action });
   const config = {...nc.config,customMods:''};
   let base = { config,selection:{character_level:request.level}, skills: { remove_groups: [idx], add_groups: [{ label: 'Main', slot: grp.slot ?? 'Body Armour', main: true, gems: [gemSpec(g)] }] } };
   const supBudget = budget.sub(budget.left() - SEED_TAIL_CALCS);
   // Test the author's complete architecture before dismantling it for isolated probes.
-  const authorGems = grp.gems.filter(x => x.enabled !== false).map(x => ({name:x.name,level:x.level,quality:x.quality}));
+  const authorGems = actionIdentity.gems ?? [];
   const authorSupports = authorGems.filter(x => [...gems.values()].some(y => y.name === x.name && y.is_support));
   let sup = null, preservedGems = null;
-  if (grp.gems.some(x => x.name === g.name) && authorSupports.length >= Math.min(5, links-1) && authorGems.length <= links && supBudget.left() > 0) {
+  if (actionIdentity.same_action && authorSupports.length >= Math.min(5, links-1) && authorGems.length <= links && supBudget.left() > 0) {
     const c = {...base,skills:{...base.skills,add_groups:[{...base.skills.add_groups[0],gems:authorGems}]}};
     const r = runPob({input:fs.readFileSync(file),scenario:'sustained',changes:c,full:true});supBudget.take(1);
     const applied = new Set((r.applied_supports??[]).map(x=>x.name));
     if (!r.error && bestDps(r)>0 && authorSupports.every(s=>applied.has(s.name)&&!supportProbeVeto(s.name,r))) {
       preservedGems=authorGems;
-      sup={chosen:authorSupports.map(x=>x.name),probes:[],origin:'author_whole_architecture',calculation_id:r.calculation_id,selected_damage:selectedDamage(r),usefulness_policy:'shadow; joint architecture retained, marginal utility unknown'};
+      sup={chosen:authorSupports.map(x=>x.name),probes:[],origin:'author_whole_architecture',calculation_id:r.calculation_id,selected_damage:selectedDamage(r),usefulness_policy:'shadow; joint architecture retained, marginal utility unknown',action_identity:actionIdentity};
+      if(supBudget.left()>0){
+        const searched=probeSupports({file,base,g,request,gems,budget:supBudget,concurrency,links:seedLinks,prior:{gems:authorGems,run:r}});
+        preservedGems=searched.chosen_gems??authorGems;sup={...sup,...searched,action_identity:actionIdentity};
+      }
     }
   }
   sup ??= probeSupports({ file, base, g, request, gems, budget: supBudget, concurrency, links: seedLinks });

@@ -1,5 +1,7 @@
 # План: восстановить качество и довести до ограниченного выпуска
 
+Актуальный пакет S1j: authorActionIdentity по pinned granted effects и actual selection; author-first whole comparison, action-tag shortlist; opt-in joint single/pair с явной quota. Локальные controls: Fireball596649boss (S1i394064), Cyclone44.154M сохранён, Skeletons288273 сохранён. Joint400 не дал дополнительного выигрыша, default off. Подробности/прогноз единственного frozen scoreboard: progress/s1j-author-joint.md. Это отменяет старый пункт «identity/joint ещё не реализован», но не unknown utility/бюджет/сертификацию.
+
 Редакция 26.11.2026 после S1g. Область PoE1/3.30/Softcore. Это единственный действующий порядок; прежние E/S/P/K обозначения в progress — история, не конкурирующие очереди. Цель: сильный проверяемый билд под запрос, exact XML и понятный гайд. Обещание глобального оптимума не является критерием выпуска.
 
 ## Состояние и решение

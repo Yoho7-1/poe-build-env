@@ -1,5 +1,7 @@
 # Передача — 26.11.2026, S1i
 
+Актуальный пакет S1j: authorActionIdentity по pinned granted effects и actual selection; author-first whole comparison, action-tag shortlist; opt-in joint single/pair с явной quota. Локальные controls: Fireball596649boss (S1i394064), Cyclone44.154M сохранён, Skeletons288273 сохранён. Joint400 не дал дополнительного выигрыша, default off. Подробности/прогноз единственного frozen scoreboard: progress/s1j-author-joint.md. Это отменяет старый пункт «identity/joint ещё не реализован», но не unknown utility/бюджет/сертификацию.
+
 Старт AGENTS -> bootstrap -> этот файл -> HANDOFF.local -> SYSTEM-ROADMAP. Один integration owner; новых чатов/агентов не создавать. Код665c5bf; full tests505/50554.68s. Отчёт progress/s1i-exact-workflow.md.
 
 S1i ОДИН frozen160+24+30 run:6/10valid,0certified,1818calls,3.09min summed workflow. Output research/lab/benchmarks/scoreboard-s1i-20261126. CompareS1h inconclusive; compareS1f regression Fireball. Не production upgrade, не повторять до удачи.

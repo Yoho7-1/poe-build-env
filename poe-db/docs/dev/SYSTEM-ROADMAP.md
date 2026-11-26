@@ -30,6 +30,27 @@
 
 Приёмка: несколько exact matched chains с объяснением каждой потери/условия, regression controls, ни одного нового pass за счёт спрятанного unknown; весь ресурсный расчёт согласован с guide/gates. Старые ошибки не пересчитывать снова без причины. Одно табло после стабильного кода, прогноз до run; не повторять до удачи.
 
+### 1а. Преобразования дерева: Timeless Jewels, Tattoos, Runegrafts
+
+Сквозная задача достоверности для пакетов1-3; автоматическая оптимизация относится к пакету4, цена/получение — к пакету5. Не откладывать проверку уже импортированных преобразований до реализации их подбора.
+
+Текущий результат только статической проверки кода: pinned PoB содержит загрузку seed-based Timeless преобразований (локально установлены GloriousVanity/LethalPride/BrutalRestraint/MilitantFaith/ElegantHubris/HeroicTragedy), Tattoos через hashOverrides, Runegrafts через AlternateMastery. Локальный TattooPassives каталог содержит32записи Runegraft; это присутствие данных, не availability лиги или исчерпывающее покрытие эффектов. Tattoo effects доступны как источники в design reverse. Полный подбор/применение, purchase ledger и собственная валидация всех этих преобразований не доказаны.
+
+**Сначала контрольный пакет:**
+- Репрезентативные нейтральные XML с точными Timeless seed/вариантом/завоевателем/socket, Tattoo node overrides и Runegraft Mastery overrides. Проверить импорт -> расчёт -> правку/адаптацию -> экспорт -> fresh replay; сохранить source identity и mapped effective nodes. Нельзя считать успешную загрузку доказательством работающего эффекта.
+- Проверить исходное и фактически преобразованное дерево: Attributes/requirements, topology/allocation, stats/conditions, mastery effect identity, ограничения числа/совместимости и radius, где они определены pinned data. Unknown constraints не pass.
+- Проверить подозрение: собственная mastery-валидация сверяет исходные обычные эффекты и может ложно отклонять Runegraft. Это гипотеза по коду, не установленный баг. Контроль должен различать корректный AlternateMastery, неверный обычный effect и недопустимый override; не принимать любой override как обход проверки.
+- Seed trim/смена ветви/socket/Jewel не должны терять override или сохранять устаревший расчёт. Пересчитать providers, resources, defence и damage scope после изменения. Аффиксы, влияющие на преобразованные узлы, не оценивать по статическим исходным stats.
+- Ablation Timeless сейчас пропускается из-за структурного изменения дерева. Не выдавать skipped за negligible; корректная абляция требует пересчёта всей затронутой конструкции. Сопоставимость с корпусом/семейства должны учитывать transformation identity и происхождение, иначе conditional/not_comparable.
+
+**Затем подбор и достижимость:**
+- Bounded search по Timeless type/seed/socket и окружающим ветвям вместе с equipment/resource/defence; не полный перебор всех seed и не доказательство глобального оптимума.
+- Tattoos: сравнить добавленный эффект и потерянный исходный stat/Attributes с учётом потребностей вещей/Gems, допустимости узла и требуемого количества.
+- Runegrafts: сравнить замену обычной Mastery и альтернативных эффектов с учётом доступности узла/ограничений; число выбранных эффектов не заменяет полезность.
+- Связать exact variants/quantity/application operations с price/acquisition manifest; для Timeless учитывать точный seed/variant, для Tattoos/Runegrafts — конкретный тип и количество. Отсутствующий quote unknown, не бесплатность. Наличие в PoB/client не подтверждает league acquisition. В GUIDE показывать места применения, исходные/заменённые эффекты, измеренный вклад и неизвестности.
+
+Приёмка: положительные/отрицательные controls на transformation identity и effective tree; сохранность после adaptation/export; fresh engine replay и честный ledger/coverage. До этого не заявлять полную поддержку. Предположения о сочетании разных преобразований проверять по pinned engine и источникам, не угадывать порядок. Новых сетевых загрузок/таблиц этим пунктом не разрешается.
+
 ### 2. Научиться измерять силу, а не только валидность (E1/S3)
 
 Добавить comparison eligibility и percentiles/relative deltas против референсов того же Skill/семейства. Сопоставить scenario, main scope, uptime, уровень/очки, правила Gems/Supports, стоимость/доступность. Где бюджет или нормализация неизвестны — отдельный conditional slice, не ранжировать как equal-budget победу. По малой выборке показывать размер и ограничение, а не уверенный percentile.

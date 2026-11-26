@@ -4,6 +4,10 @@
 
 План качества обновлён в SYSTEM-ROADMAP: action/resource contract + сохранение авторской архитектуры -> сравнимая сила против корпуса -> seed-first -> глубокая доводка -> достижимость/защита -> ограниченный качественный выпуск; обучение после входных условий. Ближайший пакет заканчивает matched/providers/action часть и начинает comparison eligibility; не наслаивать новые способы ремонта маны. Корпус расширять только по inventory gaps и для новых заранее зарезервированных final-test families, не массовыми абляциями. S1f6/10 — regression, старые independent уже использованы для разработки; новый untouched test нужен отдельно. Код последних сессий сохранён, планирование не запускает новую сессию/табло.
 
+## Дополнение к плану: преобразованное дерево
+
+SYSTEM-ROADMAP, пункт1а: проверить Timeless Jewels/Tattoos/Runegrafts в exact XML и effective tree, сохранность после адаптации, fresh replay, собственные gates/identity и price/acquisition. Возможный false mastery rejection Runegraft — гипотеза, нужен positive/negative control. Расчёт уже заданного Jewel/override не равен полноценному поиску seed/socket/замен. Корпусное сравнение учитывать transformation identity; до доказательства coverage unknown/conditional. Подбор совместно с ветвями/вещами — пакет4, получение/цены — пакет5. Не отвлекать текущий action/resource пакет полной реализацией поиска всех seed.
+
 ## Старт
 
 Прочитать AGENTS.md, выполнить bootstrap, затем этот файл и HANDOFF.local.md. План — SYSTEM-ROADMAP.md (E0–E7 и приоритет пользователя S1–S8); история — SYSTEM-PROGRESS.md. Историю чата и большие отчёты целиком не читать.

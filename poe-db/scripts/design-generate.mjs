@@ -364,12 +364,28 @@ function probeSupports({ file, base, g, request, gems, budget, concurrency, link
   const chosen = [];
   for (const p of probes) { if (chosen.length >= links - 1) break; if (p.dps > b0 && !p.vetoed) chosen.push(p.name); }
   const combination = names => ({...base,skills:{...base.skills,add_groups:base.skills.add_groups.map((gr,i)=>i===0?{...gr,gems:[...gr.gems,...names.map(n=>gemSpec([...gems.values()].find(x=>x.name===n&&x.is_support)))]}:gr)}});
-  const whole=combination(chosen), removals=chosen.map(n=>combination(chosen.filter(x=>x!==n)));
-  const verification=batch(file,[whole,...removals],budget,concurrency);
-  const wholeRun=verification.get?.(whole), wholeDps=bestDps(wholeRun);
+  // Joint neighbours use only this stage's remaining allocation; never displace
+  // a measured whole architecture with a sum of isolated gains.
+  let whole=combination(chosen),wholeRun=null;
+  const jointEvidence=[];
+  if(budget.left()>0){const v=batch(file,[whole],budget,concurrency);wholeRun=v.get?.(whole);}
+  const alternatives=probes.filter(p=>!p.vetoed&&p.dps>b0&&!chosen.includes(p.name)).slice(0,2);
+  const proposals=[];
+  for(let i=chosen.length-1;i>=0&&proposals.length<4;i--)for(const a of alternatives){const names=chosen.map((n,j)=>i===j?a.name:n);if(new Set(names).size===names.length)proposals.push(names);if(proposals.length>=4)break;}
+  if(chosen.length>=2&&alternatives.length===2)proposals.push([...chosen.slice(0,-2),...alternatives.map(p=>p.name)]);
+  const changes=request.support_joint_search===true?proposals.map(combination):[];
+  const compared=batch(file,changes,budget.sub(Math.min(5,budget.left())),concurrency);
+  for(let i=0;i<changes.length;i++){
+    const r=compared.get?.(changes[i]),names=proposals[i],applied=new Set((r?.applied_supports??[]).map(s=>s.name));
+    const valid=!!r&&!r.error&&!!wholeRun&&!wholeRun.error&&names.every(n=>applied.has(n)&&!supportProbeVeto(n,r))&&sustainOf(r)>=Math.min(0,sustainOf(wholeRun));
+    const accepted=valid&&bestDps(r)>bestDps(wholeRun)*1.001;
+    jointEvidence.push({supports:names,status:r?(accepted?'accepted':valid?'no_meaningful_gain':'constraints_or_measurement_unknown'):'omitted_budget',selected_damage:r?selectedDamage(r):null,calculation_id:r?.calculation_id??null});
+    if(accepted){chosen.splice(0,chosen.length,...names);whole=changes[i];wholeRun=r;}
+  }
+  const wholeDps=bestDps(wholeRun),removals=chosen.map(n=>combination(chosen.filter(x=>x!==n)));
+  const verification=batch(file,removals,budget,concurrency);
   const marginals=chosen.map((name,i)=>{const r=verification.get?.(removals[i]);return {name,status:!r||r.error||!wholeRun||wholeRun.error?'unknown':wholeDps>bestDps(r)?'positive':'nonpositive',without_dps:r&&!r.error?bestDps(r):null,whole_dps:wholeRun&&!wholeRun.error?wholeDps:null};});
-  // Unknown utility is not evidence to pad required strong links.
-  return { base_dps: round(b0), chosen, marginal_verification: marginals, usefulness_policy: 'positive isolated gain plus bounded whole-link removals; utility unknown', unresolved_utility: probes.filter(p => !p.vetoed && p.dps <= b0).map(p => ({name:p.name,status:'unknown',reason:'no positive selected-scope damage; utility and activation not established'})), probes: probes.slice(0, 12), excluded, candidates: pool.length, truncated: res.truncated };
+  return {base_dps:round(b0),chosen,joint_replacements:jointEvidence,marginal_verification:marginals,usefulness_policy:'bounded whole-link replacements; positive damage does not certify strong or utility',probes:probes.slice(0,12),excluded,candidates:pool.length,truncated:res.truncated};
 }
 
 function utilityPools(gems) {

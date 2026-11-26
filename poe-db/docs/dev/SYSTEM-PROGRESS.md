@@ -152,3 +152,5 @@ Implemented strict comparison eligibility and multi-axis card strength CLI (prot
 2052782: bounded whole-link support probes, no applied-only filler, same-main Pantheon/distance preservation, resource assessment in state/guide. Full suite 501/501. Единственный scoreboard 1/10 valid, 0 certified: regression против S1f 6/10, S1e 7/10, S1d 8/10. Пользовательская приёмка не достигнута; повторов нет. Scope/selection sensitivity и shortlist budget — следующие blockers, не очередной mana repair. Подробности: progress/s1g-scoreboard-prediction.md.
 
 План после S1g очищен по запросу пользователя: три главных приоритета — изоляция регрессии/восстановление выдачи, проверка измерителя Supports, безопасная интеграция с реальной приёмкой. Прежние широкие параллельные направления отложены; transformations/corpus/learning сохранены отдельным backlog. Только документация, код и исходы тестов/табло не менялись.
+
+S1i in progress: exact workflow evidence and Ruthless continuous scope; see progress/s1i-exact-workflow.md. Tests505/505. Joint replacement opt-in, no production promotion. Frozen acceptance pending.

@@ -118,3 +118,9 @@ test('same-action config preserves defence/distance but never combat uptime',()=
  assert.equal(r.config.meleeDistance,10);assert.equal(r.config.pantheonMajorGod,'Lunaris');assert.equal(r.config.pantheonMinorGod,'Shakari');assert.equal(r.config.usePowerCharges,false);assert.equal(r.fields.filter(x=>x.policy==='preserve').length,3);assert.deepEqual(r.reset,['usePowerCharges']);
  const changed=neutralConfig({meleeDistance:10},{meleeDistance:0},[],null,{sameAction:false});assert.equal(changed.config.meleeDistance,0);
 });
+
+test('seed normalizes Ruthless peak-only mode to continuous average without a UI default',()=>{
+ const r=neutralConfig({ruthlessSupportMode:'MAX'},{});
+ assert.equal(r.config.ruthlessSupportMode,'AVERAGE');
+ assert(r.reset.includes('ruthlessSupportMode'));
+});

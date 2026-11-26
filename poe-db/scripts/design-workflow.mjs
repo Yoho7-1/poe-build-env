@@ -1,3 +1,4 @@
+import {finalSupportEvidence} from './final-support-evidence.mjs';
 import {createHash} from 'node:crypto';
 import {withOperation} from './operation-lock.mjs';
 import {readBuild} from './analysis-candidates.mjs';
@@ -75,6 +76,13 @@ function workflowUnlocked({request,out,generationCalcs=40,refinementCalcs=12,run
   fs.copyFileSync(path.resolve(projectRoot,candidate.xml),path.join(dir,'prototype.xml'));
   const state=readJson(path.resolve(projectRoot,candidate.state_file??candidate.export_verification.state_file));
   atomicJson(path.join(dir,'prototype-state.json'),state);
+  // Spend only known unused stage allocation; diagnostic never removes a candidate.
+  const used=report.stages.map(s=>s.calculations?.used);
+  const planned=request.local_base_xml?refinementCalcs:generationCalcs+refinementCalcs;
+  const remaining=used.every(Number.isFinite)?Math.max(0,planned-used.reduce((a,b)=>a+b,0)):0;
+  try{report.final_support_evidence=finalSupportEvidence({xml:fs.readFileSync(path.join(dir,'prototype.xml')),state,budgetCalcs:Math.min(6,remaining)});}
+  catch(e){report.final_support_evidence={policy:'shadow',status:'unknown',reason:e.message,budget:{limit:0,used:0}};}
+  atomicJson(path.join(dir,'final-support-evidence.json'),report.final_support_evidence);
   report.prototype='prototype.xml';report.prototype_gate=candidate.prototype_gate;report.metrics=candidate.metrics;
   report.budget=candidate.ledger??candidate.budget?.complete_kit??null;
   report.robustness={status:'omitted',reason:'not_requested'};
@@ -87,8 +95,8 @@ function workflowUnlocked({request,out,generationCalcs=40,refinementCalcs=12,run
   report.build={ascendancy:build.ascendancy,level:build.level,main_gems:main?.gems.filter(g=>g.enabled).map(g=>({name:g.name,level:g.level,quality:g.quality}))??[]};
   fs.writeFileSync(path.join(dir,'guide-RU.md'),prototypeGuide(report,state),'utf8');
  }else report.status=report.stages.some(s=>s.status==='failed')?'failed':'unconfirmed';
- report.calculations={stages:report.stages.map(s=>({name:s.name,budget:s.budget_calcs,used:s.calculations?.used??null})),robustness:report.robustness?.budget??null};
- report.calculations.total_used=report.calculations.stages.every(s=>Number.isFinite(s.used))&&(!request.robustness||Number.isFinite(report.robustness?.budget?.used))?report.calculations.stages.reduce((n,s)=>n+s.used,0)+(report.robustness?.budget?.used??0):null;
+ report.calculations={stages:report.stages.map(s=>({name:s.name,budget:s.budget_calcs,used:s.calculations?.used??null})),robustness:report.robustness?.budget??null,final_support:report.final_support_evidence?.budget??null};
+ report.calculations.total_used=report.calculations.stages.every(s=>Number.isFinite(s.used))&&(!request.robustness||Number.isFinite(report.robustness?.budget?.used))?report.calculations.stages.reduce((n,s)=>n+s.used,0)+(report.robustness?.budget?.used??0)+(report.final_support_evidence?.budget?.used??0):null;
  save();return report;
 }
 import {robustnessReport} from './design-robustness.mjs';
@@ -111,7 +119,7 @@ export function prototypeGuide(report,state){
  push('## Урон и область метрик','','- Boss DPS: '+M('boss_dps')+'; rare DPS: '+M('rare_dps')+'.','- Область DPS: '+M('dps_scope')+(m.dps_basis!==undefined?'; basis: '+M('dps_basis'):'')+'. FullDPS и CombinedDPS имеют разную область; сравнивать только при одинаковой области.',
   '- Boss time to kill, s: '+M('boss_ttk_s')+'; clear score: '+M('clear_score')+'.',
   '- Взрывы при убийстве (`metrics.explosions`): '+(expl?(expl.length?expl.map(e=>typeof e==='string'?e:[e.source,guideValue(e.chance)+'%',guideValue(e.pct_life)+'% life',e.type].join(' ')).join('; '):'нет'):'unknown')+'.',
-  '- Масштабирование урона: главный вклад дают supports выше и дерево/предметы из XML; разложение DPS по источникам в state не сохранено — unknown.','');
+  '- Масштабирование урона: вклад Supports проверяется отдельно в final-support-evidence.json; applied count не доказывает силу связки. Разложение DPS по дереву/предметам — unknown.','');
  // Resources
  const rc=state?.checks?.resources,R=f=>m[f]==null&&rc?.[f]!=null?guideRef(rc[f],"checks.resources."+f):M(f);
  push('## Ресурсы','','- Частота использования, принятая моделью, /s: '+M('resource_use_rate')+' (по умолчанию continuous PoB; меньшая частота требует evidence).',

@@ -109,7 +109,10 @@ export function neutralConfig(author = {}, defaults = {}, scenarioKeys = [], kno
     if (known && !known.has(k)) { ignored.push(k); continue; }
     if (sameAction && ['pantheonMajorGod', 'pantheonMinorGod', 'meleeDistance'].includes(k)) { config[k]=v; kept.push(k); fields.push({field:k,policy:'preserve',value:v,provenance:'seed.config',reason:'same action defensive choice or distance; uptime not inferred'}); continue; }
     fields.push({field:k,policy:'normalize',provenance:'seed.config',reason:'author combat condition is not uptime evidence'});
-    if (k in defaults) config[k] = defaults[k];
+    // CalcOffence MAX shows only Ruthless blows and divides DPS rate by count.
+    // An absent ConfigTab default means AVERAGE, not preservation of author MAX.
+    if (k === 'ruthlessSupportMode') config[k] = 'AVERAGE';
+    else if (k in defaults) config[k] = defaults[k];
     else if (typeof v === 'boolean') config[k] = false;
     else if (typeof v === 'number') config[k] = 0;
     else kept.push(k);

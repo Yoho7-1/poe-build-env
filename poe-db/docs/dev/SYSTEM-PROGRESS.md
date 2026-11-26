@@ -154,3 +154,5 @@ Implemented strict comparison eligibility and multi-axis card strength CLI (prot
 План после S1g очищен по запросу пользователя: три главных приоритета — изоляция регрессии/восстановление выдачи, проверка измерителя Supports, безопасная интеграция с реальной приёмкой. Прежние широкие параллельные направления отложены; transformations/corpus/learning сохранены отдельным backlog. Только документация, код и исходы тестов/табло не менялись.
 
 S1i in progress: exact workflow evidence and Ruthless continuous scope; see progress/s1i-exact-workflow.md. Tests505/505. Joint replacement opt-in, no production promotion. Frozen acceptance pending.
+
+S1i665c5bf complete frozen evidence:6/10valid0certified1818calls; GroundSlam average3.346M, Cyclone44.154M preserved, Fireball394k still regression. Exact workflow diagnostic36calls included. Joint requested package remains incomplete/off by default; next alias-aware seed intent and author-first bounded whole replacement. See progress/s1i-exact-workflow.md and NEXT-SESSION.

@@ -4,11 +4,9 @@
 
 ## Состояние и решение
 
-- S1g, код2052782:1/10 valid против S1f6/10. Сильный Cyclone seed потерян, выбран scratch100.9k вместо34.2M boss DPS. Коммит12225b6 фиксирует результат. Tests501/501 не доказали полезность поведения.
-- Новый фильтр Supports зависит от непроверенного selected-main/scope и неполных marginal probes, а резерв до трети quota уменьшает coverage. У ED baseline и8 разных probes дают946762DPS; причина не доказана. Это нельзя интерпретировать как бесполезность всех Supports.
-- Решение: экспериментальную integration не считать принятой или пользовательской. Сначала локализовать и изолировать неудачное поведение, сохранить независимые исправления. Не ослаблять доказанные mechanic/resource/budget gates и не откатывать честные исправления только ради числа valid.
-- Последние доказанные частные результаты: Cyclone recovery-preserving repair -98.2->+105.3Mana/s ценой~2.7%DPS; ED447214->1581974DPS с5 измеренными Supports, но continuous mana deficit и upkeep/acquisition unknown. Это conditional development примеры, не готовые рекомендации.
-- Active model прежняя, UI load-only (automation=false). Данные/историю/negative evidence не удалять.
+Актуальный пакет S1i665c5bf: exact workflow diagnostic и Ruthless continuous-average scope исправлены. Отчёт progress/s1i-exact-workflow.md — текущая evidence; ранние S1g диагнозы ниже являются историей, flat-probe root cause уже закрыт S1h. Full tests505/505. S1i6/10valid0certified1818calls; compareS1h inconclusive, compareS1f Fireball regression. Не production upgrade.
+
+Первое действие теперь — author-first bounded совместные Supports и seed action intent: Fireball/Vaal Fireball alias обходит whole-author check, isolatedEcho->Archmage даёт реальную потерю. Exact final evidence автоматически сохраняется; не создавать ещё один diagnostic helper. Opt-in replacement пока НЕ принят, quota/author coverage не доказаны. Ground Slam removal знаки объяснены MAX-vs-AVERAGE pinned PoB, новая average evidence положительна. Cyclone не потерян. Модель frozen, UI endpoint4317 недоступен; main28 прежний.
 
 ## **Приоритет 1 — локализовать регрессию и восстановить рабочую выдачу**
 

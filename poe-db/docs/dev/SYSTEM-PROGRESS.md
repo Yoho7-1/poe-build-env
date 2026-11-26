@@ -130,3 +130,5 @@ H-019: восемь локальных native XML, 16 пересчётов impor
 - 26.11.2026: H-020 matched resource checkpoint: 4 hashed source→seed pairs, conservative external-provider intervention, finals null when scratch selected; Cyclone mana-leech deletion by level trim fixed, bounded repair +105.317 Mana/s at 118/118 points. 492/492 tests, 44.8 s. Details: progress/matched-resource-audit.md. E2/provider uptime and S3 remain partial.
 
 - 26.11.2026: frozen S1f completed once: 6/10 valid, independent 2/6, 1793 calculations, 13.29 minutes, regression against s1e/s1d; no rerun/activation. Results: progress/s1f-scoreboard-prediction.md. Provider/action scope partial, S3 pending.
+
+План качества после S1f обновлён по запросу пользователя: definition of done для ограниченного пользовательского выпуска, приоритет action/resource correctness и сохранения авторской схемы, затем comparable strength/seed-first/joint search/gear/guide/game evidence. Targeted corpus expansion и новые final reservations вместо роста счётчика; обучение frozen. Только документация, без изменения кода/прогонов/automation.

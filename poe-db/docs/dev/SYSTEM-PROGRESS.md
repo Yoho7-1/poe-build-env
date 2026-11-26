@@ -156,3 +156,8 @@ Implemented strict comparison eligibility and multi-axis card strength CLI (prot
 S1i in progress: exact workflow evidence and Ruthless continuous scope; see progress/s1i-exact-workflow.md. Tests505/505. Joint replacement opt-in, no production promotion. Frozen acceptance pending.
 
 S1i665c5bf complete frozen evidence:6/10valid0certified1818calls; GroundSlam average3.346M, Cyclone44.154M preserved, Fireball394k still regression. Exact workflow diagnostic36calls included. Joint requested package remains incomplete/off by default; next alias-aware seed intent and author-first bounded whole replacement. See progress/s1i-exact-workflow.md and NEXT-SESSION.
+
+
+## 26.11.2026 S1j
+
+Author action identity/whole comparison and bounded opt-in joint implemented (55c6cb4). Fireball recovered596649boss, Cyclone/Skeletons retained. ONE frozen scoreboard5/10valid0certified1760calls, regression vs S1i/H/F from minion shortlist. Minion priority disabled afterward; isolated SRS control restored16561, no scoreboard replacement. Joint400 no additional gain, default off.42 raw snapshots and new XML/state/RU/quotes private; details progress/s1j-author-joint.md. Full suite before acceptance506/50653.53s; final isolated suite recorded in report. Main28/model unchanged; UI unavailable.

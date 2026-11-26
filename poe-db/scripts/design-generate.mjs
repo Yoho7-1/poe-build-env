@@ -343,7 +343,8 @@ function supportPool(g, request, gems) {
 export function capSupports(pool, g, cap, context = {}) {
   if (pool.length <= cap) return { pool: orderByModel(pool,s=>({kind:'supports',label:s.name,context})), capped: 0 };
   const want = new Set([...g.tags, ...g.types.map(x => x.toLowerCase()), ...g.minion_types.map(x => x.toLowerCase())]);
-  const actionTags=new Set(['spell','attack','minion'].filter(k=>want.has(k)));
+  // S1j frozen run exposed minion shortlist loss; retain its original order.
+  const actionTags=new Set(g.minion_types.length?[]:['spell','attack'].filter(k=>want.has(k)));
   const score = s => Object.keys(s.pob_tags ?? {}).reduce((v,k)=>v+(want.has(k)?actionTags.has(k)?4:1:0),0);
   const ranked = [...pool].sort((a, b) => score(b) - score(a) || a.name.localeCompare(b.name));
   return { pool: orderByModel(ranked, s=>({kind:'supports',label:s.name,context}), {limit:cap}), capped: pool.length-cap };
@@ -392,7 +393,7 @@ function probeSupports({ file, base, g, request, gems, budget, concurrency, link
   for(let i=chosen.length-1;i>=0&&proposals.length<4;i--)for(const a of alternatives){const names=chosen.map((n,j)=>i===j?a.name:n);if(new Set(names).size===names.length)proposals.push(names);if(proposals.length>=4)break;}
   if(chosen.length>=2&&alternatives.length===2)proposals.push([...chosen.slice(0,-2),...alternatives.map(p=>p.name)]);
   const changes=request.support_joint_search===true&&verificationReserve>=7?proposals.map(names=>combination(names)):[];
-  if(request.support_joint_search===true&&verificationReserve<7)jointEvidence.push({status:'omitted_budget',reason:'joint requires 24 calls to retain shortlist coverage',limit:initialQuota});
+  if(request.support_joint_search===true&&verificationReserve<7)jointEvidence.push({status:'omitted_budget',reason:'joint requires 24 calls for bounded shortlist and verification',limit:initialQuota});
   const compared=batch(file,changes,budget.sub(Math.min(5,Math.max(0,budget.left()-1))),concurrency);
   for(let i=0;i<changes.length;i++){
     const r=compared.get?.(changes[i]),names=proposals[i],applied=new Set((r?.applied_supports??[]).map(s=>s.name));

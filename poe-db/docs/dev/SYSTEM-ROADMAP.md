@@ -1,6 +1,6 @@
 # План: восстановить качество и довести до ограниченного выпуска
 
-Актуальный пакет S1j: authorActionIdentity по pinned granted effects и actual selection; author-first whole comparison, action-tag shortlist; opt-in joint single/pair с явной quota. Локальные controls: Fireball596649boss (S1i394064), Cyclone44.154M сохранён, Skeletons288273 сохранён. Joint400 не дал дополнительного выигрыша, default off. Подробности/прогноз единственного frozen scoreboard: progress/s1j-author-joint.md. Это отменяет старый пункт «identity/joint ещё не реализован», но не unknown utility/бюджет/сертификацию.
+Актуальный результат S1j (negative acceptance:5/10valid0certified1760calls; SRS regression, minion priority затем отключён и local16561 восстановлен; общего production upgrade нет): authorActionIdentity по pinned granted effects и actual selection; author-first whole comparison, action-tag shortlist; opt-in joint single/pair с явной quota. Локальные controls: Fireball596649boss (S1i394064), Cyclone44.154M сохранён, Skeletons288273 сохранён. Joint400 не дал дополнительного выигрыша, default off. Подробности/прогноз единственного frozen scoreboard: progress/s1j-author-joint.md. Это отменяет старый пункт «identity/joint ещё не реализован», но не unknown utility/бюджет/сертификацию.
 
 Редакция 26.11.2026 после S1g. Область PoE1/3.30/Softcore. Это единственный действующий порядок; прежние E/S/P/K обозначения в progress — история, не конкурирующие очереди. Цель: сильный проверяемый билд под запрос, exact XML и понятный гайд. Обещание глобального оптимума не является критерием выпуска.
 
@@ -8,7 +8,7 @@
 
 Актуальный пакет S1i665c5bf: exact workflow diagnostic и Ruthless continuous-average scope исправлены. Отчёт progress/s1i-exact-workflow.md — текущая evidence; ранние S1g диагнозы ниже являются историей, flat-probe root cause уже закрыт S1h. Full tests505/505. S1i6/10valid0certified1818calls; compareS1h inconclusive, compareS1f Fireball regression. Не production upgrade.
 
-Первое действие теперь — author-first bounded совместные Supports и seed action intent: Fireball/Vaal Fireball alias обходит whole-author check, isolatedEcho->Archmage даёт реальную потерю. Exact final evidence автоматически сохраняется; не создавать ещё один diagnostic helper. Opt-in replacement пока НЕ принят, quota/author coverage не доказаны. Ground Slam removal знаки объяснены MAX-vs-AVERAGE pinned PoB, новая average evidence положительна. Cyclone не потерян. Модель frozen, UI endpoint4317 недоступен; main28 прежний.
+Исторический пункт S1i (реализация закрыта S1j; оценка пользы отрицательная, см. progress/s1j-author-joint.md) — author-first bounded совместные Supports и seed action intent: Fireball/Vaal Fireball alias обходит whole-author check, isolatedEcho->Archmage даёт реальную потерю. Exact final evidence автоматически сохраняется; не создавать ещё один diagnostic helper. Opt-in replacement пока НЕ принят, quota/author coverage не доказаны. Ground Slam removal знаки объяснены MAX-vs-AVERAGE pinned PoB, новая average evidence положительна. Cyclone не потерян. Модель frozen, UI endpoint4317 недоступен; main28 прежний.
 
 ## **Приоритет 1 — локализовать регрессию и восстановить рабочую выдачу**
 

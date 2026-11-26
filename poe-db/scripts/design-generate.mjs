@@ -29,7 +29,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { dbRoot, projectRoot, flags, readJson, atomicJson } from './workspace.mjs';
 import { runPob, newPob, inspectBuild, scenarios, pobConfigVars } from './pob.mjs';
-import { validatePrototype, specFromInspect, supportProbeVeto } from './mechanic-validate.mjs';
+import { validatePrototype, specFromInspect, supportProbeVeto, externalSourceNeeds } from './mechanic-validate.mjs';
 import { foundationReport, chooseNormGroup, sustainComponents, corpusNorms } from './corpus-norms.mjs';
 import { loadTree, rootsFor, distances, connectOne, allocationRoutes, treeSpecFields } from './tree-graph.mjs';
 import { itemKit, KIT_TIER, ELDRITCH_SLOTS, ordinaryJewelTexts } from './design-kit.mjs';
@@ -689,10 +689,12 @@ export function reconcileFoundation(check, layers = []) {
 const typedGroup = (gr, gems) => ({ ...gr, gems: gr.gems.map(x => { const k = [...gems.values()].find(y => y.name === x.name); return { ...x, types: k && !k.is_support ? k.types : null, role: /Curse/i.test(gr.label ?? '') ? 'enabler_auto' : null }; }) });
 // Shared tail: save the prototype XML, encounters, hard filters, WP9 mechanic rules, WP5b foundation check.
 function finishPrototype({ id, dir, file, final, finalChanges, request, row, budget, concurrency, proto, finalGroups, authorItems = false, layers = [] }) {
-  const socketFailures=socketGroupIssues(finalGroups),items=new Map(readBuild(file).slots??[]);
+  // F10: the class socket table judges scratch kits only; a seed's author sockets are checked physically (feasibility).
+  const socketFailures=socketGroupIssues(finalGroups,{physical:!!authorItems}),items=new Map(readBuild(file).slots??[]);
   for(const item of finalChanges.replace_items??[])items.set(item.slot,item.text);
   const socketItems=[];
-  for(const plan of physicalSocketPlans(finalGroups,loadGems())){
+  // F10: author items keep their own sockets; rebuilding them from the groups wrote e.g. B-B-B-B-B on 4-socket gloves.
+  for(const plan of authorItems?[]:physicalSocketPlans(finalGroups,loadGems())){
     const text=items.get(plan.slot);
     if(!text){socketFailures.push({code:'missing_socket_item',detail:`${plan.slot}: no item for the planned gems`});continue;}
     const packedText=socketedItemText(text,plan.sockets);
@@ -978,7 +980,11 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
   const jobs = [];
   for (const row of chosen) {
     const candidate = { score: row.score, themes_met: row.themes_met, reasons: row.reasons };
-    if (seed !== 'only') jobs.push({ kind: 'scratch', row, candidate, weight: JOB_WEIGHT.scratch });
+    // F8: a skill that only works with another skill's entity (Blade Blast <- Lingering Blade) cannot be built by scratch,
+    // which has one main group; its share goes to the remaining jobs (seeds may carry the author's source).
+    const blocker = seed !== 'only' ? (() => { try { return B.scratchSkillBlocker(externalSourceNeeds(row.skill)); } catch { return null; } })() : null;
+    if (blocker) results.push({ id: row.id, status: 'not_evaluated', reason: `scratch skipped: ${blocker.reason} (${(blocker.entities ?? []).join(', ')}; providers: ${(blocker.providers ?? []).join(', ')})` });
+    else if (seed !== 'only') jobs.push({ kind: 'scratch', row, candidate, weight: JOB_WEIGHT.scratch });
     if (seed !== 'none') {
       const seeds = seedsFor(row, gems.get(row.gem), {top:3,cards: cards ?? undefined, budgetDivine: /^div/i.test(request.budget?.currency ?? '') ? request.budget.amount : null });
       if (!seeds.length) results.push({ id: row.id + '--seed', status: 'not_evaluated', reason: 'no corpus build of ' + row.ascendancy + ' similar to ' + row.skill });

@@ -188,6 +188,36 @@ export function sourceCatalog() {
   return catalogCache;
 }
 
+// Entities a skill needs from another skill group (it does not provide them itself); null without the snapshot.
+export function externalSourceNeeds(key, { catalog = sourceCatalog() } = {}) {
+  if (!catalog) return null;
+  const own = catalog.providesOf(key);
+  return catalog.requirementsOf(key).filter(r => !own.has(r.entity));
+}
+
+// Attributes each gem requires, from the snapshot's static.stat_requirements (0 = none, null = a level-dependent
+// amount). Keyed by gem id and name; null without the snapshot.
+let attrCache;
+export function gemAttributeRequirements() {
+  if (attrCache !== undefined) return attrCache;
+  attrCache = null;
+  try {
+    const file = fileURLToPath(new URL('../data/knowledge-3.30.sqlite', import.meta.url));
+    if (!fs.existsSync(file)) return attrCache;
+    const db = new DatabaseSync(file, { readOnly: true }), out = new Map();
+    try {
+      for (const row of db.prepare("SELECT id, name, payload_json FROM records WHERE category='gems'").all()) {
+        const p = JSON.parse(row.payload_json), req = p.static?.stat_requirements;
+        if (!req) continue;
+        const attrs = ['str', 'dex', 'int'].filter(a => req[a] !== 0 && req[a] !== undefined);
+        for (const key of [row.id, row.name, p.display_name].filter(Boolean)) out.set(key, attrs);
+      }
+    } finally { db.close(); }
+    attrCache = out;
+  } catch { attrCache = null; }
+  return attrCache;
+}
+
 export const rules = {
   // Profane Bloom: cursed enemies killed explode. No curse source = no explosions (PoB keeps the explosion group anyway).
   profane_bloom_curse(spec) {

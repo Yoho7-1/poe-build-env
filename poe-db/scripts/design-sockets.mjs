@@ -12,11 +12,13 @@ export function packAuraGroups(groups,gems){
  for(const group of groups){if(eligible(group)){if(!inserted){result.push(...packed);inserted=true;}}else result.push(group);}
  return result;
 }
-export function socketGroupIssues(groups){
+// The class table is a planning cap for generated (scratch) items only. Author (seed) items carry real
+// "Sockets:" lines, judged by physical-sockets.mjs (physicalSocketCheck): pass {physical:true} there.
+export function socketGroupIssues(groups,{physical=false}={}){
  const counts=new Map(),issues=[];
  const caps={'Body Armour':6,Helmet:4,Gloves:4,Boots:4,'Weapon 1':6,'Weapon 2':6,'Ring 1':1,'Ring 2':1};
  for(const g of groups){if(g.enabled===false)continue;if(!g.slot){if(g.main)issues.push({code:'unassigned_main_sockets',detail:'Main skill group has no physical item slot'});continue;}const n=(g.gems??[]).length;counts.set(g.slot,(counts.get(g.slot)??0)+n);if((g.gems??[]).filter(x=>x.name==='Enlighten').length>1)issues.push({code:'duplicate_enlighten',detail:`${g.label??g.slot}: multiple Enlighten gems in one linked group`});}
- for(const [slot,n] of counts)if(caps[slot]!=null&&n>caps[slot])issues.push({code:'socket_capacity',detail:`${slot}: ${n} gems exceed ${caps[slot]} sockets`});
+ if(!physical)for(const [slot,n] of counts)if(caps[slot]!=null&&n>caps[slot])issues.push({code:'socket_capacity',detail:`${slot}: ${n} gems exceed ${caps[slot]} sockets`});
  return issues;
 }
 export function physicalSocketPlans(groups,gems){

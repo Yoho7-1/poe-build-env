@@ -94,3 +94,19 @@ test('quote requests get cached opt-in craft estimates that never price the item
  assert(!JSON.stringify(est).includes('"exact"')||JSON.stringify(est.never??[]).includes('exact'));
  const t1=Date.now(),b=estimatedQuoteRequests(doc,{episodes:5,max_steps:10});assert.deepEqual(b.requests[0].craft_estimate,est);assert(Date.now()-t1<=first+5);
 });
+
+// S1 F9: a line without {crafted} matched to a bench-only (Einhar) mod is not a natural prefix -> unknown, not fail;
+// a wand whose four lines can only be prefixes stays an honest structural failure.
+test('unmarked bench mod makes structure unknown; four real prefixes still fail',()=>{
+ const helm=['Rarity: RARE','Demon Star','Praetor Crown','Item Level: 84','Quality: 20','Sockets: B-B-B-B','Implicits: 0',
+  '+15 to Strength','+109 to Armour','+20 to maximum Mana','+47% to Fire Resistance','+62 to maximum Energy Shield','{crafted}74% increased Armour and Energy Shield'].join('\n');
+ const h=rareAcquisition(helm,{slot:'Helmet'});
+ assert.equal(h.structural.status,'unknown',h.structural.reasons.join(','));
+ assert.ok(h.reasons.includes('natural_line_matched_bench_mod:EinharMasterFlatArmour2_'));
+ assert.ok(h.operations.some(o=>o.op==='unmarked_bench_mod'&&o.mod==='EinharMasterFlatArmour2_'));
+ assert.ok(!h.operations.some(o=>o.op==='natural_affix'&&o.mod==='EinharMasterFlatArmour2_'));
+ const wand=['Rarity: RARE','Brood Charm','Convening Wand','Item Level: 85','Quality: 0','Sockets: B-G-B','Implicits: 1','Minions deal 24% increased Damage',
+  'Adds 7 to 13 Physical Damage','26% increased Lightning Damage','+94 to maximum Mana','+1 to Level of all Minion Skill Gems','Minions have 18% increased Attack and Cast Speed'].join('\n');
+ const w=rareAcquisition(wand,{slot:'Weapon 1'});
+ assert.equal(w.structural.status,'fail');assert.deepEqual(w.structural.failures,['too_many_prefixes']);
+});

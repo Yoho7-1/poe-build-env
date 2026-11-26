@@ -30,7 +30,7 @@ E0: 64958e5, cccb267 (ложные расхождения replay; keystones в �
 
 1. Почему seed-прототипы всё ещё не проходят после F2/F6: по каждой задаче fix2 выписать коды отказа seed (generation/report.json) и проверить, срабатывает ли урезка дерева.
 2. Fireball/Deadeye scratch: мана не доходит до ≥0 после repairManaFromCorpus — ремонт маны должен добирать leech/регенерацию/снижение стоимости до нуля (сейчас condition вместо решения).
-3. Остальные пункты diag-task-failures: F5 (резерв расчётов scratch при error seed), F7 (бюджетная задача: rares без котировок), F8 (champion open skill: requirements/skill source), F9–F11 после аудита. Пункт F3 отклонён (мана-флаконы не используются).
+3. Остальные пункты diag-task-failures: F5 (резерв расчётов scratch при error seed), F7 (бюджетная задача: rares без котировок), F8 (champion open skill: requirements/skill source), F9–F11 после аудита. Пункт F3 отклонён (мана-флаконы не используются). F7 отклонён пользователем 26.11.2026: rares без котировок в бюджетной задаче остаются отказом (`complete_budget_unconfirmed`), не предупреждением.
 4. diag-unparsed-mods: A/B/D для авторских нераспознанных модов seed.
 5. E0-инвентаризация: удалить `local_scope_allocation: adaptive`; выключить triples до E4; проверить mainSkills help.
 6. E3: пользователь может начать игровые проверки по progress/e3-observe-protocol.md.

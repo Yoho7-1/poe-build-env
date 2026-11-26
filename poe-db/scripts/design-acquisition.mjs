@@ -14,6 +14,7 @@ import {renderRoll} from '../experiments/craft-lab/v2/export.mjs';
 import {craftEstimate,compareCraftPolicies,priceAdapter,LIMITS} from './craft-estimate.mjs';
 
 let cached=null;const catalog=()=>cached??=loadCatalog();
+let benchIds=null;const benchOnly=id=>(benchIds??=new Set([...catalog().recipes.values()].map(r=>r.actions?.add_explicit_mod).filter(Boolean))).has(id)||catalog().mods.get(id)?.domain==='crafted';
 export const isRareText=text=>/^\s*Rarity:\s*RARE\s*$/im.test(text??'');
 const OMITTED=['probabilistic craft route and its cost (item acquire --estimate: craft-lab-v2 estimate only)','market availability of the exact variant','influenced, fractured, synthesised and corrupted acquisition paths'];
 const strip=line=>line.replace(/^(\{[^}]*\})+/,'').trim();
@@ -32,8 +33,13 @@ function acquisitionOf(text,slot){
  for(const w of a.warnings)if(['not_in_base_pool','mod_above_item_level','too_many_prefixes','too_many_suffixes','ambiguous_mod_grouping','merged_lines_possible'].includes(w.code))reasons.push(w.code+(w.mod?':'+w.mod:''));
  if(a.item.influences.length)reasons.push('influenced_base');
  for(const f of ['Corrupted','Fractured Item','Synthesised Item','Mirrored'])if(a.item.flags.includes(f))reasons.push('flag:'+f);
- const natural=a.mods.filter(m=>m.kind==='natural'),crafted=a.mods.filter(m=>m.kind==='crafted');
- const ambiguous=a.warnings.some(w=>['ambiguous_mod_grouping','merged_lines_possible'].includes(w.code));
+ // A line without the {crafted} marker matched to a bench/master-only mod (EinharMaster*, JunMaster*, ...)
+ // outside the base pool is not a natural affix: the marker or the grouping is wrong, so the side/group
+ // counts built on it are unknown, not a structural failure.
+ const unmarked=a.mods.filter(m=>m.kind==='natural'&&!m.in_base_pool&&benchOnly(m.id));
+ const natural=a.mods.filter(m=>m.kind==='natural'&&!unmarked.includes(m)),crafted=a.mods.filter(m=>m.kind==='crafted');
+ for(const m of unmarked)reasons.push('natural_line_matched_bench_mod:'+m.id);
+ const ambiguous=unmarked.length>0||a.warnings.some(w=>['ambiguous_mod_grouping','merged_lines_possible'].includes(w.code));
  if(!ambiguous){
   const modifiedCapacity=a.implicits.some(m=>catalog().mods.get(m.id)?.stats?.some(s=>['local_maximum_prefixes_allowed_+','local_maximum_suffixes_allowed_+'].includes(s.id)));
   for(const w of a.warnings)if(w.code==='mod_above_item_level'||(!modifiedCapacity&&['too_many_prefixes','too_many_suffixes'].includes(w.code)))structuralFailures.push(w.code);
@@ -57,6 +63,7 @@ function acquisitionOf(text,slot){
  const ops=[{op:'base',base:a.item.base,item_class:a.item.item_class,item_level_min:minLevel,item_level_text:a.item.item_level}];
  for(const m of natural)ops.push({op:'natural_affix',mod:m.id,type:m.type,side:m.side,tier:m.tier,tier_count:m.tier_count,tier_scope:m.tier_scope,required_level:m.required_level,spawn_weight:m.spawn_weight,in_base_pool:m.in_base_pool,essence_only:m.essence_only,fractured:!!m.fractured});
  for(const m of crafted)ops.push({op:'bench_craft',mod:m.id,type:m.type,side:m.side});
+ for(const m of unmarked)ops.push({op:'unmarked_bench_mod',mod:m.id,type:m.type,side:m.side});
  // The PoB line flag ({exarch}/{eater}) names the eldritch source even when the
  // same text also matches another implicit family.
  const flagged=new Map(text.replace(/\r/g,'').split('\n').map(l=>{const m=/^(?:\{[^}]*\})*?\{(exarch|eater)\}/.exec(l.trim());return m?[strip(l),'eldritch_'+m[1]]:null;}).filter(Boolean));
@@ -70,7 +77,7 @@ function acquisitionOf(text,slot){
  // Route coverage is not structural legality. For example, a fractured item
  // with legal affixes can be purchased with recorded evidence even though our
  // normal-base craft simulation cannot acquire its fracture.
- const structuralUnknown=reasons.filter(r=>/^(unmatched_|not_in_base_pool|ambiguous_|merged_|implicit_source_unverified|item_level_unknown|modified_affix_capacity|structural_grouping)/.test(r));
+ const structuralUnknown=reasons.filter(r=>/^(unmatched_|not_in_base_pool|natural_line_matched_bench_mod|ambiguous_|merged_|implicit_source_unverified|item_level_unknown|modified_affix_capacity|structural_grouping)/.test(r));
  return {schema:'poe-rare-acquisition/1',slot,base:a.item.base,complete:!reasons.length,reasons,acquisition:{status:'unknown',reason:'independent delivered acquisition evidence required'},structural:{status:structuralFailures.length?'fail':structuralUnknown.length?'unknown':'pass',reasons:[...new Set([...structuralFailures,...structuralUnknown])],failures:[...new Set(structuralFailures)]},operations:ops,craftsim_scenario:scenario,probability:null,cost:null,
   cost_rule:'Only a dated local quote of this exact delivered variant prices it; the base price is not the item cost',omitted:OMITTED};
 }

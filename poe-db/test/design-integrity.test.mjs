@@ -49,3 +49,10 @@ test('socket layouts contain actual gem colours and separate unlinked groups',()
  const text=socketedItemText('Rarity: RARE\nTest\nGloves\nImplicits: 0\n+10 Life','R-G B');
  assert.match(text,/Sockets: R-G B\nImplicits:/);assert.equal(socketedItemText(text,'B-B').match(/Sockets:/g).length,1);
 });
+
+test('class socket table applies to scratch only; seeds use physical sockets',()=>{
+ const groups=[{slot:'Gloves',gems:Array(3).fill({name:'A'})},{slot:'Gloves',gems:Array(2).fill({name:'B'})}];
+ assert.ok(socketGroupIssues(groups).some(x=>x.code==='socket_capacity'));
+ assert.deepEqual(socketGroupIssues(groups,{physical:true}),[]);
+ assert.ok(socketGroupIssues([{slot:'Helmet',gems:[{name:'Enlighten'},{name:'Enlighten'}]}],{physical:true}).some(x=>x.code==='duplicate_enlighten'));
+});

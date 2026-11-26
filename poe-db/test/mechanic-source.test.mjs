@@ -104,3 +104,22 @@ test('gap registry: the uptime and density of a source are a PoB gap with confid
   assert.ok(gap.checks.includes('skill_source_required'));
   assert.equal(gap.model, null, 'no approximate model yet: nothing to mix with PoB numbers');
 });
+
+// S1 F8: scratch pre-checks from the pinned snapshot (skill source, gem attributes vs class).
+test('scratch blocker: external skill source and off-class gem attributes', async () => {
+  const { externalSourceNeeds, gemAttributeRequirements } = await import('../scripts/mechanic-validate.mjs');
+  const { scratchSkillBlocker, missingClassAttributes } = await import('../scripts/design-blueprint.mjs');
+  assert.equal(scratchSkillBlocker(null), null);
+  assert.equal(scratchSkillBlocker([]), null);
+  assert.deepEqual(missingClassAttributes(['str', 'int'], { class: 'Duelist' }), ['int']);
+  assert.equal(missingClassAttributes(null, 'Duelist'), null);
+  if (!sourceCatalog()) return; // snapshot absent: helpers return null (unknown), covered above
+  const blade = scratchSkillBlocker(externalSourceNeeds('Blade Blast'));
+  assert.equal(blade.reason, 'needs_skill_source'); assert.deepEqual(blade.entities, ['Lingering Blade']); assert.ok(blade.providers.includes('Bladefall'));
+  assert.equal(scratchSkillBlocker(externalSourceNeeds('Bladefall')), null);
+  assert.equal(scratchSkillBlocker(externalSourceNeeds('Boneshatter')), null);
+  const attrs = gemAttributeRequirements();
+  assert.deepEqual(attrs.get('Anger'), ['str', 'int']);
+  assert.deepEqual(missingClassAttributes(attrs.get('Anger'), 'Duelist'), ['int']);
+  assert.deepEqual(missingClassAttributes(attrs.get('Grace'), 'Duelist'), []);
+});

@@ -298,6 +298,21 @@ export function scoreCandidate(g, cls, ascNodes, request) {
   return { score: round(score, 2), themes, themes_met: met, themes_missing: missing, avoided, reasons };
 }
 
+// Scratch builds one main group plus utility gems and never adds an entity source, so a main skill that needs an
+// entity from another skill (Lingering Blade, corpses) fails skill_source_required later. Seed kits may carry the
+// source and are not judged here. needs: externalSourceNeeds(g.name) from mechanic-validate (null = data unavailable).
+export function scratchSkillBlocker(needs) {
+  if (needs == null) return null; // shortcut: unknown data keeps the skill; the mechanics gate still reports unknown
+  return needs.length ? { reason: 'needs_skill_source', entities: needs.map(n => n.entity), providers: [...new Set(needs.flatMap(n => n.providers))] } : null;
+}
+
+// Gem attributes outside the class's own attributes (CLASS_ATTRIBUTES): a scratch tree near the class start rarely
+// covers them, so the gem is unmet unless the tree/kit adds that attribute. attrs: gemAttributeRequirements().get(name).
+export function missingClassAttributes(attrs, cls) {
+  const own = CLASS_ATTRIBUTES[cls?.class ?? cls] ?? [];
+  return attrs == null ? null : attrs.filter(a => !own.includes(a));
+}
+
 // Keep the best candidate per diversity key first, then fill by score.
 export function diversify(rows, n, keyOf) {
   const sorted = [...rows].sort((a, b) => b.score - a.score);

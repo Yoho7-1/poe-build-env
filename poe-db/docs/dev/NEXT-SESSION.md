@@ -1,4 +1,4 @@
-# Передача — 26.11.2026, план E0–E7, после 060a957
+# Передача — 26.11.2026, серия S1 (после b64eced)
 
 ## Старт
 
@@ -24,17 +24,21 @@ E0: 64958e5, cccb267 (ложные расхождения replay; keystones в �
 - scoreboard-fix1-20261126 (8f7b890+344a419): 4/10; впервые прошёл guardian-skeletons.
 - scoreboard-fix2-20261126 (060a957): 4/10, тот же набор, что fix1 (jugg, necro, slayer, guardian). compare baseline→fix2: regression (elem, deadeye — нет прототипа; slayer — EHP/max hit ниже), improved guardian; fix1→fix2: без изменений. Ремонты seed (F2/F6/ASCII), гайд, камни у вендора и флакон метрик табло не изменили.
 
+## Серия S1 (26.11.2026)
+
+Коммиты dbb4e08…4fb574b; прогнозы и результаты — progress/s1-, s1b-, s1c-scoreboard-prediction.md; отчёты сессий — progress/s1-author-unparsed.md, s1-seed-structural.md, s1-mana-after-repair.md, s1-seed-sockets.md. Табло: fix2 4/10 → s1 6/10 → s1b 7/10 (регрессии) → **s1c 7/10, independent 3/6**, против s1 одна регрессия fireball −5% (цена ремонта маны). Главная находка: урезанный вывод PoB терял частоту тотемов/мин/Repeats — ремонт маны видел ложный профицит (pob.mjs selectedStats, тест pob-output-fields). Цвета гнёзд с 3.29 не ограничивают камни (BUILDING.md). F7 отклонён пользователем. Кэш расчётов сброшен изменением pob.mjs.
+
 ## Следующее
 
-Главный приоритет пользователя — сила конечных билдов: SYSTEM-ROADMAP, раздел «Приоритет пользователя: сила конечных билдов» (S1–S8). Пункты ниже — его начало (S1).
+Цель S1 (≥8/10, independent ≥4/6) не достигнута.
 
-1. Почему seed-прототипы всё ещё не проходят после F2/F6: по каждой задаче fix2 выписать коды отказа seed (generation/report.json) и проверить, срабатывает ли урезка дерева.
-2. Fireball/Deadeye scratch: мана не доходит до ≥0 после repairManaFromCorpus — ремонт маны должен добирать leech/регенерацию/снижение стоимости до нуля (сейчас condition вместо решения).
-3. Остальные пункты diag-task-failures: F5 (резерв расчётов scratch при error seed), F7 (бюджетная задача: rares без котировок), F8 (champion open skill: requirements/skill source), F9–F11 после аудита. Пункт F3 отклонён (мана-флаконы не используются). F7 отклонён пользователем 26.11.2026: rares без котировок в бюджетной задаче остаются отказом (`complete_budget_unconfirmed`), не предупреждением.
-4. diag-unparsed-mods: A/B/D для авторских нераспознанных модов seed.
-5. E0-инвентаризация: удалить `local_scope_allocation: adaptive`; выключить triples до E4; проверить mainSkills help.
-6. E3: пользователь может начать игровые проверки по progress/e3-observe-protocol.md.
-7. Не проверено: качество нового гайда глазами (тексты в tasks/*/guide-RU.md fix2).
+1. Аудит механик против патчей 3.25–3.30 (сессия, отчёт progress/mechanics-patch-audit.md): разобрать расхождения, исправлять по влиянию на выдачу.
+2. hiero (мана −13/с после всех раундов, mandatory max hit ≥5000): ремонту маны нужны средства для тотемов (снижение стоимости, регенерация), иначе честный отказ.
+3. champion Boneshatter: мана −40.9/с и Int для Anger — аура вне атрибутов класса (F8 п. 2: ауры по атрибутам класса вперёд).
+4. Seed: оставшиеся отказы — `item_structural_failure`, требования атрибутов (fireball seeds: Str), `mechanic_skill_source_required` у seed Blade Blast; ремонт атрибутов для seed отсутствует.
+5. `price-finalize.mjs`: дельта авторских строк для доводки от seed-основы (нужна передача origin).
+6. Fireball: ремонт маны добавляет Clarity с запасом +56.5/с — дешевле ремонт дал бы больше DPS (кандидат E4).
+7. E3: игровые проверки по progress/e3-observe-protocol.md (пользователь).
 
 ## Ограничения
 

@@ -1,15 +1,27 @@
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
-import {readBuild} from './analysis-candidates.mjs';
+import {readBuild,pobGems} from './analysis-candidates.mjs';
 import {flags,readJson} from './workspace.mjs';
 import {isRareText,rareAcquisition} from './design-acquisition.mjs';
-import {IDENTITY_SCHEMA,deliveredGem,requiredEquipment,requiredJewels} from './delivered-identity.mjs';
+import {IDENTITY_SCHEMA,identityHash,deliveredGem,requiredEquipment,requiredJewels} from './delivered-identity.mjs';
 import {feasibilityOf} from './build-feasibility.mjs';
 import {marketContext,chaosBudget} from './market-context.mjs';
 const digest=x=>createHash('sha256').update(x).digest('hex');
 
-export function kitManifest(xml,{requiredWeaponSets=[]}={}){
- const b=readBuild(xml),equipment=requiredEquipment(b,{requiredWeaponSets}),rows=[];
+// Plain gems are bought at level 1 from an NPC (user statement 26.11.2026); the route is confirmed by rule,
+// not by a quote, and the level is gained by play. Exceptions (awakened, exceptional/low-max-level, transfigured,
+// Vaal, corrupted-looking level/quality, unknown to PoB) keep the normal quote requirement. Alternate quality is not
+// visible in the parsed gem, so it is not excluded here (unverified).
+const VENDOR_SOURCE='user statement 26.11.2026: NPC sells level-1 gems';
+export const GEM_QUALITY_CURRENCY="Gemcutter's Prism";
+export function vendorGemRoute(gem,table=pobGems()){
+ const g=table.get(gem.skill_id);
+ if(!g||g.tags?.awakened||g.tags?.exceptional||g.tags?.low_max_level||g.vaalGem||/Alt[A-Z]/.test(g.variantId??'')||(g.naturalMaxLevel??20)<20)return null;
+ if(!(gem.level<=g.naturalMaxLevel)||!(gem.quality<=20))return null;
+ return {route:'vendor_level_1',source:VENDOR_SOURCE,confirmed_by_rule:true};
+}
+export function kitManifest(xml,{requiredWeaponSets=[],gems=null}={}){
+ const b=readBuild(xml),gemTable=gems??pobGems(),equipment=requiredEquipment(b,{requiredWeaponSets}),rows=[];
  for(const item of equipment.items){
   const identity=b.item_identities.get(item.item_id);
   rows.push({id:'item:'+item.slot,kind:'item',identity_schema:IDENTITY_SCHEMA,variant:identity.variant,quantity:1,slots:item.slots,description:item.text,identity:identity.semantic,includes:['links','implicits','anoint','operations'],...(isRareText(item.text)?{acquisition:rareAcquisition(item.text,{slot:item.slot})}:{})});
@@ -19,8 +31,9 @@ export function kitManifest(xml,{requiredWeaponSets=[]}={}){
   rows.push({id:'jewel:'+node,kind:/Cluster Jewel/i.test(text)?'cluster':'jewel',identity_schema:IDENTITY_SCHEMA,variant:identity.variant,quantity:1,description:text,identity:identity.semantic,includes:['operations'],...(isRareText(text)?{acquisition:rareAcquisition(text,{slot:'jewel:'+node})}:{})});
  }
  for(const g of b.groups.filter(g=>g.enabled&&!g.source))for(const gem of g.gems){
-  const identity=deliveredGem(gem);
-  rows.push({id:`gem:${g.index}:${gem.index}`,kind:'gem',identity_schema:IDENTITY_SCHEMA,variant:identity.variant,quantity:1,description:`${gem.name} ${gem.level}/${gem.quality}`,identity:identity.semantic,includes:[]});
+  const identity=deliveredGem(gem),route=vendorGemRoute(gem,gemTable);
+  rows.push({id:`gem:${g.index}:${gem.index}`,kind:'gem',identity_schema:IDENTITY_SCHEMA,variant:identity.variant,quantity:1,description:`${gem.name} ${gem.level}/${gem.quality}`,identity:identity.semantic,includes:[],...(route?{acquisition:route}:{})});
+  if(route&&gem.quality>0)rows.push({id:'gem-quality:'+GEM_QUALITY_CURRENCY,kind:'gem_quality',identity_schema:IDENTITY_SCHEMA,variant:identityHash({schema:IDENTITY_SCHEMA,kind:'gem_quality_currency',currency:GEM_QUALITY_CURRENCY}),quantity:gem.quality,description:`${GEM_QUALITY_CURRENCY} x${gem.quality} (gem quality, per-gem; separate requirement)`,includes:[]});
  }
  const copies=new Map();
  for(const row of rows){const key=row.kind+':'+row.variant;if(!copies.has(key))copies.set(key,{...row,quantity:0,uses:[]});const c=copies.get(key);c.quantity+=row.quantity;c.uses.push({id:row.id,slots:row.slots??null});}
@@ -43,6 +56,7 @@ export function quoteKit(manifest,data,{request=null,league=null,platform=null,b
  const context=marketContext({request,league,platform,data});({league,platform}=context);
  const budgetContext=chaosBudget({request,budgetChaos});budgetChaos=budgetContext.amount;
  const rows=manifest.components.map(c=>{
+  if(c.acquisition?.route==='vendor_level_1'&&c.acquisition.confirmed_by_rule===true&&c.kind==='gem')return {...c,quote:null,cost_class:'rule_confirmed',reasons:[]};
   const q=data?.quotes.find(q=>q.id===c.id&&q.variant===c.variant&&(q.quantity??1)===(c.quantity??1)),reasons=[];
   if(!q)reasons.push('variant_quote_missing');
   else{

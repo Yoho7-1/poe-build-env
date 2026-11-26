@@ -37,7 +37,7 @@ import {packAuraGroups,socketGroupIssues,physicalSocketPlans,socketedItemText} f
 import {searchBuild,searchCommand} from './design-search.mjs';
 import { clusterCandidates, clusterText, outerClusterSockets, innerClusterSockets, nestedCandidates } from './design-cluster.mjs';
 import { pobGems, supportCompatible, readBuild, anointOptions, withAnoint, currentAnoint } from './analysis-candidates.mjs';
-import { seedsFor, neutralConfig, weaponCompatible, slotItemText } from './design-seed.mjs';
+import { seedsFor, neutralConfig, weaponCompatible, slotItemText, asciiLabel, trimTreeLeaves, reservingGroups } from './design-seed.mjs';
 import { readCards } from './corpus-learn.mjs';
 import { buttonEstimate, buildCard } from './build-card.mjs';
 import { noveltyScore, loadNoveltyCorpus } from './novelty.mjs';
@@ -792,12 +792,36 @@ function evaluateSeeded({ dir, row, request, gems, budget, concurrency, links, s
   let final = runPob({ input: fs.readFileSync(file), scenario: 'sustained', changes: finalChanges });
   budget.take(1);
   // Buttons: every enabled group of the seed except its replaced main group, plus the new main group.
-  const kept = build.groups.filter(x => x.enabled && x.index !== idx && !x.source).map(x => ({ label: x.label, slot: x.slot, gems: x.gems.filter(y => y.enabled).map(y => ({ name: y.name,level:y.level,quality:y.quality })) }));
+  const kept = build.groups.filter(x => x.enabled && x.index !== idx && !x.source).map(x => ({ ...(asciiLabel(x.label) ? { label: asciiLabel(x.label) } : {}), slot: x.slot, gems: x.gems.filter(y => y.enabled).map(y => ({ name: y.name,level:y.level,quality:y.quality })) }));
   let groups=[...finalChanges.skills.add_groups,...kept],packed=packAuraGroups(groups,gems);
   if(packed.length<groups.length&&budget.left()>0){
     finalChanges={...finalChanges,skills:{remove_groups:build.groups.filter(x=>!x.source).map(x=>x.index),add_groups:packed}};
     final=runPob({input:fs.readFileSync(file),scenario:'sustained',changes:finalChanges});budget.take(1);groups=packed;
   }
+  // Seed repairs, one PoB run each from the job's share. Tree: the author's tree can exceed the points of the request
+  // level; leaf nodes are trimmed (design-seed trimTreeLeaves; socketed jewel sockets are kept).
+  const seedRepairs = [];
+  const excess = (final.budget?.passive_used ?? 0) - (final.budget?.passive_available ?? Infinity);
+  if (excess > 0 && budget.left() > 0) {
+    const t = loadTree(), start = t.classes.find(c => c.name === build.class || t.nodes.get(c.start)?.class_start === build.class)?.start ?? null;
+    const removed = trimTreeLeaves(t, build.allocated, excess, { start, keep: new Set(build.jewels.keys()) });
+    if (removed.length) {
+      finalChanges = { ...finalChanges, tree: { deallocate: removed.map(n => n.id), ...(removed.length < excess ? { allow_over_budget: true } : {}) } };
+      final = runPob({ input: fs.readFileSync(file), scenario: 'sustained', changes: finalChanges }); budget.take(1);
+    }
+    seedRepairs.push({ code: 'seed_tree_trim', excess, removed: removed.map(n => ({ id: n.id, name: n.name, type: n.type })), short: Math.max(0, excess - removed.length) });
+  }
+  // Reservation: the author's auras were sized for the author's mana; while unreserved mana does not cover the new main
+  // skill's cost, drop reserving utility groups (last first, never the main group).
+  const manaShort = r => Number.isFinite(r.output?.ManaUnreserved) && Number.isFinite(r.output?.ManaCost) && r.output.ManaUnreserved < Math.max(0, r.output.ManaCost);
+  const dropped = [];
+  for (const g of reservingGroups(groups, gems).map(i => groups[i])) {
+    if (!manaShort(final) || budget.left() <= 0) break;
+    groups = groups.filter(x => x !== g); dropped.push(g.label || g.gems[0]?.name);
+    finalChanges = { ...finalChanges, skills: { remove_groups: build.groups.filter(x => !x.source).map(x => x.index), add_groups: groups } };
+    final = runPob({ input: fs.readFileSync(file), scenario: 'sustained', changes: finalChanges }); budget.take(1);
+  }
+  if (dropped.length) seedRepairs.push({ code: 'seed_reservation_drop', dropped, mana_unreserved: final.output?.ManaUnreserved ?? null, mana_cost: final.output?.ManaCost ?? null, still_short: manaShort(final) });
   const finalGroups = groups.map(gr => typedGroup(gr, gems));
   const proto = { gem: g,supportState:sup };
   const done = finishPrototype({ id, dir, file, final, finalChanges, request, row, budget:tailBudget, concurrency, proto, finalGroups, authorItems: true });
@@ -811,7 +835,7 @@ function evaluateSeeded({ dir, row, request, gems, budget, concurrency, links, s
   } catch { /* keep the type-rule count */ }
   // Kept groups: reservation (an active gem with the HasReservation type, or a support adding it, e.g. Blasphemy) vs
   // other utility (movement, guard, minions, triggered skills): only the former is "auras".
-  const split = groupRoles(kept, gems);
+  const split = groupRoles(kept.filter(k => groups.includes(k)), gems);
   const blueprint = { schema: B.BLUEPRINT_SCHEMA, id, class: row.class, ascendancy: row.ascendancy, damage_chain: { source: { skill: g.name, gem_id: g.id, types: g.types, minion_types: g.minion_types }, form: row.form, damage_types: row.damage_types, delivery_supports: sup.chosen },
     resources: { reservation: split.reservation, utility: split.utility }, seed,
     assumptions: [`seeded from corpus build ${seed.file} (${seed.main_skill}, level ${seed.level}); its tree, items, jewels, flasks, masteries and utility groups are kept unchanged`, 'only the main group is replaced; tree/items are not re-optimised for the new skill (WP6)',
@@ -825,7 +849,7 @@ function evaluateSeeded({ dir, row, request, gems, budget, concurrency, links, s
   // The seed is evaluated as the author built it (no generator repairs), so a mana deficit is stated as a condition.
   const manaCond = manaCondition(done.metrics?.mana_sustain, 0);
   return { ...done, blueprint, seed, layers, config_reset: nc, conditions: manaCond ? [manaCond] : [],
-    budget_steps: { supports: { cap: supBudget.max, used: supBudget.used }, tail_reserved: SEED_TAIL_CALCS }, tree: { main_notables: [], ascendancy: [], unspent: null, enablers: [], source: 'corpus_seed' }, supports: sup, utility: { kept_groups: kept.map(x => x.label || x.gems[0]?.name).filter(Boolean), ...split }, repairs: [], kit_notes: [`seed: ${seed.file}`] };
+    budget_steps: { supports: { cap: supBudget.max, used: supBudget.used }, tail_reserved: SEED_TAIL_CALCS }, tree: { main_notables: [], ascendancy: [], unspent: null, enablers: [], source: 'corpus_seed' }, supports: sup, utility: { kept_groups: kept.map(x => x.label || x.gems[0]?.name).filter(Boolean), ...split }, repairs: seedRepairs, kit_notes: [`seed: ${seed.file}`] };
 }
 
 // ---------- run ----------

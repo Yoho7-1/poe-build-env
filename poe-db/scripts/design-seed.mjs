@@ -124,3 +124,46 @@ export function slotItemText(xml, slot = 'Weapon 1') {
   if (!id || id === '0') return null;
   return new RegExp(`<Item id="${id}">([\\s\\S]*?)</Item>`).exec(xml)?.[1] ?? null;
 }
+
+// PoB group labels and set titles are printable ASCII, 1-100 characters (pob-edit.lua asciiTitle; an empty label fails
+// there too). An author's label (Cyrillic, "→" from a migrated set name) is mapped to ASCII; when nothing printable is
+// left the label is undefined and not sent.
+export function asciiLabel(label) {
+  const s = String(label ?? '').replace(/[→⇒]/g, '->').replace(/[–—]/g, '-').replace(/[^\x20-\x7E]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100).trim();
+  return s || undefined;
+}
+
+// A seed keeps the author's tree, which can hold more points than the request level gives (passive_available). Trim it
+// by removing leaf nodes (at most one allocated tree neighbour; the class start counts) of the lowest kind first: small
+// passives, notables, masteries, jewel sockets, keystones. Ascendancy nodes and keep are never removed; the last notable
+// of a group with an allocated mastery stays. Pure; returns the removed nodes in removal order (may be short of excess).
+const TRIM_RANK = { normal: 0, notable: 1, mastery: 2, jewel_socket: 3, keystone: 4 };
+export function trimTreeLeaves(t, allocated, excess, { start = null, keep = new Set() } = {}) {
+  const live = new Set([...allocated].map(Number)), removed = [];
+  const at = id => t.nodes.get(id);
+  const lastMasteryNotable = n => [...live].some(id => at(id)?.type === 'mastery' && at(id).group === n.group)
+    && ![...live].some(id => id !== n.id && at(id)?.type === 'notable' && at(id).group === n.group);
+  while (removed.length < excess) {
+    let best = null;
+    for (const id of live) {
+      const n = at(id);
+      if (!n || n.ascendancy || keep.has(id) || !(n.type in TRIM_RANK)) continue;
+      if (n.type !== 'mastery') {
+        const deg = [...n.links].filter(o => o === start || (live.has(o) && at(o) && !at(o).ascendancy && at(o).type !== 'mastery')).length;
+        if (deg > 1 || (n.type === 'notable' && lastMasteryNotable(n))) continue;
+      }
+      if (!best || TRIM_RANK[n.type] < TRIM_RANK[best.type] || (TRIM_RANK[n.type] === TRIM_RANK[best.type] && id < best.id)) best = n;
+    }
+    if (!best) break;
+    live.delete(best.id); removed.push({ id: best.id, name: best.name, type: best.type });
+  }
+  return removed;
+}
+
+// Indices of non-main groups that reserve (an active gem with HasReservation, or a support adding it, e.g. Blasphemy),
+// last first: the order in which a seed whose unreserved mana does not cover the main skill's cost drops them.
+export function reservingGroups(groups, gems) {
+  const byName = new Map([...gems.values()].map(x => [`${x.is_support ? 's' : 'a'}:${x.name}`, x]));
+  const reserves = gr => (gr.gems ?? []).some(y => byName.get('a:' + y.name)?.types?.includes('HasReservation') || (byName.get('s:' + y.name)?.support_gem?.added_types ?? []).includes('HasReservation'));
+  return groups.map((gr, i) => (!gr.main && reserves(gr) ? i : -1)).filter(i => i >= 0).reverse();
+}

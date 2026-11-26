@@ -32,7 +32,7 @@ test('ordinary jewels use legal mid-roll rare items without corruptions',()=>{
  const jewels=ordinaryJewelTexts([{axis:'life',pattern:/maximum Life/i,weight:1}],null);assert.ok(jewels.length);
  for(const j of jewels){assert.match(j.text,/Rarity: RARE/i);assert.doesNotMatch(j.text,/Corrupted/);}
  assert.equal(KIT_TIER,3);
- const kit=itemKit({attr:'int',family:'caster',damageTypes:['Fire'],form:'hit'});for(const i of kit.replace_items)assert.doesNotMatch(i.text,/Corrupted/);
+ const kit=itemKit({attr:'int',family:'caster',damageTypes:['Fire'],form:'hit'});for(const i of kit.replace_items)assert.doesNotMatch(i.text,/^Corrupted$/m); // the corruption line, not "Corrupted Blood" immunity
 });
 test('long-range strategy escapes a nearby greedy trap within the same point budget',()=>{
  const node=(id,type,links,value)=>({id,type,links,value,name:String(id),group:1,eligibility:'tree_defined',ascendancy:null});

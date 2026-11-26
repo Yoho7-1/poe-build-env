@@ -31,6 +31,7 @@ export function quoteRequests(rows){
 // user confirms them. Rares are not priced here (no feed prices a finished rare). Cached per variant.
 function marketComponent(r){
  if(r.acquisition)return null;
+ if(r.kind==='gem_quality')return {kind:'currency',name:"Gemcutter's Prism"};
  if(r.kind==='gem'){const m=/^(.+) (\d+)\/(\d+)$/.exec(r.description??'');return m?{kind:'gem',name:m[1],support:true,gem_level:Number(m[2]),gem_quality:Number(m[3])}:null;}
  const c=componentsFromItem(r.id.replace(/^(item|jewel):/,''),r.description??'')[0];
  return c&&['unique','cluster'].includes(c.kind)?c:null;

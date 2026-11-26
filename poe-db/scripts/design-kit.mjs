@@ -127,8 +127,12 @@ export function flaskPlan({ attr, family, form }) {
   return [['Flask 1', 'Divine Life Flask', false], ['Flask 2', 'Quicksilver Flask', true], ['Flask 3', defence, true], ['Flask 4', offence, true], ['Flask 5', fifth, true]];
 }
 export const AUTO_FLASK_ENCHANT = 'Used when Charges reach full';
+// Endgame practice: the reactive life flask carries the Bleeding / Corrupted Blood immunity suffix. Top tier legal on
+// Divine Life Flask at ilvl 84: FlaskBleedCorruptingBloodImmunity4_ "of Assuaging" (required level 80), max roll 17 s.
+export const LIFE_FLASK_SUFFIX_LINES = ['Grants Immunity to Bleeding for 17 seconds if used while Bleeding', 'Grants Immunity to Corrupted Blood for 17 seconds if used while affected by Corrupted Blood'];
 export function flaskText(base, auto) {
-  return ['Rarity: MAGIC', base, 'Quality: 20', ...(auto ? ['Implicits: 1', `{crafted}${AUTO_FLASK_ENCHANT}`] : ['Implicits: 0'])].join('\n');
+  const mods = !auto && /Life Flask$/.test(base) ? LIFE_FLASK_SUFFIX_LINES : [];
+  return ['Rarity: MAGIC', base, 'Quality: 20', ...(auto ? ['Implicits: 1', `{crafted}${AUTO_FLASK_ENCHANT}`] : ['Implicits: 0']), ...mods].join('\n');
 }
 
 // WP5b item 5: eldritch implicits. Pool = RePoE mods with generation_type searing_exarch_implicit /

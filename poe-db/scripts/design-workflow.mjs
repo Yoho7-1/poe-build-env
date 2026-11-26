@@ -93,10 +93,82 @@ function workflowUnlocked({request,out,generationCalcs=40,refinementCalcs=12,run
 }
 import {robustnessReport} from './design-robustness.mjs';
 
+// Causal guide (E5): every number is printed with the report/state field it came from; missing -> unknown.
+const guideValue=v=>v==null||(typeof v==='number'&&!Number.isFinite(v))?'unknown':typeof v==='object'?JSON.stringify(v):String(v);
+const guideRef=(v,field)=>guideValue(v)+' (`'+field+'`)';
+const guideReason=v=>v?.reason??(Array.isArray(v?.reasons)?v.reasons.join(', '):null);
 export function prototypeGuide(report,state){
- const n=v=>v==null?'unknown':typeof v==='number'?v.toLocaleString('en-US',{maximumFractionDigits:2}):String(v);
- const metrics=Object.entries(report.metrics??{}).filter(([,v])=>v==null||typeof v==='number').map(([k,v])=>'- '+k+': '+n(v)).join('\n');
- const checks=Object.entries(state.checks??{}).map(([k,v])=>'- '+k+': '+v.status+(v.reason?' — '+v.reason:'')).join('\n');
- const warnings=state.run?.engine_warnings??state.engine_warnings??[];
- return '# Условный прототип\n\nСтатус: '+report.status+'. Расчёт PoB, не игровой тест. XML: prototype.xml; точный сценарий и диагностика: prototype-state.json.\n\nAscendancy: '+report.build.ascendancy+'; level: '+report.build.level+'. Main group: '+report.build.main_gems.map(g=>g.name+' '+g.level+'/'+g.quality).join(' + ')+'.\n\nИзмеренные показатели сохранённой конструкции:\n\n'+metrics+'\n\nПроверки ресурсов, защиты и механик:\n\n'+checks+'\n\nRobustness: '+(report.robustness?.status??'omitted')+'. Условия uptime, applied supports и unparsed modifiers проверяйте в prototype-state.json; непроверенные условия не подтверждены. Engine warnings: '+(warnings.length?warnings.map(w=>typeof w==='string'?w:JSON.stringify(w)).join('; '):'смотрите диагностику сохранённого state')+'. Campaign и промежуточная progression omitted.\n\nСтоимость и acquisition: '+(report.budget?.status??'unknown')+'. Неизвестная цена не равна нулю. Заполните quote-draft.json по quote-requests.json: датированные delivered variants, количество, league/platform и операции acquisition. Route estimates не являются exact delivered quotes.\n\nСледующие действия: устранить failed/unknown checks и feasibility actions в state, подтвердить цены и acquisition, затем выполнить mandatory robustness scenarios. После изменения XML повторить расчёт и quote requests. Выбор не доказывает глобальный оптимум; фактические альтернативы и ограничения сохранены в reports этапов.\n';
+ const m=report?.metrics??{},b=report?.build??{},gate=report?.prototype_gate??null,v=state?.validation,M=(f)=>guideRef(f.split('.').reduce((o,k)=>o?.[k],m),'metrics.'+f);
+ const out=[],next=[],push=(...l)=>out.push(...l);
+ push('# Условный прототип','','Статус: '+guideValue(report?.status)+'. Расчёт PoB, не игровой тест. XML: prototype.xml; сценарий и диагностика: prototype-state.json. Число в скобках — поле, из которого оно взято (`metrics.*` — report.json, остальное — prototype-state.json).','',
+  'Ascendancy: '+guideRef(b.ascendancy,'build.ascendancy')+'; level: '+guideRef(b.level,'build.level')+'.','');
+ // Skill and supports
+ const gems=b.main_gems??[],sup=v?.applied_supports;
+ push('## Навык и supports','','Main group (`build.main_gems`, level/quality): '+(gems.length?gems.map(g=>g.name+' '+guideValue(g.level)+'/'+guideValue(g.quality)).join(' + '):'unknown')+'.',
+  'Supports, которые PoB применил (`validation.applied_supports`, level/quality): '+(Array.isArray(sup)?(sup.length?sup.map(s=>s.name+' '+guideValue(s.level)+'/'+guideValue(s.quality)).join(', '):'нет'):'unknown')+'. Камень из группы, которого нет в этом списке, не влияет на расчёт.','');
+ // Damage
+ const expl=Array.isArray(m.explosions)?m.explosions:null;
+ push('## Урон и область метрик','','- Boss DPS: '+M('boss_dps')+'; rare DPS: '+M('rare_dps')+'.','- Область DPS: '+M('dps_scope')+(m.dps_basis!==undefined?'; basis: '+M('dps_basis'):'')+'. FullDPS и CombinedDPS имеют разную область; сравнивать только при одинаковой области.',
+  '- Boss time to kill, s: '+M('boss_ttk_s')+'; clear score: '+M('clear_score')+'.',
+  '- Взрывы при убийстве (`metrics.explosions`): '+(expl?(expl.length?expl.map(e=>typeof e==='string'?e:[e.source,guideValue(e.chance)+'%',guideValue(e.pct_life)+'% life',e.type].join(' ')).join('; '):'нет'):'unknown')+'.',
+  '- Масштабирование урона: главный вклад дают supports выше и дерево/предметы из XML; разложение DPS по источникам в state не сохранено — unknown.','');
+ // Resources
+ const rc=state?.checks?.resources,R=f=>m[f]==null&&rc?.[f]!=null?guideRef(rc[f],"checks.resources."+f):M(f);
+ push('## Ресурсы','','- Частота использования, принятая моделью, /s: '+M('resource_use_rate')+' (min(частота PoB, допущение практики)).',
+  '- Mana: cost '+R('mana_cost')+', unreserved '+R('mana_unreserved')+'.','- Баланс маны при принятой частоте, /s: '+R('mana_sustain')+'; при непрерывном использовании на скорости PoB: '+M('mana_sustain_continuous')+'.',
+  '- Восстановление жизни минус life cost, /s: '+M('life_cost_sustain')+' (unknown также у навыков без life cost).',
+  '- Проверка `checks.resources`: '+guideValue(rc?.status)+(rc?.basis?' — '+rc.basis:'')+'.',
+  '- Leech и on hit PoB считает по одной цели; в картах при нескольких целях восстановление выше (до потолка leech), но это не моделируется. Мана-флаконы не засчитаны.','');
+ for(const f of ['mana_sustain','mana_sustain_continuous','life_cost_sustain'])if(typeof m[f]==='number'&&m[f]<0)next.push('Устранить отрицательный баланс ресурса: '+M(f)+' (дешевле навык, больше регенерации/leech или меньше частота).');
+ // Defence
+ push('## Защита','','- EHP: '+M('ehp')+'; life: '+M('life')+(m.energy_shield!==undefined?'; energy shield: '+M('energy_shield'):'')+'.',
+  '- Самый слабый max hit: '+M('weakest_max_hit')+', тип '+M('weakest_type')+'.'+(m.max_hit&&typeof m.max_hit==='object'?' По типам: '+Object.keys(m.max_hit).map(k=>k+' '+M('max_hit.'+k)).join(', ')+'.':''),
+  '- Hits to die (rare): '+M('hits_to_die_rare')+(m.hits_to_die_boss!==undefined?'; boss: '+M('hits_to_die_boss'):'')+'.',
+  '- Resistances: fire '+M('resists.fire')+', cold '+M('resists.cold')+', lightning '+M('resists.lightning')+', chaos '+M('resists.chaos')+'.','');
+ // Checks
+ const bad=Object.entries(state?.checks??{}).filter(([,c])=>c?.status!=='pass');
+ push('## Проверки','');
+ if(!state?.checks)push('- `checks`: unknown.');
+ else if(!bad.length)push('- Все проверки `checks.*`: pass ('+guideValue(Object.keys(state.checks).length)+').');
+ for(const [k,c] of bad){push('- '+k+': '+guideValue(c?.status)+(guideReason(c)?' — '+guideReason(c):'')+' (`checks.'+k+'`)');next.push('Разобрать проверку '+k+' ('+guideValue(c?.status)+').');}
+ push(gate?'- Prototype gate: eligible '+guideRef(gate.eligible,'prototype_gate.eligible')+', certified '+guideRef(gate.certified,'prototype_gate.certified')+', within budget '+guideRef(gate.within_budget,'prototype_gate.within_budget')+'; failed: '+((gate.failed_checks??[]).join(', ')||'нет')+'; unknown: '+((gate.unknown_checks??[]).join(', ')||'нет')+'.':'- Prototype gate: unknown.','');
+ for(const k of gate?.failed_checks??[])if(!bad.some(([n])=>n===k))next.push('Устранить failed check gate: '+k+'.');
+ // Mechanics
+ const mech=v?.mechanics,mbad=(mech?.checks??[]).filter(c=>c.status==='fail'||c.status==='unknown'||c.status==='warn');
+ push('## Механики','');
+ if(!Array.isArray(mech?.checks))push('- `validation.mechanics`: unknown.');
+ else{push('- Итог (`validation.mechanics.counts`): '+guideValue(mech.counts)+'.');for(const c of mbad){push('- '+c.id+': '+c.status+' — '+guideValue(c.evidence));next.push('Механика '+c.id+' ('+c.status+'): '+guideValue(c.evidence));}if(!mbad.length)push('- fail/unknown/warn: нет. Это не доказывает поддержку механик вне карточек.');}
+ push('');
+ // PoB diagnostics
+ const list=(a,f)=>Array.isArray(a)?(a.length?a.map(f).join('; '):'нет'):'unknown';
+ push('## Диагностика PoB','','- Engine warnings (`validation.engine_warnings`): '+list(v?.engine_warnings,w=>typeof w==='string'?w:JSON.stringify(w))+'.',
+  '- Unparsed item modifiers (`validation.unparsed_item_modifiers`): '+list(v?.unparsed_item_modifiers,u=>(u.slot?u.slot+': ':'')+(u.unparsed??u.line))+'. Эти строки PoB не учёл.',
+  '- Unparsed custom mods (`validation.unparsed_custom_mods`): '+list(v?.unparsed_custom_mods,u=>typeof u==='string'?u:(u.line??JSON.stringify(u)))+'.','');
+ if(v?.engine_warnings?.length)next.push('Проверить engine warnings ('+guideRef(v.engine_warnings.length,'validation.engine_warnings.length')+').');
+ if(v?.unparsed_item_modifiers?.length)next.push('Проверить влияние неразобранных строк ('+guideRef(v.unparsed_item_modifiers.length,'validation.unparsed_item_modifiers.length')+').');
+ // Robustness
+ const rb=report?.robustness,rs=rb?.summary;
+ push('## Robustness','');
+ if(!rb||rb.status==='omitted')push('- omitted'+(rb?.reason?' — '+rb.reason:'')+'. Устойчивость к сценариям не проверена.');
+ else{push('- Status: '+guideRef(rb.status,'robustness.status')+'; overall: '+guideRef(rs?.overall??rb.overall,'robustness.summary.overall')+(rb.reason?' — '+rb.reason:'')+'.');
+  const cr=Object.entries(rs?.criteria??{});push('- Criteria: '+(cr.length?cr.map(([k,c])=>k+' '+guideValue(c?.status??c)).join(', '):'нет критериев в запросе')+'.');
+  if(rs?.missing_mandatory?.length)push('- Missing mandatory: '+rs.missing_mandatory.join(', ')+'.');
+  push('- Map mods to avoid: '+((rs?.map_mods_to_avoid??[]).join(', ')||'нет')+'; caution: '+((rs?.map_mods_caution??[]).join(', ')||'нет')+'.');
+  if((rs?.overall??rb.overall)!=='pass')next.push('Robustness overall '+guideValue(rs?.overall??rb.overall)+': задать mandatory scenarios с критериями и пересчитать.');}
+ push('');
+ // Cost and tradeoffs
+ const bu=report?.budget,unk=Array.isArray(bu?.unknown)?bu.unknown.length:null,rng=(o,f)=>o&&typeof o==='object'?guideRef(o.low,f+'.low')+'–'+guideRef(o.high,f+'.high'):guideRef(null,f);
+ push('## Стоимость и компромиссы','');
+ if(!bu)push('- Бюджет и стоимость: unknown (`budget`).');
+ else push('- Status: '+guideRef(bu.status,'budget.status')+'; бюджет запроса, chaos: '+guideRef(bu.budget_chaos,'budget.budget_chaos')+'.','- Exact chaos: '+rng(bu.exact_chaos,'budget.exact_chaos')+'; estimated chaos: '+rng(bu.estimated_chaos,'budget.estimated_chaos')+'.','- Компонентов без цены: '+guideRef(unk,'budget.unknown.length')+'.');
+ push('- Неизвестная цена не равна нулю: сумма выше — нижняя граница известной части. Route estimates не являются exact delivered quotes.');
+ if(JSON.stringify(bu??{}).includes('inconsistent_currency_conversion'))push('- inconsistent_currency_conversion: Chaos и Divine не сводятся в один бюджет.');
+ if(gate?.within_budget===false)push('- Соответствие бюджету запроса не подтверждено (`prototype_gate.within_budget` = false): цена части комплекта unknown или выше бюджета.');
+ push('');
+ if(!bu||unk)next.push('Заполнить quote-draft.json по quote-requests.json: датированные delivered variants, league/platform, acquisition.');
+ // Stages
+ push('## Стадии','','- Endgame: сценарий расчёта '+guideRef(state?.scenario?.name??state?.checks?.scenarios?.name,'scenario.name')+'.','- Ранние карты: omitted — отдельный расчёт стадии не сохранён.','- Campaign/progression: omitted — способа проверить нет; не выдумывать.','');
+ // Next steps
+ push('## Следующие шаги','',...(next.length?next.map((s,i)=>(i+1)+'. '+s):['Failed/unknown пунктов нет; следующий шаг — игровой тест.']),'','После изменения XML повторить расчёт и quote requests. Выбор не доказывает глобальный оптимум.','');
+ return out.join('\n');
 }

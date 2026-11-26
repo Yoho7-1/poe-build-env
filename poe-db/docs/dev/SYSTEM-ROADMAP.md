@@ -270,3 +270,5 @@ K0 -> K1 -> K2 -> K3/K4 небольшими законченными пакет
 ### Факт пакета29 (26.11.2026)
 
 K0 inventory и K1 typed index/source links доступны через knowledge CLI; K2 локальный Bench/Harvest catalog и costs/probes, K4 fixed-route resource samples реализованы частично. Новых внешних знаний не импортировано. Точный статус, tests и gaps: progress/s3-craft-routes.md. Ближайшее: сверка coverage Bench/Harvest, unlock sources, старых 3.29 claims и подключения links к поиску; не объявлять весь K0-K4 завершённым.
+
+После пакета33: local request policy, exact robustness binding, durable trajectories и bounded joint triples уже реализованы частично (9d0e154/b4fa8ab). Следующий большой пакет — cross-path completion и реальная проверка: scratch/multiple scopes policy, несколько архитектур до refinement, recovery/accounting, integrity trajectories и joint constructions на коротком реальном поиске, factual XML/guide. Не повторять разработку существующих частей и не объявлять их benefit доказанным.

@@ -1,46 +1,39 @@
-# Передача после пакета35 — 26.11.2026
+# Передача — 26.11.2026, план E0–E7, после 060a957
 
-## Режим работы и старт
+## Старт
 
-Пользователь: этот координационный чат только анализирует результаты, сохраняет планы и запускает новые рабочие сессии. Реализация — в отдельных сессиях, максимально крупными законченными пакетами. Последняя рабочая сессия завершена; новых не запущено. Следующий исполнитель — единственный integration owner.
+Прочитать AGENTS.md, выполнить bootstrap, затем этот файл и HANDOFF.local.md. План — SYSTEM-ROADMAP.md (E0–E7); прежний P1-P7/K0-K4 — archive/SYSTEM-ROADMAP-20261126.md. Отчёты этой серии — progress/e0-optin-inventory.md, diag-unparsed-mods.md, diag-task-failures.md, e3-observe-protocol.md. Историю чата и большие отчёты целиком не читать.
 
-Прочитать AGENTS.md, выполнить bootstrap, затем этот файл и HANDOFF.local.md. План — SYSTEM-ROADMAP.md (этапы E0–E7, редакция 26.11.2026; прежний P1-P7/K0-K4 — archive/SYSTEM-ROADMAP-20261126.md); actual progress — SYSTEM-PROGRESS.md; подробности последних пакетов — progress/delivery-reliability.md, обучения — progress/contextual-learning.md, крафта — progress/s3-craft-routes.md. Историю чата и большие отчёты целиком не читать.
+Ветка wp2-wp9-corpus-generator, коммиты разрешены, push/PR нет. Учебный UI в режиме «только загрузка» (automation.enabled=false); поиск ссылок больше не включает обучение (вступает в силу после перезапуска сервера UI).
 
-Последний implementation commit fc2403e; перед сохранением передачи git чистый. Предыдущие: ebd4699 (34), 9d0e154/b4fa8ab (33), 1e692a1 (32), 8ef90ce (31), f34c93e (30), 2508ee1 (29). Старые staged patches из backups не применять. Законченные commits в текущую ветку разрешены, push/PR/merge main нет.
+## Правила, изменившиеся в этой серии
 
-Свежая проверка учебного UI после завершения35: automation enabled=true, pending0, active0, search done. Ничего не менять на основании этого старого снимка: перед новыми source edits проверить jobs/freeze, сохранить automation/queue, безопасно выключить automation и потом восстановить исходный режим/supervisor. Во время evaluation/compare код/данные не менять.
+- Полный `node --test` (≈475 тестов, ~45 с) — перед каждым коммитом пакета. Политика «только целевые» скрывала 9 красных файлов.
+- Табло: `agent.mjs scoreboard tasks|run|show|rescore|compare`. Политика 160+24+30 расчётов на задачу, ~1 мин на задачу, ~10 мин на прогон. Во время прогона `poe-db/scripts`, `ui`, `data` не менять (fingerprint). `rescore` пересчитывает оценки по сохранённым отчётам без PoB.
+- Генератор детерминирован при одном коде; изменение метрик меняет траектории поиска — сравнивать только целыми прогонами.
+- Допущения пользователя (приблизительные) в BUILDING.md «Практика эндгейма»: частота навыка 1–2/с (модель берёт min(PoB, 2/с), рядом net_continuous), мана-флаконы не используются (отрицательная мана — дефект), флаконы подтверждённого uptime в обязательных сценариях, одна 6L, камни 20–21, вспомогательные недокачивают, обычные камни у NPC.
 
-## Что действительно работает
+## Что сделано (коммиты)
 
-32-34: общий lock workflow, durable partial-report recovery основа, nested mechanics unknown не certified, priced kit selection при null budget; exact XML/engine/contract/scenario/config robustness binding; suppression повторной stage robustness; request-aware local Beam и durable trajectories; до3 verified architecture refinements с равными bounded shares (минимум8calcs на branch, cap24 для3x8), сохранение prior handoff; unknown scope spend не0 и не разрешает резерв. Не делать заново.
+E0: 64958e5, cccb267 (ложные расхождения replay; keystones в правилах механик — без них гейт не мог сертифицировать ни один билд), 50d7c3a. E1: табло + baseline. E2: f5da0d7 (Sacrifice life cost, флаконы), 74a43b3 (единая модель ресурсов: on-hit, life cost, use rate), 8f7b890 (критерии запроса в blueprint, неизвестные опции конфигурации seed, ман-фильтр в поиске, учёт расчётов табло), 344a419 (недокачка utility-камней), 060a957 (seed: урезка дерева, резерв, ASCII; причинный гайд E5; камни у вендора E6; флакон жизни с иммунитетом).
 
-35: общий request scorer подключён к scratch tree screening/architecture selection; bounded workflow generation limit/screen/seed; исправлен отсутствующий scratch status=done, который ошибочно помечал completed stage failed и пропускал refinement. Export replay запрашивает full output, чтобы не было ложных расхождений отсутствующих метрик. Generic DPS лишь proxy приоритета, boss/rare minimum без encounter metrics остаётся unknown.
+## Табло (research/lab/benchmarks/)
 
-Реальный путь request -> scratch -> refinement -> XML/state/quotes/гайд доказан на ОДНОЙ neutral Elementalist/Fireball архитектуре, seed none, три tree strategies. Каталог research/lab/designs/package35-scratch-fixed: request.json, report.json, prototype.xml, prototype-state.json, guide-RU.md, quote-requests.json, quote-draft.json, fresh-replay.json, generation/ и refinement-0/. Actual generation148 + refinement10 =158 reserved evaluations, включая cache. Был предшествующий диагностический run148 и два no-cache replay: первый с reduced output дал ложный missing-metric diff, исправленный full replay valid/differences=[]. Не суммировать158 как полный расход всех отладочных запусков.
+- scoreboard-baseline-20261126: 5/10 валидных (independent 1/6). Fireball baseline на самом деле невалиден (Sacrifice, жизнь ~2%).
+- scoreboard-e2-20261126: 3/10 — регрессия Fireball/Deadeye/Cyclone из-за изменения траектории поиска (прототипы baseline Deadeye/Cyclone под новыми проверками валидны).
+- scoreboard-fix1-20261126 (8f7b890+344a419): 4/10; впервые прошёл guardian-skeletons.
+- scoreboard-fix2-20261126 (060a957): запущен в конце серии — проверить `scoreboard show` и `compare` с baseline и fix1.
 
-Условные метрики сохранённого XML: Boss DPS413017, Rare643511, EHP35477, Physical maxhit6280, mana+8.4/s. Prior completed prototype retained. Prices/acquisition unknown, certified=false. conditionSacrificeMinion=true при неподтверждённом provider; flask automation lines unparsed, uptime unconfirmed. Это воспроизводимый условный расчёт, не игровой тест или готовность билда. Не повторять эти числа как доказанное игровое качество.
+## Следующее
 
-Проверки35: syntax,12 targeted workflow/search-context pass. Первоначальные конкурентные workflow tests упёрлись в live operation lock, после завершения generation перезапуск прошёл. Fresh replay пока отдельный integration artifact, НЕ автоматическая final stage workflow.
-
-34: real local search15calcs/3trajectories с parent/result SHA; Jewel+Amulet package исполнился, но потерял DPS/EHP. Это не полезная route+Cluster+item triple и не equal-resource advantage. Полезность поиска на независимых задачах НЕ доказана.
-
-## Модель и знания
-
-Active b5b35fd34d122cc399252856 сохранён. Последний старый657-build candidate rejected; contextual challenger31 тоже не доказал улучшения. Provenance/eligibility новых snapshots:409reports/30421rows admitted,249 excluded с raw preservation. Contextual31 final split consumed: не настраивать по нему/не объявлять новым test. Никакого нового обучения или очереди600абляций. Task-specific trajectories сейчас training_eligible=false; P5 требует проверенных addition/replacement/package labels и mastery identity, не removal tiers под другим именем.
-
-29-30: typed knowledge indices/source links, Bench782/9handler families,42Harvest entries и resource costs, item-goal one-step Bench/Harvest probes, bounded route samples. Unknown unlock locations и swap Lifeforce identities не заполнены. Старые3.29provenance не превращать в verified3.30. Полной multi-step acquisition/search integration нет.
-
-## Следующая работа — по новому плану (SYSTEM-ROADMAP.md)
-
-Порядок изменён 26.11.2026: сначала измеритель качества сквозной выдачи, затем исправления, проверяемые им. Прежний список «следующего пакета» не потерян: Sacrifice/Flasks/fresh replay вошли в E2, несколько архитектур и совместные конструкции — в E4, причинный гайд — в E5, крафт — в E6, обучение — в E7.
-
-1. **E0 (короткая сессия).** Получить у пользователя два решения: судьба поиска через poebuilds.cc и режим очереди обучения (автоматическая или только загрузка). Составить и замерить быстрый smoke; один раз замерить время полного `node --test`. Таблица opt-in функций без доказанной пользы: keep / disable / remove с проверкой использования.
-2. **E1.** Расширить `search-compare.mjs` до уровня `design workflow`: 8–10 нейтральных задач (переиспользовать 8 семейств S7, добавить DoT и trigger/mine/totem, бюджет null и малый, задачи с обязательным минимумом и с запретом механики), метрики сквозной выдачи, split validation/independent до первого прогона. Сначала замерить одну задачу, затем согласовать с пользователем бюджет и время прогона baseline.
-3. **E2** на baseline E1: Sacrifice provider, Flasks/uptime, аудит включаемых по умолчанию config-условий, автоматический fresh replay финального XML.
-4. **E3** идёт параллельно силами пользователя: игровые проверки механик `not_modelled`/`unparsed` с прогнозом до проверки.
-
-Каждый пакет поиска/выдачи до реализации записывает ожидаемый эффект на табло. Сохранять прогресс после крупных частей, несколько commits за заход допустимы. В финале — что completed/partial/omitted, фактические бюджеты, git clean и automation восстановлен.
+1. Прочитать fix2; `scoreboard compare` baseline→fix2 и fix1→fix2. Зафиксировать результат в SYSTEM-PROGRESS.
+2. Fireball/Deadeye scratch: мана не доходит до ≥0 после repairManaFromCorpus — ремонт маны должен добирать leech/регенерацию/снижение стоимости до нуля (сейчас condition вместо решения).
+3. Остальные пункты diag-task-failures: F5 (резерв расчётов scratch при error seed), F7 (бюджетная задача: rares без котировок), F8 (champion open skill: requirements/skill source), F9–F11 после аудита. Пункт F3 отклонён (мана-флаконы не используются).
+4. diag-unparsed-mods: A/B/D для авторских нераспознанных модов seed.
+5. E0-инвентаризация: удалить `local_scope_allocation: adaptive`; выключить triples до E4; проверить mainSkills help.
+6. E3: пользователь может начать игровые проверки по progress/e3-observe-protocol.md.
+7. Не проверено: ремонты seed (F2/F6) и новый гайд на реальном прогоне — покажет fix2.
 
 ## Ограничения
 
-Без новых API/ключей/серверов/сетевого сбора; цены не выдумывать, conditional useful artifact допустим. Личные builds/main/глобальные настройки не менять. Unknown не pass/0, omitted не отсутствие вариантов. Model/budget/mechanics gates не ослаблять. FullDPS/CombinedDPS разные scopes. Syntax +1–2 targeted группы и короткие интеграционные runs по новой причине; без full suite/большого benchmark/массовой абляции. ASCII filenames/Notes, RU guide UTF8; tracked без личных absolute paths/данных. Частные research/data не публиковать.
+Без новых API/ключей/серверов; цены не выдумывать; unknown не pass/0; личные builds/main и глобальные настройки не менять; ASCII filenames/Notes, RU guide UTF-8; tracked без абсолютных путей и личных данных.

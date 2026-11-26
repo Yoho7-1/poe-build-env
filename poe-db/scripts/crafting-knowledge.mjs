@@ -6,7 +6,7 @@ import {rules} from '../experiments/craft-lab/v2/rules.mjs';
 import {coverage} from '../experiments/craft-lab/v2/coverage.mjs';
 import {emptyItem,itemTags} from '../experiments/craft-lab/v2/item.mjs';
 import {pool,tierInfo} from '../experiments/craft-lab/v2/draw.mjs';
-import {createSession,step,meets} from '../experiments/craft-lab/v2/session.mjs';
+import {createSession,step,meets,validateCondition} from '../experiments/craft-lab/v2/session.mjs';
 import {flags,readJson} from './workspace.mjs';
 
 const mapAdd=(map,key,id)=>{if(!map.has(key))map.set(key,new Set());map.get(key).add(id);};
@@ -92,10 +92,12 @@ export function operationCost({action,scenario=null,prices=null,league=null,plat
 export function knowledgeCommand(args){
  const [op='help',...rest]=args;
  if(op==='help')return {usage:knowledgeHelp};
- const specs={inventory:[],mods:['match','limit','tag','spawn-tag','stat','group','domain','side','base','ilvl','influence','id'],sources:['id'],tags:['namespace','match','limit'],currencies:['match','id','limit'],bases:['tag','class','id','match','limit'],bench:['base','class','tag','stat','id','match','limit'],harvest:['id','match','limit'],cost:['action-file','scenario','prices','league','platform'],route:['file','episodes','prices','league','platform']};
+ const specs={coverage:[],plan:["file","episodes","limit"],inventory:[],mods:['match','limit','tag','spawn-tag','stat','group','domain','side','base','ilvl','influence','id'],sources:['id'],tags:['namespace','match','limit'],currencies:['match','id','limit'],bases:['tag','class','id','match','limit'],bench:['base','class','tag','stat','id','match','limit'],harvest:['id','match','limit'],cost:['action-file','scenario','prices','league','platform'],route:['file','episodes','prices','league','platform']};
  if(!Object.hasOwn(specs,op))throw Error('Unknown knowledge operation');
  const {options:o,positional}=flags(rest,specs[op],[]);if(positional.length)throw Error('Unexpected positional arguments');
  const c=loadCatalog(),limit=integer(o.limit,10,1,500);
+ if(op==='coverage')return recipeCoverage(c);
+ if(op==='plan'){if(!o.file)throw Error('--file required');return planImprovements(readJson(o.file),{episodes:integer(o.episodes,8,1,128),limit},c);}
  if(op==='inventory')return knowledgeInventory(c);
  if(op==='mods')return searchMods(o,c);
  if(op==='sources'){if(!o.id)throw Error('--id MOD_ID required');return modSources(o.id,c);}
@@ -111,6 +113,8 @@ export function knowledgeCommand(args){
  return {schema:'poe-knowledge-query/1',patch:c.lock.patch,contract:c.contract,...windowRows(rows,limit),note:'Local pinned data/model; presence does not prove acquisition. Lists are bounded; omitted is not absence.'};
 }
 export const knowledgeHelp={
+ 'knowledge coverage':'Bench handler families, conditions, provenance and actionable evidence gaps',
+ 'knowledge plan --file scenario.json [--episodes 8 --limit 10]':'Goal-directed one-step Bench/Harvest routes on an actual item; requires target, checks model legality, preserves unknown acquisition',
  'knowledge sources --id MOD_ID':'Exact bench/essence links and tag-based Harvest/fossil candidates; candidates require base/item legality checks',
  'knowledge route --file route.json [--episodes 16] [--prices prices.json --league NAME --platform pc]':'Bounded fixed-route model samples, resource spend, target success and losses; no policy optimization or acquisition proof',
  'knowledge inventory':'Coverage matrix, pinned sources, gaps and counts; read-only/offline',
@@ -136,15 +140,17 @@ export function estimateRoute(plan,{episodes=16,prices=null,league=null,platform
  if(plan.schema!=='poe-craft-route/1'||!plan.scenario||!Array.isArray(plan.actions)||!plan.actions.length||plan.actions.length>32)throw Error('Expected bounded poe-craft-route/1 with scenario and 1..32 actions');
  integer(episodes,null,1,128);
  createSession(c,plan.scenario); // Validate the caller's seed and state before deriving episode seeds.
+ if(plan.intermediate)validateCondition(c,plan.intermediate);
  const actions=plan.actions.map(normalizeAction),runs=[],aggregate={},errors=new Map();
  for(let i=0;i<episodes;i++){
   let session=createSession(c,{...plan.scenario,seed:(plan.scenario.seed+i)>>>0}),error=null,unknownCost=false;
+  let intermediateReached=plan.intermediate?meets(c,session,plan.intermediate):null;
   for(const action of actions){
    if(session.status!=='active'||session.initial.target&&meets(c,session,session.initial.target))break;
-   try{const cost=costOf(c,action,session.item);if(!Object.keys(cost).length&&!['unveil','choose_unveil'].includes(action.type))unknownCost=true;session=step(c,session,action);}catch(e){error=e.message;errors.set(error,(errors.get(error)??0)+1);break;}
+   try{const cost=costOf(c,action,session.item);if(!Object.keys(cost).length&&!['unveil','choose_unveil'].includes(action.type))unknownCost=true;session=step(c,session,action);if(plan.intermediate&&meets(c,session,plan.intermediate))intermediateReached=true;}catch(e){error=e.message;errors.set(error,(errors.get(error)??0)+1);break;}
   }
-  for(const [name,n] of Object.entries(session.spent))aggregate[name]=(aggregate[name]??0)+n;
-  runs.push({seed:(plan.scenario.seed+i)>>>0,status:session.status,steps:session.revision,target_met:session.initial.target?meets(c,session,session.initial.target):null,resources:session.spent,error,unknown_cost:unknownCost});
+  for(const [name,n] of Object.entries(session.spent).filter(([,n])=>n>0))aggregate[name]=(aggregate[name]??0)+n;
+  runs.push({seed:(plan.scenario.seed+i)>>>0,status:session.status,steps:session.revision,target_met:session.initial.target?meets(c,session,session.initial.target):null,intermediate_reached:intermediateReached,intermediate_retained:plan.intermediate?meets(c,session,plan.intermediate):null,resources:Object.fromEntries(Object.entries(session.spent).filter(([,n])=>n>0)),error,unknown_cost:unknownCost});
  }
  const priced=Object.keys(aggregate).length?priceResources(aggregate,prices,{league,platform}):null;
  const quantile=(values,p)=>{const sorted=values.slice().sort((a,b)=>a-b);return sorted[Math.max(0,Math.ceil(p*sorted.length)-1)]??null;};
@@ -153,7 +159,44 @@ export function estimateRoute(plan,{episodes=16,prices=null,league=null,platform
  return {schema:'poe-route-estimate/1',status:'estimated',contract:c.contract,episodes,seed:plan.scenario.seed,policy:'fixed_sequence_stop_on_target_or_error',
  target_successes:targetKnown?runs.filter(r=>r.target_met).length:null,target_success_fraction:targetKnown?runs.filter(r=>r.target_met).length/episodes:null,
  destroyed:runs.filter(r=>r.status==='destroyed').length,errors:[...errors].map(([reason,count])=>({reason,count})),
+ intermediate:plan.intermediate?{reached:runs.filter(r=>r.intermediate_reached).length,retained:runs.filter(r=>r.intermediate_retained).length}:null,
+ accounting:{start_cost:plan.scenario.start_cost??null,acquisition_status:plan.scenario.start_cost?'caller_supplied_resource_cost_only':'unknown',resource_budget:plan.scenario.budget??null,recovery:'only_explicit_actions_in_fixed_sequence',retry:'only_explicit_repeated_actions'},
+ resource_budget_stops:plan.scenario.budget?runs.filter(r=>r.error?.startsWith('Budget exhausted:')).length:null,
  resources:{aggregate,mean_per_episode:Object.fromEntries(Object.entries(aggregate).map(([k,n])=>[k,n/episodes]))},
  monetary:{status:known?'estimated':'unknown',mean_chaos:known?amounts.reduce((a,b)=>a+b,0)/episodes:null,p50_chaos:known?quantile(amounts,.5):null,p90_chaos:known?quantile(amounts,.9):null,quotes:priced},
  runs,game_validated:false,limitations:['Small seeded model sample, not exact probability or game observation','Fixed route, not optimal adaptive policy; failures retain already incurred spend','Initial acquisition omitted unless scenario.start_cost supplied','Unlock assertions and model assumptions inherited from scenario/rules','Empty unaccounted operation costs remain unknown; no exact price or within_budget claim']};
+}
+
+// Handler presence is separate from per-item execution and source attestation.
+export function recipeCoverage(c=loadCatalog()){
+ const supported=new Set(['change_socket_count','link_sockets','color_sockets','remove_crafted_mods','remove_enchantments','add_enchant_mod','reroll_rarity','reroll_rare_mods','add_explicit_mod']);
+ const groups=new Map();
+ for(const r of c.recipes.values()){
+  const names=Object.keys(activeActions(r)).sort(),key=names.join('+')||'empty';
+  if(!groups.has(key))groups.set(key,{family:key,recipes:[],handler:names.length===1&&supported.has(names[0])?'implemented':'unsupported',requires_assumed_odds:names.includes('reroll_rarity'),masters:new Set(),bench_tiers:new Set(),missing_mods:[]});
+  const g=groups.get(key);g.recipes.push(r.id);if(r.master)g.masters.add(r.master);if(r.bench_tier!=null)g.bench_tiers.add(r.bench_tier);
+  for(const name of ['add_explicit_mod','add_enchant_mod'])if(r.actions[name]&&!c.mods.has(r.actions[name]))g.missing_mods.push({recipe:r.id,mod:r.actions[name]});
+ }
+ return {schema:'poe-recipe-coverage/1',contract:c.contract,complete:false,game_validated:false,
+ bench:[...groups.values()].map(g=>({...g,masters:[...g.masters],bench_tiers:[...g.bench_tiers],count:g.recipes.length,unlock_source:null,conditions:'session.step checks class, unlock, mutable state, affix groups/slots/metamods or socket constraints'})),
+ harvest:harvestRecipes().map(r=>({id:r.id,method:r.action.method,cost_known:r.cost!==null,evidence:r.evidence,unknown:r.unknown??[],conditions:'session.step; requires actual item, resources and state'})),
+ provenance:c.lock.sources.filter(s=>s.file.endsWith('crafting_bench_options.json')),
+ gaps:[{id:'bench_unlock',status:'unknown',request:'Recipe-ID keyed unlock location/quest evidence for 3.30; master and bench_tier are not unlock locations'}, {id:'harvest_swap_resources',status:'unknown',request:'3.30 evidence naming both Lifeforce types for each swap'}, {id:'handler_controls',status:'partial',request:'Per-family positive/negative item fixtures; handler presence is not exhaustive validation'}]};
+}
+
+export function planImprovements(scenario,{episodes=8,limit=10}={},c=loadCatalog()){
+ const initial=createSession(c,scenario);if(!initial.initial.target)throw Error('Planning requires an explicit target condition');
+ integer(limit,null,1,500);integer(episodes,null,1,128);
+ const cls=baseOf(c,initial.item.base_id).item_class;
+ const actions=[...[...c.recipes.values()].filter(r=>r.item_classes.includes(cls)).map(r=>({type:'bench',recipe:r.id})),...harvestRecipes().map(r=>r.action)];
+ const accepted=[],rejected=new Map();
+ // Every candidate is tested, even when output rows are bounded; never truncate silently.
+ for(const action of actions){
+  try{step(c,initial,action);}catch(e){rejected.set(e.message,(rejected.get(e.message)??0)+1);continue;}
+  const estimate=estimateRoute({schema:'poe-craft-route/1',scenario,actions:[action]},{episodes},c);
+  accepted.push({action,target_successes:estimate.target_successes,target_success_fraction:estimate.target_success_fraction,resources:estimate.resources,errors:estimate.errors,monetary:estimate.monetary,acquisition:'unknown',unlock:action.type==='bench'?'caller_asserted_or_assumed':null});
+ }
+ accepted.sort((a,b)=>b.target_successes-a.target_successes);
+ return {schema:'poe-item-improvements/1',contract:c.contract,scope:'one_step_bench_and_harvest',initial_target_met:meets(c,initial,initial.initial.target),tested:actions.length,...windowRows(accepted,limit),rejected:[...rejected].map(([reason,count])=>({reason,count})),game_validated:false,
+ limitations:['Seeded sample frequencies are not exact probabilities; ordering is exploratory','Unlocks are caller assertions; source/acquisition remains unknown','Resource budget enforced by existing engine; missing prices are not free','Multi-step recovery, retry and other crafting families omitted; no optimality claim']};
 }

@@ -58,3 +58,7 @@ UI только для управления обучением владельц�
 Штатный `design workflow --request file --out new-dir` реализован; CLI help и design skill обновлены. Local smoke и артефакты: research/lab/designs/s8-workflow-smoke/final (unconfirmed, prototype + state + quote requests/draft + RU guide). Robustness limit3 дал partial/unknown, items unknown; это ожидаемо не certified. 8 целевых tests pass. Не повторять local smoke без новой причины. Старый run2.mjs не использовать.
 
 Продолжить S8 с короткого реального scratch→handoff→refinement smoke и проверки сохранения partial/error отчётов, затем ревью корректности финального гида. Цены пользователя отсутствуют: не подменять их synthetic и не требовать confirmed бюджет для выдачи условного prototype. Состояние automation перед пакетом27 сохранено в research/lab/ui/checks/s8-development-before.json; при завершении восстановлено enabled/pending0, проверить свежий state перед новыми правками. Полный S8 не объявлен закрытым.
+
+## После пакета30
+
+Выполнены knowledge coverage и goal-directed knowledge plan (item scenario+target), intermediate route accounting и zero start_cost fix. См. progress/s3-craft-routes.md. Продолжать K2/K4: интеграция с existing acquisition/search, multi-step comparison и source/unlock evidence; не объявлять handler presence игровым подтверждением. Evidence knowledge30-* в research/lab/ui/checks. Исходные общесистемные дефекты roadmap сохранены и не закрыты этим пакетом.

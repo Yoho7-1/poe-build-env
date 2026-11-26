@@ -375,6 +375,7 @@ export function hardFilters(m, request) {
   if (m.unmet_requirements?.length) fail.push({ code: 'requirements_unmet', detail: m.unmet_requirements.join('; ') });
   if (m.skill_disabled) fail.push({ code: 'skill_disabled', detail: m.skill_disabled });
   const payablePool = m.mana_payable_pool ?? m.mana_unreserved;
+  if (m.mana_unreserved < 0) fail.push({ code: 'reservation_exceeds_mana', detail: `unreserved Mana ${m.mana_unreserved} is negative; Energy Shield cannot cover reservation` });
   if (payablePool != null && m.mana_cost != null && payablePool < m.mana_cost) fail.push({ code: 'cannot_pay_cost', detail: `payable pool ${payablePool} < cost ${m.mana_cost}` });
   // The delivery state check (design-state resources) rejects negative modelled mana sustain; the search uses the same
   // rule so it does not optimise candidates that delivery will discard. no_mana_flask only sharpens the message.

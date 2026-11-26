@@ -8,7 +8,7 @@
 import fs from 'node:fs';
 import { runPob } from './pob.mjs';
 import { itemKit, ELDRITCH_SLOTS } from './design-kit.mjs';
-import { anointOptions, withAnoint, supportCompatible } from './analysis-candidates.mjs';
+import { anointOptions, withAnoint } from './analysis-candidates.mjs';
 import { sustainComponents, chooseNormGroup } from './corpus-norms.mjs';
 import { connectOne } from './tree-graph.mjs';
 import { metrics as coreMetrics } from './analysis-core.mjs';
@@ -19,7 +19,7 @@ const round = (v, d = 0) => (v == null || !Number.isFinite(v) ? null : Math.roun
 export const bestDps = r => r && !r.error ? damageOf(r.output ?? {}, null, r.minion_output).best_dps ?? 0 : 0;
 export const unmetAttrs = r => [...new Set((r?.engine_warnings ?? []).map(w => /do not meet the (Strength|Dexterity|Intelligence) requirement/i.exec(w)?.[1]).filter(Boolean))].map(a => a.slice(0, 3).toLowerCase());
 export const sustainOf = r => coreMetrics.mana_sustain.read(r?.output ?? {});
-export const cannotPay = r => { const o = r?.output ?? {}, pool = o.ManaCostPayablePool ?? o.ManaUnreserved; return pool != null && o.ManaCost != null && pool < o.ManaCost; };
+export const cannotPay = r => { const o = r?.output ?? {}, pool = o.ManaCostPayablePool ?? o.ManaUnreserved; return o.ManaUnreserved < 0 || (pool != null && o.ManaCost != null && pool < o.ManaCost); };
 
 // ---------- layer value ----------
 // value = % DPS + % EHP (+ % movement speed for flasks) of the variant over its alternative on the same resource.
@@ -228,8 +228,6 @@ export function repairManaFromCorpus({ ctx, file, row, request, t, gems, budget,
   const gemByName = (n, support) => [...gems.values()].find(x => x.name === n && x.is_support === support && x.pob_known);
   const variantsFor = () => {
     const out = [];
-    const main = finalChanges.skills.add_groups[0];
-    const types = new Set([...proto.gem.types, ...proto.gem.minion_types]);
     // Kit mana affixes of the family's main mana source; only the changed slots (rings, weapon) are replaced.
     const kitMana = [];
     if ((manaNorm?.uses_leech ?? 0) >= 0.3 && !proto.mana?.leech) kitMana.push(['leech', manaNorm.uses_leech]);
@@ -247,13 +245,9 @@ export function repairManaFromCorpus({ ctx, file, row, request, t, gems, budget,
     for (const x of comps.candidates) {
       const key = `${x.kind}:${x.key}`;
       if (applied.has(key)) continue;
-      if (x.kind === 'support') {
-        const s = gemByName(x.name, true);
-        if (!s || main.gems.some(g => g.name === x.name) || !supportCompatible(s, types, { fromGem: true }).ok) continue;
-        const gems2 = main.gems.length > 2 ? [...main.gems.slice(0, -1), gemSpec(s)] : [...main.gems, gemSpec(s)];
-        out.push({ key, lift: x.lift, check: x.name, label: `support ${x.name}${main.gems.length > 2 ? ` replaces ${main.gems.at(-1).name}` : ''}`,
-          c: { ...finalChanges, skills: { add_groups: [{ ...main, gems: gems2 }, ...finalChanges.skills.add_groups.slice(1)] } } });
-      } else if (x.kind === 'active') {
+      // Support selection belongs to damage search; sustain repair preserves its link.
+      if (x.kind === 'support') continue;
+      if (x.kind === 'active') {
         const g = gemByName(x.name, false);
         if (!g || finalChanges.skills.add_groups.some(gr => gr.gems.some(y => y.name === x.name))) continue;
         out.push({ key, lift: x.lift, label: `${x.name} as an extra group`, c: withGroup(finalChanges, { label: 'Sustain', slot: 'Helmet', gems: [gemSpec(g)] }) });

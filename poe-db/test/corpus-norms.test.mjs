@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { normsOf, matchesGroup, corpusNorms, backfillFoundations, chooseNormGroup } from '../scripts/corpus-norms.mjs';
+import { normsOf, matchesGroup, corpusNorms, backfillFoundations, chooseNormGroup, sustainComponents } from '../scripts/corpus-norms.mjs';
+import { repairManaFromCorpus } from '../scripts/design-layers.mjs';
 import { FOUNDATION_SCHEMA, foundationCheck } from '../scripts/build-foundation.mjs';
 
 const f = ({ primary = 'leech', leech = 100, sustain = 10, slack = 50, mast = 5, eld = 2, cl = 0, auto = 2, ks = [] } = {}) => ({ schema: FOUNDATION_SCHEMA,
@@ -67,4 +68,19 @@ test('corpus norms use quality-filtered cards, flag small groups and backfill mi
   r = corpusNorms({ cards: read() });
   assert.equal(r.missing_foundation, 0); assert.equal(r.norms.builds, 3);
   assert.equal(JSON.parse(fs.readFileSync(path.join(cards, 'd.json'))).identity.level, 90);
+});
+
+test('unknown sustain cannot teach a recovery component; repair preserves damage links', () => {
+  const card = (i, sustain, supports) => ({ signature: `repair${i}`, identity: { file: `repair${i}.xml`, level: 95 }, features: { ascendancy: 'Occultist' }, skills: { main: { name: 'Essence Drain', tags: ['spell'], supports } }, damage: { primary_form: 'skill_dot' }, foundation: f({ sustain, leech: 0 }) });
+  const unknown = [card(1, null, ['Inspiration']), card(2, null, ['Inspiration']), card(3, -10, [])];
+  const evidence = sustainComponents({ cards: unknown });
+  assert.equal(evidence.group.unknown, 2);
+  assert.equal(evidence.group.sustained, 0);
+  assert.deepEqual(evidence.candidates, []);
+  const cards = [card(1, 10, ['Inspiration']), card(2, 10, ['Inspiration']), card(3, -10, [])];
+  assert.ok(sustainComponents({ cards }).candidates.some(c => c.kind === 'support'));
+  const finalChanges = { skills: { add_groups: [{ gems: [{ name: 'Essence Drain' }, { name: 'Void Manipulation' }] }] } };
+  const state = { final: { output: { ManaRegenRecovery: 1, ManaPerSecondCost: 10 } }, finalChanges, proto: { gem: { types: ['Spell'], minion_types: [] } } };
+  const repaired = repairManaFromCorpus({ ctx: { batch: () => assert.fail('support-only recovery candidates must not be probed') }, row: { class: 'Witch' }, request: {}, t: { classes: [{ name: 'Witch' }] }, gems: new Map(), budget: { left: () => 10 }, state, cards });
+  assert.deepEqual(repaired.state.finalChanges, finalChanges);
 });

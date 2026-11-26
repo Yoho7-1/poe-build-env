@@ -68,6 +68,7 @@ test('resource payment and fluid depletion are distinct from continuous sustain'
   const eb = { ManaCost:117,ManaUnreserved:13,ManaCostPayablePool:356,ManaPerSecondCost:0,ManaRegen:31 };
   assert.equal(resourceModel(eb).mana.payment.affordable,true);
   assert.ok(!hardFilters({dps:1,mana_cost:117,mana_unreserved:13,mana_payable_pool:356,mana_sustain:31},{}).some(f=>f.code==='cannot_pay_cost'));
+  assert.ok(hardFilters({dps:1,mana_cost:38,mana_unreserved:-458,mana_payable_pool:1621,mana_sustain:30.5},{}).some(f=>f.code==='reservation_exceeds_mana'));
   const m = resourceModel({ManaCost:45,ManaUnreserved:32,ManaPerSecondCost:90,ManaRegen:100});
   assert.equal(m.mana.net,10);
   assert.equal(m.mana.payment.affordable,false);

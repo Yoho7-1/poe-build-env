@@ -484,7 +484,7 @@ function blueprintOf({ row, request, proto, sup, util, finalGroups, m }) {
 const unmetGemNames = r => [...new Set((r?.engine_warnings ?? []).map(w => /do not meet the (?:Strength|Dexterity|Intelligence) requirement of (.+?)\.?$/i.exec(w)?.[1]?.trim()).filter(Boolean))];
 const unmetAttrs = r => [...new Set((r?.engine_warnings ?? []).map(w => /do not meet the (Strength|Dexterity|Intelligence) requirement/i.exec(w)?.[1]).filter(Boolean))].map(a => a.slice(0, 3).toLowerCase());
 const sustainOf = r => coreMetrics.mana_sustain.read(r?.output ?? {});
-const cannotPay = r => { const o = r?.output ?? {}, pool = o.ManaCostPayablePool ?? o.ManaUnreserved; return pool != null && o.ManaCost != null && pool < o.ManaCost; };
+const cannotPay = r => { const o = r?.output ?? {}, pool = o.ManaCostPayablePool ?? o.ManaUnreserved; return o.ManaUnreserved < 0 || (pool != null && o.ManaCost != null && pool < o.ManaCost); };
 function repairPrototype({ file, row, request, t, gems, budget, concurrency, state, cards = null, ctx = null, manaBudget = null }) {
   let { final, finalChanges, proto, sup, util } = state;
   const steps = [];

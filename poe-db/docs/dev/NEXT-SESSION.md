@@ -4,7 +4,7 @@
 
 Пользователь: этот координационный чат только анализирует результаты, сохраняет планы и запускает новые рабочие сессии. Реализация — в отдельных сессиях, максимально крупными законченными пакетами. Последняя рабочая сессия завершена; новых не запущено. Следующий исполнитель — единственный integration owner.
 
-Прочитать AGENTS.md, выполнить bootstrap, затем этот файл и HANDOFF.local.md. План P1-P7 и K0-K4 — SYSTEM-ROADMAP.md; actual progress — SYSTEM-PROGRESS.md; подробности последних пакетов — progress/delivery-reliability.md, обучения — progress/contextual-learning.md, крафта — progress/s3-craft-routes.md. Историю чата и большие отчёты целиком не читать.
+Прочитать AGENTS.md, выполнить bootstrap, затем этот файл и HANDOFF.local.md. План — SYSTEM-ROADMAP.md (этапы E0–E7, редакция 26.11.2026; прежний P1-P7/K0-K4 — archive/SYSTEM-ROADMAP-20261126.md); actual progress — SYSTEM-PROGRESS.md; подробности последних пакетов — progress/delivery-reliability.md, обучения — progress/contextual-learning.md, крафта — progress/s3-craft-routes.md. Историю чата и большие отчёты целиком не читать.
 
 Последний implementation commit fc2403e; перед сохранением передачи git чистый. Предыдущие: ebd4699 (34), 9d0e154/b4fa8ab (33), 1e692a1 (32), 8ef90ce (31), f34c93e (30), 2508ee1 (29). Старые staged patches из backups не применять. Законченные commits в текущую ветку разрешены, push/PR/merge main нет.
 
@@ -30,16 +30,16 @@ Active b5b35fd34d122cc399252856 сохранён. Последний стары�
 
 29-30: typed knowledge indices/source links, Bench782/9handler families,42Harvest entries и resource costs, item-goal one-step Bench/Harvest probes, bounded route samples. Unknown unlock locations и swap Lifeforce identities не заполнены. Старые3.29provenance не превращать в verified3.30. Полной multi-step acquisition/search integration нет.
 
-## Следующий большой пакет — от этой точки
+## Следующая работа — по новому плану (SYSTEM-ROADMAP.md)
 
-1. Сначала исправить/проверить Sacrifice provider и source/config consistency на воспроизводимом35 request. Не включать buff условие без основания, не маскировать неизвестность pass. Проверить Flasks/uptime, сохранить unsupported automation отдельно. После корректировки заново получить честные метрики.
-2. Интегрировать автоматический bounded fresh replay конечного XML, full output, exact binding, diagnostics и calculation accounting/recovery. Не довольствоваться существующим SHA check или повтором missing-status диагностики.
-3. Доказать несколько действительно различных admissible scratch architectures и несколько actual refinements с существующей квотой. Минимальные work units рассчитать заранее, не1000calcs вслепую. Request policy едина scratch/local/scopes; unmet minima/unknown не pass. Не реализовывать повторно multi-architecture scaffolding.
-4. Автоматический причинный guide по реальному XML: skill/supports/scaling/resources/defence/слабости/uptime/сценарии/unknown/tradeoffs/следующие изменения. Полную campaign progression не выдумывать, omitted явно.
-5. Далее controlled equal-resource whole-construction comparison и P3/P4: route+ветви+socket+Jewel/Cluster+item как подсистема, ordinary vs joint варианты; знания крафта подключать через legality engine. До теста фиксировать гипотезу/условия, результат не cherry-pick. Occupied/nested Clusters/Bloodline остаются omitted до доказанного replay.
-6. Затем P5 на реальных task-specific evidence и P6 progression, P7 protocol/family splits заранее. Не обещать лучшие в мире билды по одному smoke. Сравнение скриншотов лишь гипотеза, не training truth или метрика красоты.
+Порядок изменён 26.11.2026: сначала измеритель качества сквозной выдачи, затем исправления, проверяемые им. Прежний список «следующего пакета» не потерян: Sacrifice/Flasks/fresh replay вошли в E2, несколько архитектур и совместные конструкции — в E4, причинный гайд — в E5, крафт — в E6, обучение — в E7.
 
-Сохранять прогресс после крупных частей, несколько commits за рабочий заход допустимы. В финале exact evidence, что completed/partial/omitted, actual budgets, git clean и automation restored. Не заканчивать после одного маленького scaffolding fix, если остальная работа доступна.
+1. **E0 (короткая сессия).** Получить у пользователя два решения: судьба поиска через poebuilds.cc и режим очереди обучения (автоматическая или только загрузка). Составить и замерить быстрый smoke; один раз замерить время полного `node --test`. Таблица opt-in функций без доказанной пользы: keep / disable / remove с проверкой использования.
+2. **E1.** Расширить `search-compare.mjs` до уровня `design workflow`: 8–10 нейтральных задач (переиспользовать 8 семейств S7, добавить DoT и trigger/mine/totem, бюджет null и малый, задачи с обязательным минимумом и с запретом механики), метрики сквозной выдачи, split validation/independent до первого прогона. Сначала замерить одну задачу, затем согласовать с пользователем бюджет и время прогона baseline.
+3. **E2** на baseline E1: Sacrifice provider, Flasks/uptime, аудит включаемых по умолчанию config-условий, автоматический fresh replay финального XML.
+4. **E3** идёт параллельно силами пользователя: игровые проверки механик `not_modelled`/`unparsed` с прогнозом до проверки.
+
+Каждый пакет поиска/выдачи до реализации записывает ожидаемый эффект на табло. Сохранять прогресс после крупных частей, несколько commits за заход допустимы. В финале — что completed/partial/omitted, фактические бюджеты, git clean и automation восстановлен.
 
 ## Ограничения
 

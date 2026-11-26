@@ -7,14 +7,14 @@
 | Файл | Назначение |
 |---|---|
 | [NEXT-SESSION.md](NEXT-SESSION.md) | Точка входа мастер-сессии: старт, состояние, план, тесты, правила параллельных сессий |
-| [SYSTEM-ROADMAP.md](SYSTEM-ROADMAP.md) | Целевой план этапов S0–S8 и критерии приёмки |
+| [SYSTEM-ROADMAP.md](SYSTEM-ROADMAP.md) | Действующий план E0–E7 (табло качества → достоверность → расширения) и критерии приёмки |
 | [SYSTEM-PROGRESS.md](SYSTEM-PROGRESS.md) | Фактическое состояние этапов и краткий список пакетов |
 | [LOCAL-PRICES.md](LOCAL-PRICES.md) | Форматы локальных цен, планов, quote-requests, acquisition |
 | [STABLE-TRAINING-20261125.md](STABLE-TRAINING-20261125.md), [TRAINING-ROADMAP.md](TRAINING-ROADMAP.md) | Учебный UI, очередь и цикл обучения модели |
 | [ENVIRONMENT.md](ENVIRONMENT.md) | Подробная карта модулей и данных (справочник, читать точечно) |
 | [RELEASING.md](RELEASING.md) | Выпуск снимка данных и PR |
 | [progress/](progress/) | Отчёты параллельных сессий (приложения к журналу) |
-| [archive/](archive/) | История: полный журнал пакетов 1–19, передача 24.11.2026 (WP0–WP11), старый план WP0–WP11 |
+| [archive/](archive/) | История: полный журнал пакетов 1–19, передача 24.11.2026 (WP0–WP11), старый план WP0–WP11, план S0–S8/P1–P7/K0–K4 (`SYSTEM-ROADMAP-20261126.md`) |
 
 ## Правила (кратко; полные — корневой AGENTS.md)
 

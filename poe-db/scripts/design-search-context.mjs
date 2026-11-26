@@ -1,13 +1,14 @@
 // Request-directed exploration proxies; encounter delivery gates remain authoritative.
 import {createHash} from 'node:crypto';
 export const xmlIdentity=xml=>createHash('sha256').update(xml).digest('hex');
-const keys={boss_dps:'dps',rare_dps:'dps',weakest_max_hit:'maxhit',ehp:'ehp',mana_sustain:'mana',life:'life'};
+const keys={boss_dps:'boss_dps',rare_dps:'rare_dps',weakest_max_hit:'maxhit',ehp:'ehp',mana_sustain:'mana',life:'life'};
 export function requestScore(request,state,start){
  const v=state.values,b=start.values;
  const priority=request.preferences?.priority??'boss_dps',key=priority==='cost'?'cost':keys[priority];
- const known=Number.isFinite(v[key]),base=Number.isFinite(b[key])?Math.max(1,Math.abs(b[key])):1;
+ const preferenceKey=['boss_dps','rare_dps'].includes(key)&&!Number.isFinite(v[key])?'dps':key;
+ const known=Number.isFinite(v[preferenceKey]),base=Number.isFinite(b[preferenceKey])?Math.max(1,Math.abs(b[preferenceKey])):1;
  // Bounded preference reward cannot outweigh a complete known requirement deficit.
- let score=known?Math.atan((priority==='cost'?-1:1)*(v[key]-(b[key]??0))/base)/Math.PI:-1;
+ let score=known?Math.atan((priority==='cost'?-1:1)*(v[preferenceKey]-(b[preferenceKey]??0))/base)/Math.PI:-1;
  for(const [name,min] of Object.entries(request.minimum_requirements??{})){
   if(min==null)continue;const value=v[keys[name]];
   // Unsupported encounter metrics remain unknown, never inferred as satisfied.

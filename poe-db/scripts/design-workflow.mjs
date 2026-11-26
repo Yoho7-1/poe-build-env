@@ -37,17 +37,18 @@ export function robustnessMatches(r,xml,state){
  return r?.xml_sha256===createHash('sha256').update(xml).digest('hex')&&r.baseline?.engine!=null&&r.baseline?.contract!=null&&JSON.stringify(r.baseline.engine)===JSON.stringify(state.versions?.engine)&&r.baseline.contract===state.versions?.contract&&r.baseline.scenario===state.scenario?.name&&JSON.stringify(r.baseline.config)===JSON.stringify(state.scenario?.config);
 }
 export function workflow(options){return withOperation(()=>workflowUnlocked(options));}
-function workflowUnlocked({request,out,generationCalcs=40,refinementCalcs=12,run,localPrices=null}){
+function workflowUnlocked({request,out,generationCalcs=40,refinementCalcs=12,run,localPrices=null,generationLimit=3,generationScreen=6,generationSeed='both'}){
+ if(!Number.isInteger(generationLimit)||generationLimit<1||generationLimit>3||!Number.isInteger(generationScreen)||generationScreen<generationLimit||generationScreen>24||!['none','both','only'].includes(generationSeed))throw Error('Invalid bounded generation selection');
  for(const n of [generationCalcs,refinementCalcs])if(!Number.isInteger(n)||n<4)throw Error('Workflow stage limits must be integers >= 4');
  if(request.robustness&&(!Number.isInteger(request.robustness.budget_calcs)||request.robustness.budget_calcs<3))throw Error('Workflow robustness budget_calcs must be an integer >= 3');
  const dir=path.resolve(out);if(fs.existsSync(path.join(dir,'report.json')))throw Error('Workflow output already exists; use a new directory');
  fs.mkdirSync(dir,{recursive:true});
- const report={analysis:'design_workflow',status:'running',request,stages:[],selected:null,prototype:null,certified:false};
+ const report={analysis:'design_workflow',status:'running',generation_selection:{limit:generationLimit,screen:generationScreen,seed:generationSeed},request,stages:[],selected:null,prototype:null,certified:false};
  const save=()=>atomicJson(path.join(dir,'report.json'),report);
  atomicJson(path.join(dir,'request.json'),request);save();
  const stage=(name,req,cap)=>{
   const entry={name,status:'running',budget_calcs:cap};report.stages.push(entry);save();
-  try{const r=run({request:{...req,robustness:undefined},out:path.join(dir,name),budgetCalcs:cap,localPrices,lab:false,limit:3,screen:6});if(!r||!['done','partial'].includes(r.status)||!Array.isArray(r.prototypes))throw Error('Stage returned a missing or invalid report');entry.calculations=r.calculations??null;entry.status=r.status;entry.reason=r.reason??null;entry.report=path.relative(projectRoot,path.join(dir,name,'report.json'));save();return r;}
+  try{const r=run({request:{...req,robustness:undefined},out:path.join(dir,name),budgetCalcs:cap,localPrices,lab:false,limit:generationLimit,screen:generationScreen,seed:generationSeed});if(!r||!['done','partial'].includes(r.status)||!Array.isArray(r.prototypes))throw Error('Stage returned a missing or invalid report');entry.calculations=r.calculations??null;entry.status=r.status;entry.reason=r.reason??null;entry.report=path.relative(projectRoot,path.join(dir,name,'report.json'));save();return r;}
   catch(e){entry.status='failed';entry.error={name:e.name,message:e.message,code:e.code??null};
    const durable=path.join(dir,name,'report.json');
    if(fs.existsSync(durable)){try{const r=readJson(durable);if(Array.isArray(r.prototypes)){entry.report=path.relative(projectRoot,durable);entry.recovered=true;entry.calculations=r.calculations??null;save();return {...r,status:'partial'};}}catch{}}

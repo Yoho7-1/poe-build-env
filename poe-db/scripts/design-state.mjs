@@ -120,7 +120,7 @@ export function verifyStateExport({state,expectedRun,scenario,xml=state.xml,runn
  const original=buildState({xml:state.xml,scenario:state.scenario,versions:state.versions});
  if(original.key!==state.key)throw Error('State key does not match export XML/context');
  if(state.scenario.name!==scenario)throw Error('Export scenario does not match state');
- const replay=runner({input:state.xml,scenario});
+ const replay=runner({input:state.xml,scenario,full:true});
  const differences=replayDifferences(expectedRun,replay);
  if(replay.input_sha256!==createHash('sha256').update(decodeBuild(state.xml).xml).digest('hex'))differences.push('replay_input_sha256');
  const next=calculatedState({xml:state.xml,run:replay,scenario,accepted:state.validation?.valid===true});

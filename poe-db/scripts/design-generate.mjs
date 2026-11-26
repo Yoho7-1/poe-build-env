@@ -1,3 +1,5 @@
+import {requestScore} from './design-search-context.mjs';
+import {valuesOf} from './design-optimize.mjs';
 import {workflow} from './design-workflow.mjs';
 import {deliveryGate} from './build-feasibility.mjs';
 import {identityHash} from './delivered-identity.mjs';
@@ -883,7 +885,7 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
     for (const x of protos) {
       if (x.error) { screened.push({ ...x.r, screen_dps: null, screen_error: x.error }); continue; }
       const r = res.get?.(x.p.changes);
-      screened.push({ ...x.r, screen_dps: r ? round(bestDps(r)) : null, screen_quality:r&&!r.error?Math.log10(1+bestDps(r))+0.5*Math.log10(1+(r.output?.TotalEHP??0)):-Infinity,screen_error: r?.error ?? (r ? null : 'not_run_budget'), screen_warnings: (r?.engine_warnings ?? []).filter(w => /do not meet|disabled/i.test(w)) });
+      screened.push({ ...x.r, screen_dps: r ? round(bestDps(r)) : null, screen_quality:r&&!r.error?requestScore(request,{values:{...valuesOf(r.output,r.minion_output),life:r.output?.Life??null,...Object.fromEntries(['FireResist','FireResistMax','ColdResist','ColdResistMax','LightningResist','LightningResistMax'].map(k=>[k,r.output?.[k]??null]))}},{values:{}}):-Infinity,screen_error: r?.error ?? (r ? null : 'not_run_budget'), screen_warnings: (r?.engine_warnings ?? []).filter(w => /do not meet|disabled/i.test(w)) });
     }
     return screened;
     };
@@ -893,7 +895,7 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
   const bestTrees=new Map();for(const r of screened.filter(r=>r.screen_dps>0))if(!bestTrees.has(r.id)||(r.screen_quality??-Infinity)>(bestTrees.get(r.id).screen_quality??-Infinity))bestTrees.set(r.id,r);
   const viable = [...bestTrees.values()];
   // Final selection: diversity first, then screen DPS within the pre-engine score order.
-  const ranked = viable.map(r => ({ ...r, score: r.score + Math.log10(1 + r.screen_dps) / 2 }));
+  const ranked = viable.map(r => ({ ...r, score: (r.screen_quality??-Infinity) + Math.atan(r.score)/100 }));
   // Balanced across requested ascendancies (round robin), diversity key inside each.
   const perAsc = request.classes.map(c => B.diversify(ranked.filter(r => r.ascendancy === c.ascendancy), limit, key));
   const chosen = [];
@@ -1101,10 +1103,10 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
   }
 
   const report = {
-    game: 'poe1', patch: '3.30', learning_model: modelProvenance(), analysis: 'design_generate', run: runId, dir: path.relative(projectRoot, dir), request,
+    game: 'poe1', patch: '3.30', status:'done', learning_model: modelProvenance(), analysis: 'design_generate', run: runId, dir: path.relative(projectRoot, dir), request,
     stages: { candidates: cand.rows.length, theme_filter: themeFilter, screened: screened.length, viable: viable.length, architectures: results.length, passed: passed.length },
     excluded_skills: cand.excluded,
-    screen: screened.map(r => ({ id: r.id, skill: r.skill, ascendancy: r.ascendancy, form: r.form, damage: r.damage_types, score: r.score, themes_met: r.themes_met.map(x => `${x.theme}:${x.by}`), screen_dps: r.screen_dps, error: r.screen_error ?? undefined, warnings: r.screen_warnings?.length ? r.screen_warnings : undefined })),
+    screen: screened.map(r => ({ id: r.id, skill: r.skill, ascendancy: r.ascendancy, form: r.form, damage: r.damage_types, score: r.score, themes_met: r.themes_met.map(x => `${x.theme}:${x.by}`), screen_dps: r.screen_dps, exploration_score:r.screen_quality, exploration_dps_scope:'generic preference proxy; encounter constraints unknown', error: r.screen_error ?? undefined, warnings: r.screen_warnings?.length ? r.screen_warnings : undefined })),
     prototypes: results.map(r => r.status === 'passed' || r.status === 'rejected' ? {
       id: r.id, status: r.status, failures: r.failures, joint_search:r.joint_search,skill: r.blueprint.damage_chain.source.skill, ascendancy: r.blueprint.ascendancy, form: r.blueprint.damage_chain.form, damage: r.blueprint.damage_chain.damage_types,
       origin: r.seed ? 'corpus_seed' : 'scratch', novelty: r.novelty ?? null, seed: r.seed ? { file: r.seed.file, main_skill: r.seed.main_skill, score: r.seed.score, reasons: r.seed.reasons, source: r.seed.source } : undefined,
@@ -1252,7 +1254,7 @@ export function verifyExample({ id, limit = 6, screen = 24, budgetCalcs = 200, c
 // ---------- CLI ----------
 export function designCommand(rest) {
   const [op = 'help', ...args] = rest;
-  if(op==='workflow'){const {options}=flags(args,['request','out','generation-calcs','refinement-calcs'],[]);if(!options.request||!options.out)throw Error('design workflow requires --request and --out');const request=B.validateRequest(readJson(path.resolve(options.request)));B.assertSupportedCriteria(request);const result=workflow({request,out:options.out,generationCalcs:Number(options['generation-calcs']??40),refinementCalcs:Number(options['refinement-calcs']??12),localPrices:request.local_prices?importLocalQuotes(request.local_prices):null,run:generate});return {status:result.status,selected:result.selected,prototype:result.prototype,certified:result.certified,stages:result.stages,report:path.join(options.out,'report.json'),guide:result.prototype?path.join(options.out,'guide-RU.md'):null};}
+  if(op==='workflow'){const {options}=flags(args,['request','out','generation-calcs','refinement-calcs','generation-limit','generation-screen','generation-seed'],[]);if(!options.request||!options.out)throw Error('design workflow requires --request and --out');const request=B.validateRequest(readJson(path.resolve(options.request)));B.assertSupportedCriteria(request);const result=workflow({request,out:options.out,generationCalcs:Number(options['generation-calcs']??40),refinementCalcs:Number(options['refinement-calcs']??12),localPrices:request.local_prices?importLocalQuotes(request.local_prices):null,generationLimit:Number(options['generation-limit']??3),generationScreen:Number(options['generation-screen']??6),generationSeed:options['generation-seed']??'both',run:generate});return {status:result.status,selected:result.selected,prototype:result.prototype,certified:result.certified,stages:result.stages,report:path.join(options.out,'report.json'),guide:result.prototype?path.join(options.out,'guide-RU.md'):null};}
   if (op === 'job') return jobCommand(args, (stage, job, out) => stage === 'candidates' ? (() => { if(job.request.local_base_xml)return {total:1,top:[{source:'local_base_xml'}],excluded:[]};const c=candidates(job.request); return {total:c.rows.length,top:c.rows.slice(0,job.limits.screen),excluded:c.excluded}; })() : (() => {
     const report=generate({request:job.request,budgetCalcs:job.limits.budget_calcs,limit:job.limits.limit,screen:job.limits.screen,out,lab:false,checkpoint:{stopped:()=>fs.existsSync(path.join(out,'..','stop')),stopFile:path.join(out,'..','stop'),wallTimeMs:job.limits.wall_time_ms??null}});
     for(const row of report.prototypes??[])if(row.xml){
@@ -1307,7 +1309,7 @@ export function designCommand(rest) {
 }
 
 export const designHelp = {
- 'design workflow --request file --out new-dir [--generation-calcs 40] [--refinement-calcs 12]': 'Bounded generation, exact-state prototype handoff, refinement, quote requests and RU guide; unknown prices never certify delivery',
+ 'design workflow --request file --out new-dir [--generation-calcs 40] [--refinement-calcs 12] [--generation-limit 1..3] [--generation-screen 1..24] [--generation-seed none|both|only]': 'Bounded generation, exact-state prototype handoff, refinement, quote requests and RU guide; unknown prices never certify delivery',
   'design job create --request file [--budget-calcs 100] [--limit 1] [--screen 4]': 'Durable request with ID, generation checkpoints and optional --wall-time-ms at work-unit boundaries',
   'design job run|resume|status|stop|retry|result <id>': 'Resume completed work; stop at next unit boundary; retry clears stop/error, interrupted units remain omitted',
   'design search <xml> [--budget-calcs 64] [--width 4] [--rounds 4] [--mode beam|greedy] [--out dir] [--max-chaos N]':'Bounded whole-build PoB beam search: connected tree routes, masteries, support/item/jewel/cluster/flask/aura moves, compatible packages, Pareto candidates and flask-off validation; max-chaos omits paid edits without a complete price ledger',

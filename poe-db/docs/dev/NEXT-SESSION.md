@@ -1,5 +1,9 @@
 # Точка входа мастер-сессии — 26.11.2026, после пакетов 24–26
 
+## Current priority after Package35 — 26.11.2026
+
+Bounded scratch workflow now runs (package35-scratch-fixed: generation148/refinement10). Missing scratch status fixed; fresh no-cache full replay valid. Next: resolve Sacrifice provider/config and flask uptime unknown, demonstrate distinct scratch architectures with several refinements, integrate automatic fresh replay and causal guide; then equal-resource whole-construction. See progress/delivery-reliability.md Package35. Old priority below is historical where superseded.
+
 ## Текущий приоритет пользователя — 26.11.2026
 
 После пакета34 (ebd4699) следующий большой пакет: единая scratch/local request semantics и реальный request -> scratch prototypes -> bounded multi-architecture refinement -> fresh exact XML replay -> factual guide/quote requests. Workflow уже поддерживает до3 admissible архитектур (cap24 для3x8); local request-aware beam/trajectories, XML-bound robustness и unknown scope accounting уже реализованы. Не делать их повторно. Real local evidence package34-search/workflow есть; совместный Jewel+Amulet ухудшил метрики, tree-route triple/equal-resource benefit пока не доказаны. Подробности progress/delivery-reliability.md. Следом равноресурсные whole-construction controls и acquisition knowledge integration. Active model unchanged, обучение и consumed contextual31 split не трогать. Исторические указания ниже читать с учётом этого приоритета; актуальные этапы P1-P7 в SYSTEM-ROADMAP.

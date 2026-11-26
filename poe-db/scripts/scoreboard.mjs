@@ -18,7 +18,10 @@ const digest = v => createHash('sha256').update(JSON.stringify(v)).digest('hex')
 export const SCOREBOARD_SCHEMA = 'poe-scoreboard/1';
 
 // Per-task workflow limits. Changing them changes policy_sha256: runs with different policies are not comparable.
-export const DEFAULT_POLICY = Object.freeze({ generation_calcs: 40, refinement_calcs: 16, robustness_calcs: 6, generation_limit: 3, generation_screen: 6, generation_seed: 'both' });
+// 26.11.2026 probe: 40 generation calcs left corpus seeds unevaluated (share below the 9-calc seed minimum) and the scratch
+// prototype failed requirements; package 35 used 160. refinement 24 = up to three verified architectures x 8.
+// robustness 30: a complete check of a probe prototype used 26 (6 stopped after the boss/rare scenarios).
+export const DEFAULT_POLICY = Object.freeze({ generation_calcs: 160, refinement_calcs: 24, robustness_calcs: 30, generation_limit: 3, generation_screen: 6, generation_seed: 'both' });
 
 const base = (ascendancy, skill, extra = {}) => ({ schema: 'poe-design-request/1', classes: [{ ascendancy }], skill, themes: [], avoid_themes: [], level: 95, map_tier: 16,
   assumptions: ['Neutral scoreboard task; no personal profile; stated criteria are test conditions, not user preferences'], ...extra });
@@ -56,8 +59,10 @@ function criteria(request, report, gems) {
   for (const [k, min] of Object.entries(request.minimum_requirements ?? {})) if (min != null) add(`minimum:${k}`, Number.isFinite(m[k]) ? m[k] >= min : null, { value: m[k] ?? null, minimum: min });
   if (request.mandatory?.mana_sustained) add('mandatory:mana_sustained', Number.isFinite(m.mana_sustain) ? m.mana_sustain >= 0 : null, m.mana_sustain ?? null);
   if (request.mandatory?.resistances_capped) { const r = m.resists; const v = r ? ['fire', 'cold', 'lightning'].map(k => r[k]) : null; add('mandatory:resistances_capped', v?.every(Number.isFinite) ? v.every(x => x >= 75) : null, r ?? null); }
+  // Robustness judges only stated minimums/mandatory criteria; without them it reports no_request_criteria (not applicable).
+  const stated = Object.values(request.minimum_requirements ?? {}).some(v => v != null) || Object.values(request.mandatory ?? {}).some(v => v != null);
   const rb = report?.robustness;
-  add('scenarios', rb?.status === 'done' && ['pass', 'fail'].includes(rb.overall) ? rb.overall === 'pass' : null, rb ? { status: rb.status, overall: rb.overall ?? null } : null);
+  if (stated) add('scenarios', rb?.status === 'done' && ['pass', 'fail'].includes(rb.overall) ? rb.overall === 'pass' : null, rb ? { status: rb.status, overall: rb.overall ?? null } : null);
   return out;
 }
 
@@ -158,7 +163,7 @@ export function scoreboardCommand(args) {
 }
 export const scoreboardHelp = {
   'scoreboard tasks': 'Frozen neutral end-to-end tasks (validation/independent tiers) and the default per-task workflow policy',
-  'scoreboard run --out <dir> [--tasks id,id] [--generation-calcs 40] [--refinement-calcs 16] [--robustness-calcs 6]': 'Run design workflow on every task and score delivery (valid replay, request fit, metrics, unknowns, calculations, time); resumable on the same code version; long CPU run under the operation lock, only with user consent',
+  'scoreboard run --out <dir> [--tasks id,id] [--generation-calcs 160] [--refinement-calcs 24] [--robustness-calcs 30]': 'Run design workflow on every task and score delivery (valid replay, request fit, metrics, unknowns, calculations, time); resumable on the same code version; long CPU run under the operation lock, only with user consent',
   'scoreboard show <dir>': 'Compact scorecard of a stored run',
   'scoreboard compare <baseline dir> <candidate dir>': 'Verdict between two stored runs of the same task set and policy (any regression blocks; improvement needs independent tasks)'
 };

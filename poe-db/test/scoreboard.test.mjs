@@ -27,6 +27,9 @@ test('scoreboard: request fit checks minimums, mandatory criteria and scenarios;
   const avoided = SCOREBOARD_TASKS.find(t => t.id === 'champion-open-skill');
   const r = scoreTask(avoided, { ...report(good), request: avoided.request, build: { ascendancy: 'Champion', main_gems: [{ name: 'Holy Flame Totem' }] } }, '.', { gems });
   assert.equal(r.criteria.find(c => c.name === 'avoid_themes').status, 'fail');
+  const plain = SCOREBOARD_TASKS.find(t => t.id === 'slayer-cyclone');
+  const noCriteria = scoreTask(plain, { ...report(good, { robustness: { status: 'partial', overall: 'not_checked' } }), request: plain.request, build: { ascendancy: 'Slayer', main_gems: [{ name: 'Cyclone' }] } }, '.', { gems });
+  assert.equal(noCriteria.criteria.some(c => c.name === 'scenarios'), false); assert.equal(noCriteria.constraints.request_fit, true);
   const none = scoreTask(task, null, '.', { gems, error: 'boom' });
   assert.equal(none.status, 'no_prototype'); assert.equal(none.constraints.request_fit, null);
 });
@@ -42,5 +45,5 @@ test('scoreboard: comparison of two stored runs reuses tier rules and blocks reg
   assert.equal(compareScoreboards(a, worse).verdict, 'regression');
   assert.throws(() => compareScoreboards(a, { ...better, policy_sha256: 'other' }), /policies/);
   assert.equal(a.summary.valid, SCOREBOARD_TASKS.length);
-  assert.equal(DEFAULT_POLICY.generation_calcs + DEFAULT_POLICY.refinement_calcs + DEFAULT_POLICY.robustness_calcs, 62);
+  assert.equal(DEFAULT_POLICY.generation_calcs + DEFAULT_POLICY.refinement_calcs + DEFAULT_POLICY.robustness_calcs, 214);
 });

@@ -434,6 +434,8 @@ function blueprintOf({ row, request, proto, sup, util, finalGroups, m }) {
 //  1. attributes PoB reports as unmet -> the kit jewellery takes those attribute suffixes;
 //  2. flask-free mana deficit (profile constraint) -> best aura that makes mana sustained (probed), else drop
 //     the last-chosen (smallest probe gain) supports, at most two.
+// Gems named in PoB attribute requirement warnings ("You do not meet the Strength requirement of Anger").
+const unmetGemNames = r => [...new Set((r?.engine_warnings ?? []).map(w => /do not meet the (?:Strength|Dexterity|Intelligence) requirement of (.+?)\.?$/i.exec(w)?.[1]?.trim()).filter(Boolean))];
 const unmetAttrs = r => [...new Set((r?.engine_warnings ?? []).map(w => /do not meet the (Strength|Dexterity|Intelligence) requirement/i.exec(w)?.[1]).filter(Boolean))].map(a => a.slice(0, 3).toLowerCase());
 const sustainOf = r => coreMetrics.mana_sustain.read(r?.output ?? {});
 const cannotPay = r => { const o = r?.output ?? {}; return o.ManaUnreserved != null && o.ManaCost != null && o.ManaUnreserved < o.ManaCost; };
@@ -504,6 +506,19 @@ function repairPrototype({ file, row, request, t, gems, budget, concurrency, sta
       const r3 = run1(c3);
       steps.push({ step: 'attribute_tree', need: still, resolved: !unmetAttrs(r3).length, dps_after: round(bestDps(r3)) });
       finalChanges = c3; final = r3; proto.tree = p3.tree;
+    }
+    // Third step (common practice, user statement 26.11.2026): utility gems outside the main group (movement,
+    // optional defence, auras) are left under-levelled to meet attribute requirements. Main-group gems keep their level.
+    const blocked = unmetGemNames(final);
+    for (const name of blocked) {
+      const at = (finalChanges.skills?.add_groups ?? []).flatMap((g, gi) => gi === 0 ? [] : g.gems.map((x, xi) => ({ gi, xi, x }))).find(o => o.x.name === name);
+      if (!at) continue;
+      for (const level of [16, 12, 8, 4, 1].filter(l => l < (at.x.level ?? 20))) {
+        if (budget.left() <= 0) break;
+        const groups = finalChanges.skills.add_groups.map((g, gi) => gi !== at.gi ? g : { ...g, gems: g.gems.map((x, xi) => xi === at.xi ? { ...x, level } : x) });
+        const c4 = { ...finalChanges, skills: { ...finalChanges.skills, add_groups: groups } }, r4 = run1(c4);
+        if (!unmetGemNames(r4).includes(name)) { steps.push({ step: 'underlevel_utility_gem', gem: name, level, resolved: !unmetAttrs(r4).length, dps_after: round(bestDps(r4)) }); finalChanges = c4; final = r4; break; }
+      }
     }
   }
   // WP11: a deficit that survives every repair round is an explicit condition of the prototype, not only a norm warning.

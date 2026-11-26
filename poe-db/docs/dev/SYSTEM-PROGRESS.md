@@ -142,3 +142,7 @@ H-019: восемь локальных native XML, 16 пересчётов impor
 ## 26.11.2026 — architecture/comparison contract checkpoint
 
 Implemented strict comparison eligibility and multi-axis card strength CLI (protocol frozen before tuning), cross-family seed rejection and explicit same-family revalidation metadata, resource assessment distinguishing affordability/continuous stress/unknown upkeep. Details and remaining scope: progress/architecture-comparison-contract.md. This is a foundation, not completion of roadmap package 1 or S3 acceptance; existing resource gates retained, no scoreboard/gain claim. Next: complete paid-event/provider extraction and delivery/guide gates; exact replay lineage before reference percentiles.
+
+## 26.11.2026 — S1g integration checkpoint
+
+2052782: bounded whole-link support probes, no applied-only filler, same-main Pantheon/distance preservation, resource assessment in state/guide. Full suite 501/501. Единственный scoreboard 1/10 valid, 0 certified: regression против S1f 6/10, S1e 7/10, S1d 8/10. Пользовательская приёмка не достигнута; повторов нет. Scope/selection sensitivity и shortlist budget — следующие blockers, не очередной mana repair. Подробности: progress/s1g-scoreboard-prediction.md.

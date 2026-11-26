@@ -33,6 +33,8 @@ function acquisitionOf(text,slot){
  for(const w of a.warnings)if(['not_in_base_pool','mod_above_item_level','too_many_prefixes','too_many_suffixes','ambiguous_mod_grouping','merged_lines_possible'].includes(w.code))reasons.push(w.code+(w.mod?':'+w.mod:''));
  if(a.item.influences.length)reasons.push('influenced_base');
  for(const f of ['Corrupted','Fractured Item','Synthesised Item','Mirrored'])if(a.item.flags.includes(f))reasons.push('flag:'+f);
+ // 3.29: non-unique synthesised items cannot be obtained (Harvest synthesise removed; audit #30).
+ if(a.item.flags.includes('Synthesised Item')&&a.item.rarity!=='unique')reasons.push('synthesised_unobtainable_3_29');
  // A line without the {crafted} marker matched to a bench/master-only mod (EinharMaster*, JunMaster*, ...)
  // outside the base pool is not a natural affix: the marker or the grouping is wrong, so the side/group
  // counts built on it are unknown, not a structural failure.

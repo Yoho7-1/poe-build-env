@@ -361,6 +361,9 @@ function probeSupports({ file, base, g, request, gems, budget, concurrency, link
     .filter(p => p.applied).map(p => ({ ...p, gain_pct: b0 > 0 ? round((p.dps / b0 - 1) * 100, 1) : null })).sort((a, b) => b.dps - a.dps);
   const chosen = [];
   for (const p of probes) { if (chosen.length >= links - 1) break; if (p.dps > b0 && !p.vetoed) chosen.push(p.name); }
+  // An endgame main skill keeps its links full (>= 5 supports, docs/BUILDING.md): the next best applied supports fill
+  // the remaining links even without a DPS gain of their own.
+  for (const p of probes) { if (chosen.length >= links - 1) break; if (!p.vetoed && !chosen.includes(p.name)) chosen.push(p.name); }
   return { base_dps: round(b0), chosen, probes: probes.slice(0, 12), excluded, candidates: pool.length, truncated: res.truncated };
 }
 
@@ -503,20 +506,19 @@ function repairPrototype({ file, row, request, t, gems, budget, concurrency, sta
 }
 
 // Flask-free mana deficit fallback (after the corpus repair, again after the attribute kit and after the kit layers):
-// at most 4 rounds; probe a mana aura in either aura slot (Clarity first); if none makes mana sustained, probe removing
-// each support and keep the best variant (most DPS among sustained, else best balance), then try again.
+// probe a mana aura in either aura slot (Clarity first). Supports of the main skill are never removed for mana (user,
+// 26.11.2026: an endgame main skill keeps at least 5 supports; docs/BUILDING.md); a support swapped for a mana-saving
+// one is the corpus repair's move (design-layers repairManaFromCorpus), not this one.
 // The share is everything but 8 calculations, and never less than 8 while they are left (fix2: a share of left-8 gave
 // the fallback 0 calculations whenever 8 or fewer were left, so the deficit stayed a condition).
-// auras:false (seeds): only the support drop; an extra aura group would need sockets the author's items may not have.
-function manaFallback({ file, gems, budget, concurrency, state, steps, after = null, auras: withAuras = true }) {
+function manaFallback({ file, gems, budget, concurrency, state, steps, after = null }) {
   let { final, finalChanges, sup, util } = state;
   if (!(sustainOf(final) < 0) || budget.left() <= 0) return { final, finalChanges };
   const manaFallbackBudget = budget.sub(Math.max(Math.min(8, budget.left()), budget.left() - 8));
-  // An aura the build already runs (e.g. Clarity from the corpus repair) is not probed again: the share goes to the support drop.
+  // An aura the build already runs (e.g. Clarity from the corpus repair) is not probed again.
   const has = new Set(finalChanges.skills.add_groups.flatMap(g => g.gems.map(x => x.name)));
-  const auras = !withAuras ? [] : utilityPools(gems).auras.filter(a => !has.has(a.name)).sort((a, b) => (b.name === 'Clarity') - (a.name === 'Clarity'));
-  let main = finalChanges.skills.add_groups[0];
-  for (let round_ = 0; round_ < 4 && sustainOf(final) < 0 && manaFallbackBudget.left() > 0; round_++) {
+  const auras = utilityPools(gems).auras.filter(a => !has.has(a.name)).sort((a, b) => (b.name === 'Clarity') - (a.name === 'Clarity'));
+  if (sustainOf(final) < 0 && auras.length && manaFallbackBudget.left() > 0) {
     const before = round(sustainOf(final), 1);
     const cands = ['Aura 2', 'Aura'].flatMap(label => { const others = finalChanges.skills.add_groups.filter(g => g.label !== label);
       return auras.map(a => ({ a, slot: label, c: { ...finalChanges, skills: { ...finalChanges.skills, add_groups: [...others, { label, slot: label === 'Aura' ? 'Gloves' : 'Boots', gems: [gemSpec(a)] }] } } })); });
@@ -527,18 +529,7 @@ function manaFallback({ file, gems, budget, concurrency, state, steps, after = n
       const replaced = best.slot === 'Aura' ? util.offence?.name : util.defence?.name;
       steps.push({ step: 'mana_aura', ...(after ? { after } : {}), aura: best.a.name, slot: best.slot, replaced: replaced ?? null, sustain_before: before, sustain_after: round(sustainOf(final), 1) });
       if (best.slot === 'Aura') util.offence = { name: best.a.name, gain_pct: null, purpose: 'mana sustain repair' }; else util.defence = { name: best.a.name, gain_pct: null, purpose: 'mana sustain repair' };
-      break;
     }
-    if (main.gems.length <= 2 || manaFallbackBudget.left() <= 0) break;
-    const variants = main.gems.slice(1).map((gem, i) => ({ removed: gem.name, main: { ...main, gems: main.gems.filter((_, j) => j !== i + 1) } }))
-      .map(v => ({ ...v, c: { ...finalChanges, skills: { ...finalChanges.skills, add_groups: [v.main, ...finalChanges.skills.add_groups.slice(1)] } } }));
-    const rr = batch(file, variants.map(v => v.c), manaFallbackBudget, concurrency);
-    const rows = variants.map(v => ({ ...v, r: rr.get?.(v.c) })).filter(v => v.r && !v.r.error);
-    if (!rows.length) break;
-    const ok = rows.filter(v => sustainOf(v.r) >= 0).sort((p, q) => bestDps(q.r) - bestDps(p.r));
-    const pick = ok[0] ?? rows.sort((p, q) => sustainOf(q.r) - sustainOf(p.r))[0];
-    main = pick.main; finalChanges = pick.c; final = pick.r;
-    steps.push({ step: 'drop_support', ...(after ? { after } : {}), removed: pick.removed, sustain_after: round(sustainOf(final), 1), dps_after: round(bestDps(final)) });
   }
   sup.chosen = finalChanges.skills.add_groups[0].gems.slice(1).map(x => x.name);
   return { final, finalChanges };
@@ -665,7 +656,7 @@ function evaluateArchitecture({ dir, row, request, t, gems, budget, concurrency,
   } else repairs.conditions = (repairs.conditions ?? []).filter(x => x.code !== 'mana_deficit_unresolved');
   const finalGroups = finalChanges.skills.add_groups.map(gr => typedGroup(gr, gems));
   proto.supportState=sup;proto.corpusCards=cards;
-  const done = finishPrototype({ id: row.id, dir, file, final, finalChanges, request, row, budget:tailBudget, concurrency, proto, finalGroups, layers });
+  const done = finishPrototype({ id: row.id, dir, file, final, finalChanges, request, row, budget:tailBudget, concurrency, proto, finalGroups, layers, links });
   const blueprint = blueprintOf({ row, request, proto, sup, util, finalGroups, m: done.metrics });
   return { ...done, blueprint, layers, prior_context: pctx, cluster_parts: clusterParts(proto.cluster?.chosen, clusterText), tree: { search_strategy:proto.tree.strategy,main_notables: proto.tree.main_picks.map(p => p.name), ascendancy: proto.tree.ascendancy_picks.map(p => p.name), unspent: proto.tree.unspent, enablers: proto.tree.enablers, forced: proto.tree.forced ?? [],
       cluster: proto.cluster?.chosen ? `${proto.cluster.chosen.size} ${proto.cluster.chosen.name} in socket ${proto.cluster.chosen.socket}: ${proto.cluster.chosen.notables.map(n => n.name).join(', ')}${proto.cluster.chosen.nested ? `; ${proto.cluster.chosen.nested.size} ${proto.cluster.chosen.nested.name} in inner socket ${proto.cluster.chosen.inner_socket}: ${proto.cluster.chosen.nested.notables.map(n => n.name).join(', ')}` : ''}` : null,
@@ -698,7 +689,7 @@ export function reconcileFoundation(check, layers = []) {
 
 const typedGroup = (gr, gems) => ({ ...gr, gems: gr.gems.map(x => { const k = [...gems.values()].find(y => y.name === x.name); return { ...x, types: k && !k.is_support ? k.types : null, role: /Curse/i.test(gr.label ?? '') ? 'enabler_auto' : null }; }) });
 // Shared tail: save the prototype XML, encounters, hard filters, WP9 mechanic rules, WP5b foundation check.
-function finishPrototype({ id, dir, file, final, finalChanges, request, row, budget, concurrency, proto, finalGroups, authorItems = false, layers = [] }) {
+function finishPrototype({ id, dir, file, final, finalChanges, request, row, budget, concurrency, proto, finalGroups, authorItems = false, layers = [], links = 6 }) {
   // F10: the class socket table judges scratch kits only; a seed's author sockets are checked physically (feasibility).
   const socketFailures=socketGroupIssues(finalGroups,{physical:!!authorItems}),items=new Map(readBuild(file).slots??[]);
   for(const item of finalChanges.replace_items??[])items.set(item.slot,item.text);
@@ -741,6 +732,10 @@ function finishPrototype({ id, dir, file, final, finalChanges, request, row, bud
   const m = summarise(final, boss, rare, proto.gem, finalGroups, { authorItems });
   let failures = B.hardFilters(m, request);
   failures.push(...socketFailures);
+  // Endgame main skill: at least min(5, links - 1) supports (user rule 26.11.2026, docs/BUILDING.md).
+  { const need = Math.min(5, links - 1), main = finalGroups.find(g => g.main) ?? finalGroups[0], gemDb = loadGems();
+    const n = (main?.gems ?? []).filter(x => [...gemDb.values()].some(y => y.name === x.name && y.is_support)).length;
+    if (main && n < need) failures.push({ code: 'main_skill_supports_below_minimum', detail: `${n} supports on the main skill, ${need} required (${links}L)` }); }
   if(!exported.valid)failures.push({code:'export_not_verified',detail:JSON.stringify({differences:exported.differences,failures:exported.state.validation.failures})});
   // Author items of a corpus seed: summarise counts only lines the author's build did not have (S1 A, delta); the author's
   // own lines are reported apart (author_unparsed_item_mods, PoB numbers a lower bound), not a generator kit error.
@@ -752,7 +747,7 @@ function finishPrototype({ id, dir, file, final, finalChanges, request, row, bud
   } catch (e) { mechanics = { error: e.message.slice(0, 300) }; }
   if(failures.length&&refinementFallback&&budget.left()>=3){
     finalGroups.splice(0,finalGroups.length,...refinementFallback.groups);
-    const rollback=finishPrototype({id,dir,file,final:refinementFallback.final,finalChanges,request:{...request,joint_search:false},row,budget,concurrency,proto,finalGroups,authorItems,layers});
+    const rollback=finishPrototype({id,dir,file,final:refinementFallback.final,finalChanges,request:{...request,joint_search:false},row,budget,concurrency,proto,finalGroups,authorItems,layers,links});
     return {...rollback,joint_search:{...joint,rolled_back:true,failed_checks:failures}};
   }
   if(refinementFallback&&!failures.length){
@@ -873,14 +868,10 @@ function evaluateSeeded({ dir, row, request, gems, budget, concurrency, links, s
     final = runPob({ input: fs.readFileSync(file), scenario: 'sustained', changes: finalChanges }); budget.take(1);
   }
   if (dropped.length) seedRepairs.push({ code: 'seed_reservation_drop', dropped, mana_unreserved: final.output?.ManaUnreserved ?? null, mana_cost: final.output?.ManaCost ?? null, still_short: manaShort(final) });
-  // Mana deficit at the assumed use rate (fix2: hiero seed -91/s, saboteur seed -18.8/s): drop the costliest supports.
-  { const ms = [];
-    ({ final, finalChanges } = manaFallback({ file, gems, budget, concurrency, state: { final, finalChanges, sup, util: {} }, steps: ms, auras: false }));
-    // Only the main group changes; add_groups may hold just the main group while the author's groups stay in the XML.
-    if (ms.length) { groups = [finalChanges.skills.add_groups[0], ...groups.slice(1)]; seedRepairs.push(...ms.map(({ step, ...x }) => ({ code: 'seed_mana_' + step, ...x }))); } }
+  // A seed's mana deficit is not repaired by removing supports (docs/BUILDING.md): it stays a rejection or condition.
   const finalGroups = groups.map(gr => typedGroup(gr, gems));
   const proto = { gem: g,supportState:sup };
-  const done = finishPrototype({ id, dir, file, final, finalChanges, request, row, budget:tailBudget, concurrency, proto, finalGroups, authorItems: authorRun.unparsed_item_modifiers ?? true });
+  const done = finishPrototype({ id, dir, file, final, finalChanges, request, row, budget:tailBudget, concurrency, proto, finalGroups, authorItems: authorRun.unparsed_item_modifiers ?? true, links: seedLinks });
   // Buttons of a seeded build: PoB's own active-skill flags (BuildCard rule), since the author's groups carry triggers,
   // item-granted skills and utility gems the generator's type rule cannot see.
   try {

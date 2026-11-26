@@ -262,7 +262,7 @@ export function measuredGroup(file, group) {
 }
 
 // ---------- generators ----------
-export function generateSupportCandidates({ file, group = null, replace = 'auto', quality = 20, excludeAwakened = false, search = null, limit = null } = {}) {
+export function generateSupportCandidates({ file, group = null, replace = 'auto', quality = 20, excludeAwakened = true, search = null, limit = null } = {}) {
   const build = readBuild(file);
   const g = build.groups[(group ?? build.main_socket_group) - 1];
   if (!g) throw new Error(`Socket group ${group ?? build.main_socket_group} not found (active skill set has ${build.groups.length})`);
@@ -524,11 +524,11 @@ export function autoUpgradeOptions(file, options) {
   return { file: path.resolve(file), kind: options.auto ?? options.kind, slot: options.slot ?? null, group: intOpt(options.group, 'group', 1, 100), replace: options.replace ?? 'auto',
     metric: options.metric ?? 'dps', top: intOpt(options.top, 'top', 1, 500) ?? 20, concurrency: intOpt(options.concurrency, 'concurrency', 1, 16) ?? defaultConcurrency,
     scenario: options.scenario ?? 'sustained', base: options.changes ? readJson(path.resolve(options.changes)) : {}, search: options.search ?? null,
-    limit: intOpt(options.limit, 'limit', 1, 2000), quality: intOpt(options.quality, 'quality', 0, 23) ?? 20, excludeAwakened: !!options['exclude-awakened'], budget: parseBudget(options.budget) };
+    limit: intOpt(options.limit, 'limit', 1, 2000), quality: intOpt(options.quality, 'quality', 0, 23) ?? 20, excludeAwakened: !options['include-awakened'], budget: parseBudget(options.budget) };
 }
 
 export function candidatesCommand(rest) {
-  const { positional, options } = flags(rest, ['kind', 'slot', 'group', 'replace', 'search', 'limit', 'out', 'metric', 'top', 'concurrency', 'scenario', 'changes', 'quality', 'budget'], ['plan', 'exclude-awakened']);
+  const { positional, options } = flags(rest, ['kind', 'slot', 'group', 'replace', 'search', 'limit', 'out', 'metric', 'top', 'concurrency', 'scenario', 'changes', 'quality', 'budget'], ['plan', 'include-awakened']);
   const file = positional[0];
   if (!file) throw new Error('Build file required: analyze candidates <xml> --kind supports|uniques|anoints [--slot Helmet] [--plan]');
   if (!options.kind) throw new Error('--kind supports|uniques|anoints required');

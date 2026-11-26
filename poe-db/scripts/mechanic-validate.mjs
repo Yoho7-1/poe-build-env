@@ -21,9 +21,10 @@ import { DEFAULT_USE_RATE } from './analysis-core.mjs';
 
 // Curse gems of 3.30 (hexes and marks). Marks are curses but cannot be supported by Blasphemy (hex-only aura curse).
 export const hexes = ['Frostbite', 'Flammability', 'Conductivity', 'Vulnerability', 'Despair', 'Elemental Weakness', 'Enfeeble', 'Temporal Chains', 'Punishment'];
-export const marks = ["Assassin's Mark", "Poacher's Mark", "Warlord's Mark", "Sniper's Mark"];
+export const marks = ["Assassin's Mark", "Poacher's Mark", "Warlord's Mark", "Sniper's Mark", "Alchemist's Mark"];
 const curseAppliers = ['Blasphemy', 'Hextouch', 'Curse On Hit', 'Bane', 'Impending Doom'];
-const corpseSkills = ['Detonate Dead', 'Volatile Dead', 'Corpse Pact', 'Cremation', 'Unearth', 'Desecrate', 'Dark Pact', 'Bodyswap'];
+// 3.29: Dark Pact is Dark Bargain (audit #16).
+const corpseSkills = ['Detonate Dead', 'Volatile Dead', 'Cremation', 'Unearth', 'Desecrate', 'Dark Bargain', 'Bodyswap'];
 const corpseMakers = ['Desecrate', 'Unearth', 'Cremation'];
 // Gems/supports that generate power charges in a common way; tree and item sources are not listed (rule says unknown).
 const powerChargeGems = /of Power|Assassin's Mark|Power Charge On Critical|Charged Traps|Kinetic Instability|Inspiration/i;

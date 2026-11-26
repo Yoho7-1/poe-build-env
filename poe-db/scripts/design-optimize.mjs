@@ -252,7 +252,7 @@ function itemSteps(st, o) {
 // ---------- driver ----------
 export const phaseNames = ['tree', 'supports', 'items'];
 export function optimizeBuild({ file, scenario = 'sustained', metric = 'balanced', rounds = 3, keep = 0.97, radius = 4, maxSwaps = 3, phases = phaseNames, group = null, slots = null,
-  maxChaos = null, limit = 40, excludeAwakened = false, minGain = 0.5, concurrency = defaultConcurrency, out = null, record = false, ledger = defaultLedger() }) {
+  maxChaos = null, limit = 40, excludeAwakened = true, minGain = 0.5, concurrency = defaultConcurrency, out = null, record = false, ledger = defaultLedger() }) {
   for (const p of phases) if (!phaseNames.includes(p)) throw new Error(`Unknown phase ${p}; use ${phaseNames.join(',')}`);
   const o = { scenario, metric, keep, radius, maxSwaps, group, slots, maxChaos, spentChaos:0, limit, excludeAwakened, minGain, concurrency };
   const started = Date.now();
@@ -338,13 +338,13 @@ export function replayOptimization(id, { out = null, ledger = defaultLedger() } 
 
 const listOpt = v => v == null ? null : String(v).split(',').map(s => s.trim()).filter(Boolean);
 export function optimizeCommand(args) {
-  const { positional, options } = flags(args, ['metric', 'rounds', 'keep', 'radius', 'out', 'scenario', 'concurrency', 'phases', 'max-swaps', 'group', 'slots', 'max-chaos', 'limit', 'min-gain', 'replay'], ['record', 'exclude-awakened']);
+  const { positional, options } = flags(args, ['metric', 'rounds', 'keep', 'radius', 'out', 'scenario', 'concurrency', 'phases', 'max-swaps', 'group', 'slots', 'max-chaos', 'limit', 'min-gain', 'replay'], ['record', 'include-awakened']);
   if (options.replay) return replayOptimization(options.replay, { out: options.out ?? null });
   if (positional[0] !== 'optimize' || !positional[1]) throw new Error(`Use ${Object.keys(optimizeHelp)[0]}`);
   const num = (k, d) => options[k] == null ? d : Number(options[k]);
   return optimizeBuild({ file: path.resolve(positional[1]), metric: options.metric ?? 'balanced', rounds: num('rounds', 3), keep: num('keep', 0.97), radius: num('radius', 4), maxSwaps: num('max-swaps', 3),
     phases: listOpt(options.phases) ?? phaseNames, group: num('group', null), slots: listOpt(options.slots), maxChaos: num('max-chaos', null), limit: num('limit', 40), minGain: num('min-gain', 0.5),
-    excludeAwakened: !!options['exclude-awakened'], scenario: options.scenario ?? 'sustained', concurrency: num('concurrency', defaultConcurrency), out: options.out ?? null, record: !!options.record });
+    excludeAwakened: !options['include-awakened'], scenario: options.scenario ?? 'sustained', concurrency: num('concurrency', defaultConcurrency), out: options.out ?? null, record: !!options.record });
 }
 export const optimizeHelp = {
   'design optimize <xml> [--phases tree,supports,items] [--rounds 3] [--metric balanced|dps|ehp] [--keep 0.97] [--radius 4] [--max-swaps 3] [--group N] [--max-chaos N] [--slots a,b] [--limit 40] [--exclude-awakened] [--out new.xml] [--record]':

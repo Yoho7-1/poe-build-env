@@ -83,7 +83,8 @@ test('support generation for the Fireball fixture is type-filtered and file-vali
   assert.equal(gen.target.mode, 'add');
   assert.ok(gen.active_skill.types.includes('Spell'));
   const names = gen.candidates.map(c => c.generated.support);
-  for (const n of ['Spell Echo', 'Controlled Destruction', 'Awakened Spell Echo']) assert.ok(names.includes(n), n);
+  for (const n of ['Spell Echo', 'Controlled Destruction']) assert.ok(names.includes(n), n);
+  assert.ok(!names.includes('Awakened Spell Echo'), 'Awakened supports are excluded by default since 3.28');
   for (const n of ['Melee Physical Damage', 'Multistrike', 'Minion Damage']) assert.ok(!names.includes(n), n);
   assert.ok(gen.excluded.some(e => e.name === 'Melee Physical Damage' && e.reason === 'required_type_missing'));
   validateCandidateFile({ candidates: gen.candidates });

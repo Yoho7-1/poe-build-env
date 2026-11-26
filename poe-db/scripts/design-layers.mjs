@@ -211,6 +211,8 @@ export function probePriorKeystones({ ctx, file, row, request, t, gems, budget, 
   return { state: { final, finalChanges }, layers };
 }
 
+const manaSourceRank = v => { const t = (v.key + ' ' + v.label).toLowerCase();
+  return /leech/.test(t) ? 0 : /cost|efficien|inspiration/.test(t) ? 1 : /eldritch battery/.test(t) ? 2 : /regen|clarity/.test(t) ? 4 : 3; };
 export function repairManaFromCorpus({ ctx, file, row, request, t, gems, budget, state, cards = null, rounds = 3 }) {
   const { batch, prototypeChanges, gemSpec, withGroup } = ctx;
   let { final, finalChanges, proto } = state;
@@ -280,7 +282,9 @@ export function repairManaFromCorpus({ ctx, file, row, request, t, gems, budget,
         out.push({ key, lift: x.lift, label: `mastery ${x.mastery}: ${x.text} (tree regrown to reach it)`, c: g.c, after: () => { proto.force = [...(proto.force ?? []), best.y.id]; proto.tree = g.p.tree; } });
       }
     }
-    return out.sort((a, b) => b.lift - a.lift || a.key.localeCompare(b.key));
+    // Order (user, 26.11.2026, docs/BUILDING.md): leech, then mana cost reduction, Eldritch Battery, regeneration last;
+    // corpus lift orders inside a class. A probe still decides; regen stays a candidate (sometimes it is the right one).
+    return out.sort((a, b) => manaSourceRank(a) - manaSourceRank(b) || b.lift - a.lift || a.key.localeCompare(b.key));
   };
   let roundsRun = 0;
   for (let i = 0; i < rounds && (sustainOf(final) ?? 0) < 0 && budget.left() > 0; i++) {

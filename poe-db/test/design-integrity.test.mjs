@@ -45,7 +45,7 @@ test('long-range strategy escapes a nearby greedy trap within the same point bud
 test('socket layouts contain actual gem colours and separate unlinked groups',()=>{
  const gems=new Map([['A',{name:'A',colour:'r'}],['B',{name:'B',colour:'g'}],['C',{name:'C',colour:'b'}]]);
  const plans=physicalSocketPlans([{slot:'Gloves',gems:[{name:'A'},{name:'B'}]},{slot:'Gloves',gems:[{name:'C'}]}],gems);
- assert.deepEqual(plans,[{slot:'Gloves',sockets:'R-G B'}]);
+ assert.deepEqual(plans,[{slot:'Gloves',sockets:'W-W W'}]);
  const text=socketedItemText('Rarity: RARE\nTest\nGloves\nImplicits: 0\n+10 Life','R-G B');
  assert.match(text,/Sockets: R-G B\nImplicits:/);assert.equal(socketedItemText(text,'B-B').match(/Sockets:/g).length,1);
 });

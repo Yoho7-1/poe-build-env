@@ -87,7 +87,7 @@ export function kitPlan({ attr, family, form, needAttrs = [], manaRegen = false,
   const dot = form === 'damage_over_time';
   const spec = [
     ['Helmet', form === 'minion' ? 'Bone Helmet' : armour.Helmet, ['life', 'res_fire', 'res_cold', ...na, ...(form === 'minion' ? ['minion_gem'] : [])]],
-    ['Body Armour', armour['Body Armour'], ['life', 'res_fire', 'res_lightning', ...na], 'B-B-B-B-B-B'],
+    ['Body Armour', armour['Body Armour'], ['life', 'res_fire', 'res_lightning', ...na], 'W-W-W-W-W-W'],
     ['Gloves', armour.Gloves, ['life', 'res_cold', 'res_lightning', ...na]],
     ['Boots', armour.Boots, ['life', 'movement', 'res_fire', 'res_cold', ...na]],
     ['Belt', 'Leather Belt', ['life', 'res_cold', 'res_lightning']],

@@ -16,14 +16,17 @@ export function packAuraGroups(groups,gems){
 // "Sockets:" lines, judged by physical-sockets.mjs (physicalSocketCheck): pass {physical:true} there.
 export function socketGroupIssues(groups,{physical=false}={}){
  const counts=new Map(),issues=[];
- const caps={'Body Armour':6,Helmet:4,Gloves:4,Boots:4,'Weapon 1':6,'Weapon 2':6,'Ring 1':1,'Ring 2':1};
+ // Weapon 2 is a shield or one-handed weapon in the kit: 3 sockets (audit #5); Weapon 1 may be two-handed (6).
+ const caps={'Body Armour':6,Helmet:4,Gloves:4,Boots:4,'Weapon 1':6,'Weapon 2':3,'Ring 1':1,'Ring 2':1};
  for(const g of groups){if(g.enabled===false)continue;if(!g.slot){if(g.main)issues.push({code:'unassigned_main_sockets',detail:'Main skill group has no physical item slot'});continue;}const n=(g.gems??[]).length;counts.set(g.slot,(counts.get(g.slot)??0)+n);if((g.gems??[]).filter(x=>x.name==='Enlighten').length>1)issues.push({code:'duplicate_enlighten',detail:`${g.label??g.slot}: multiple Enlighten gems in one linked group`});}
  if(!physical)for(const [slot,n] of counts)if(caps[slot]!=null&&n>caps[slot])issues.push({code:'socket_capacity',detail:`${slot}: ${n} gems exceed ${caps[slot]} sockets`});
  return issues;
 }
 export function physicalSocketPlans(groups,gems){
  const byName=new Map([...gems.values()].map(g=>[g.name,g])),slots=new Map();
- for(const group of groups){if(group.enabled===false||!group.slot)continue;const colours=(group.gems??[]).map(g=>(byName.get(g.name)?.colour??'w').toUpperCase());if(!slots.has(group.slot))slots.set(group.slot,[]);slots.get(group.slot).push(colours.join('-'));}
+ for(const group of groups){if(group.enabled===false||!group.slot)continue;// Generated items get white sockets: since 3.29 colour does not restrict gems, but a matching R/G/B socket gives +10%
+  // quality in PoB, and colouring every socket to its gem would be free quality the kit price does not pay (audit #2).
+  const colours=(group.gems??[]).map(()=>'W');if(!slots.has(group.slot))slots.set(group.slot,[]);slots.get(group.slot).push(colours.join('-'));}
  return [...slots].map(([slot,links])=>({slot,sockets:links.join(' ')}));
 }
 export function socketedItemText(text,sockets){

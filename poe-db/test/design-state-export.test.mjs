@@ -67,7 +67,7 @@ test('evidence checks: no evidence stays unknown, wrong scenario and unparsed ki
  const {dbRoot}=await import('../scripts/workspace.mjs');const xml=fs.readFileSync(path.join(dbRoot,'fixtures/fireball-control.xml'),'utf8');
  const context={name:'sustained',definition:{config:{a:true}},config:null};
  const none=evidenceChecks({xml,run:{scenario:'sustained'},scenario:'sustained',context});
- assert.equal(none.engine.status,'unknown');assert.equal(none.configuration,undefined);assert.equal(none.resources,undefined);assert.equal(none.items,undefined);
+ assert.equal(none.engine.status,'unknown');assert.equal(none.configuration,undefined);assert.equal(none.resources.status,'unknown');assert.equal(none.resources.assessment.gameplay_sustain,'unknown');assert.equal(none.resources.assessment.continuous.mana.affordable,null);assert.equal(none.items,undefined);
  const bad=evidenceChecks({xml,run:{scenario:'burst',config:{a:false},unparsed_item_modifiers:[{slot:'Amulet',line:'x'},{slot:'Flask 2',line:'Used when Charges reach full'}]},scenario:'sustained',context});
  assert.equal(bad.scenarios.status,'fail');assert.deepEqual(bad.configuration.mismatch,['a']);assert.equal(bad.items.unparsed,1);
  assert.equal(bad.masteries.status,'pass');

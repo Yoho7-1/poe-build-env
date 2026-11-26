@@ -3,7 +3,7 @@ import {inspectFeasibility,feasibilityFailures,REQUIRED_DELIVERY_CHECKS} from '.
 import {createHash} from 'node:crypto';
 import {inspectBuild,runPob,scenarios,decodeBuild} from './pob.mjs';
 import {validatePrototype,specFromInspect} from './mechanic-validate.mjs';
-import {metrics as coreMetrics} from './analysis-core.mjs';
+import {metrics as coreMetrics,resourceModel,resourceAssessment} from './analysis-core.mjs';
 import {loadTree,treeSpecFields} from './tree-graph.mjs';
 import {readBuild} from './analysis-candidates.mjs';
 // Unparsed lines that count against a kit; flask automation enchants are modelled by the slot's active flag.
@@ -49,8 +49,10 @@ export function evidenceChecks({xml,run,scenario,context,authorItems=false}){
  const want=context.definition?.config??null;
  if(want&&run.config){const mismatch=Object.entries(want).filter(([k,v])=>run.config[k]!==v&&!(v===false&&run.config[k]==null)).map(([k])=>k);c.configuration={status:mismatch.length?'fail':'pass',checked:Object.keys(want).length,mismatch};}
  if(Array.isArray(run.unparsed_item_modifiers)){const {ours,author}=splitUnparsed(run.unparsed_item_modifiers,authorItems);c.items={status:ours.length?'fail':'pass',unparsed:ours.length,...(author.length?{author_unparsed:author.length,basis:'author item lines not modelled by PoB; numbers are a lower bound'}:{})};}
+ const assessment=resourceAssessment(resourceModel(run.output??{}));
+ c.resources={status:"unknown",assessment};
  const o=run.output??{},sustain=coreMetrics.mana_sustain.read(o),payable=o.ManaCostPayablePool??o.ManaUnreserved;
- if(Number.isFinite(payable)&&Number.isFinite(o.ManaCost)&&Number.isFinite(sustain))c.resources={status:payable>=o.ManaCost&&sustain>=0?'pass':'fail',mana_unreserved:o.ManaUnreserved,mana_payable_pool:payable,mana_cost:o.ManaCost,mana_sustain:Math.round(sustain*10)/10,basis:'sustained mana without flask-only recovery claims'};
+ if(Number.isFinite(payable)&&Number.isFinite(o.ManaCost)&&Number.isFinite(sustain))c.resources={assessment,status:payable>=o.ManaCost&&sustain>=0?'pass':'fail',mana_unreserved:o.ManaUnreserved,mana_payable_pool:payable,mana_cost:o.ManaCost,mana_sustain:Math.round(sustain*10)/10,basis:'sustained mana without flask-only recovery claims'};
  try{const b=readBuild(null,xml),t=loadTree(),bad=[];
   // Cluster jewels socketed on cluster-generated nodes (ids >= 65536) are nested; their reproduction is not established.
   const nested=[...b.jewels].filter(([node,text])=>node>=65536&&/Cluster Jewel/i.test(text??'')).map(([node])=>node);

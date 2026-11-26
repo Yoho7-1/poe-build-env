@@ -114,9 +114,10 @@ export function prototypeGuide(report,state){
   '- Масштабирование урона: главный вклад дают supports выше и дерево/предметы из XML; разложение DPS по источникам в state не сохранено — unknown.','');
  // Resources
  const rc=state?.checks?.resources,R=f=>m[f]==null&&rc?.[f]!=null?guideRef(rc[f],"checks.resources."+f):M(f);
- push('## Ресурсы','','- Частота использования, принятая моделью, /s: '+M('resource_use_rate')+' (min(частота PoB, допущение практики)).',
+ push('## Ресурсы','','- Частота использования, принятая моделью, /s: '+M('resource_use_rate')+' (по умолчанию continuous PoB; меньшая частота требует evidence).',
   '- Mana: cost '+R('mana_cost')+', unreserved '+R('mana_unreserved')+'.','- Баланс маны при принятой частоте, /s: '+R('mana_sustain')+'; при непрерывном использовании на скорости PoB: '+M('mana_sustain_continuous')+'.',
   '- Восстановление жизни минус life cost, /s: '+M('life_cost_sustain')+' (unknown также у навыков без life cost).',
+  '- Upkeep/gameplay sustain: '+guideValue(rc?.assessment?.upkeep?.status)+' / '+guideValue(rc?.assessment?.gameplay_sustain)+'. Utility/upstream costs: not_modelled.',
   '- Проверка `checks.resources`: '+guideValue(rc?.status)+(rc?.basis?' — '+rc.basis:'')+'.',
   '- Leech и on hit PoB считает по одной цели; в картах при нескольких целях восстановление выше (до потолка leech), но это не моделируется. Мана-флаконы не засчитаны.','');
  for(const f of ['mana_sustain','mana_sustain_continuous','life_cost_sustain'])if(typeof m[f]==='number'&&m[f]<0)next.push('Устранить отрицательный баланс ресурса: '+M(f)+' (дешевле навык, больше регенерации/leech или меньше частота).');

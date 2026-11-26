@@ -353,7 +353,9 @@ function probeSupports({ file, base, g, request, gems, budget, concurrency, link
   const { pool, capped } = capSupports(all.pool, g, cap, {main_skill:g.name,ascendancy:request.ascendancy??null});
   if (capped) excluded.capped_low_tag_overlap = capped;
   const mk = s => ({ ...base, skills: { ...base.skills, add_groups: base.skills.add_groups.map((gr, i) => i === 0 ? { ...gr, gems: [...gr.gems, gemSpec(s)] } : gr) } });
-  const res = batch(file, [base, ...pool.map(mk)], budget, concurrency);
+  // Reserve bounded verification from this existing quota, never add an unbounded probe phase.
+  const verificationReserve = Math.min(links, Math.floor(budget.left()/3));
+  const res = batch(file, [base, ...pool.map(mk)], budget.sub(budget.left()-verificationReserve), concurrency);
   if (!res.get) return { chosen: [], probes: [], excluded, truncated: res.truncated };
   const b0 = bestDps(res.get(base));
   // E2: a support whose PoB gain ignores a cost the rules can judge (Sacrifice life) is vetoed, with the reason kept.
@@ -361,10 +363,13 @@ function probeSupports({ file, base, g, request, gems, budget, concurrency, link
     .filter(p => p.applied).map(p => ({ ...p, gain_pct: b0 > 0 ? round((p.dps / b0 - 1) * 100, 1) : null })).sort((a, b) => b.dps - a.dps);
   const chosen = [];
   for (const p of probes) { if (chosen.length >= links - 1) break; if (p.dps > b0 && !p.vetoed) chosen.push(p.name); }
-  // An endgame main skill keeps its links full (>= 5 supports, docs/BUILDING.md): the next best applied supports fill
-  // the remaining links even without a DPS gain of their own.
-  for (const p of probes) { if (chosen.length >= links - 1) break; if (!p.vetoed && !chosen.includes(p.name)) chosen.push(p.name); }
-  return { base_dps: round(b0), chosen, probes: probes.slice(0, 12), excluded, candidates: pool.length, truncated: res.truncated };
+  const combination = names => ({...base,skills:{...base.skills,add_groups:base.skills.add_groups.map((gr,i)=>i===0?{...gr,gems:[...gr.gems,...names.map(n=>gemSpec([...gems.values()].find(x=>x.name===n&&x.is_support)))]}:gr)}});
+  const whole=combination(chosen), removals=chosen.map(n=>combination(chosen.filter(x=>x!==n)));
+  const verification=batch(file,[whole,...removals],budget,concurrency);
+  const wholeRun=verification.get?.(whole), wholeDps=bestDps(wholeRun);
+  const marginals=chosen.map((name,i)=>{const r=verification.get?.(removals[i]);return {name,status:!r||r.error||!wholeRun||wholeRun.error?'unknown':wholeDps>bestDps(r)?'positive':'nonpositive',without_dps:r&&!r.error?bestDps(r):null,whole_dps:wholeRun&&!wholeRun.error?wholeDps:null};});
+  // Unknown utility is not evidence to pad required strong links.
+  return { base_dps: round(b0), chosen, marginal_verification: marginals, usefulness_policy: 'positive isolated gain plus bounded whole-link removals; utility unknown', unresolved_utility: probes.filter(p => !p.vetoed && p.dps <= b0).map(p => ({name:p.name,status:'unknown',reason:'no positive selected-scope damage; utility and activation not established'})), probes: probes.slice(0, 12), excluded, candidates: pool.length, truncated: res.truncated };
 }
 
 function utilityPools(gems) {
@@ -738,6 +743,7 @@ function finishPrototype({ id, dir, file, final, finalChanges, request, row, bud
   { const need = Math.min(5, links - 1), main = finalGroups.find(g => g.main) ?? finalGroups[0], gemDb = loadGems();
     const n = (main?.gems ?? []).filter(x => [...gemDb.values()].some(y => y.name === x.name && y.is_support)).length;
     if (main && n < need) failures.push({ code: 'main_skill_supports_below_minimum', detail: `${n} supports on the main skill, ${need} required (${links}L)` }); }
+  if(proto.supportState?.marginal_verification?.some(x=>x.status!=='positive'))failures.push({code:'main_support_usefulness_unverified',detail:'A selected support lacks positive whole-link marginal evidence; utility/conditions remain unknown'});
   if(!exported.valid)failures.push({code:'export_not_verified',detail:JSON.stringify({differences:exported.differences,failures:exported.state.validation.failures})});
   // Author items of a corpus seed: summarise counts only lines the author's build did not have (S1 A, delta); the author's
   // own lines are reported apart (author_unparsed_item_mods, PoB numbers a lower bound), not a generator kit error.
@@ -812,7 +818,7 @@ function evaluateSeeded({ dir, row, request, gems, budget, concurrency, links, s
   const authorRun = runPob({ input: fs.readFileSync(file), scenario: 'sustained', full: true });
   const author = authorRun.config ?? {};
   budget.take(1);
-  const nc = neutralConfig(author, defaults, Object.keys(scenarios.sustained.config), pobConfigVars());
+  const nc = neutralConfig(author, defaults, Object.keys(scenarios.sustained.config), pobConfigVars(), { sameAction: grp.gems.some(x => x.name === g.name) });
   const config = {...nc.config,customMods:''};
   let base = { config,selection:{character_level:request.level}, skills: { remove_groups: [idx], add_groups: [{ label: 'Main', slot: grp.slot ?? 'Body Armour', main: true, gems: [gemSpec(g)] }] } };
   const supBudget = budget.sub(budget.left() - SEED_TAIL_CALCS);

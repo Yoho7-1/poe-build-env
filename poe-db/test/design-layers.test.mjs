@@ -112,3 +112,9 @@ test('layer records default to pob_probe and keep an explicit decided_by', () =>
   assert.equal(layerRecord('anoint', false, null, 'no anoint', 'no option', { decided_by: 'no_option' }).decided_by, 'no_option');
   assert.ok(DECIDED_BY.includes('budget'));
 });
+
+test('same-action config preserves defence/distance but never combat uptime',()=>{
+ const r=neutralConfig({pantheonMajorGod:'Lunaris',pantheonMinorGod:'Shakari',meleeDistance:10,usePowerCharges:true},{pantheonMajorGod:'None',pantheonMinorGod:'None',meleeDistance:0},[],null,{sameAction:true});
+ assert.equal(r.config.meleeDistance,10);assert.equal(r.config.pantheonMajorGod,'Lunaris');assert.equal(r.config.pantheonMinorGod,'Shakari');assert.equal(r.config.usePowerCharges,false);assert.equal(r.fields.filter(x=>x.policy==='preserve').length,3);assert.deepEqual(r.reset,['usePowerCharges']);
+ const changed=neutralConfig({meleeDistance:10},{meleeDistance:0},[],null,{sameAction:false});assert.equal(changed.config.meleeDistance,0);
+});

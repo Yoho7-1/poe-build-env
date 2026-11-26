@@ -730,6 +730,14 @@ export function reconcileFoundation(check, layers = []) {
 }
 
 const typedGroup = (gr, gems) => ({ ...gr, gems: gr.gems.map(x => { const k = [...gems.values()].find(y => y.name === x.name); return { ...x, types: k && !k.is_support ? k.types : null, role: /Curse/i.test(gr.label ?? '') ? 'enabler_auto' : null }; }) });
+// Narrow bounded repair: compare both alternatives, never remove the main action or item skills.
+export function curseRepairVariants(build, gems, limit) {
+  if (limit !== 1) return [];
+  const catalog = new Map([...gems.values()].filter(g => !g.is_support && g.types?.includes('AppliesCurse')).map(g => [g.name,g]));
+  const curses = build.groups.filter(g => g.enabled).flatMap(group => group.gems.filter(g => g.enabled && catalog.has(g.name)).map(gem => ({group,gem})));
+  if (curses.length !== 2 || new Set(curses.map(x=>x.gem.name)).size !== 2 || curses.some(x=>x.group.source || x.group.index === build.main_socket_group)) return [];
+  return curses.map(({group,gem}) => ({removed:gem.name,changes:{skills:{groups:[group.gems.length === 1 ? {group:group.index,enabled:false} : {group:group.index,remove_gems:[gem.index]}]}}}));
+}
 // Shared tail: save the prototype XML, encounters, hard filters, WP9 mechanic rules, WP5b foundation check.
 function finishPrototype({ id, dir, file, final, finalChanges, request, row, budget, concurrency, proto, finalGroups, authorItems = false, layers = [], links = 6 }) {
   // F10: the class socket table judges scratch kits only; a seed's author sockets are checked physically (feasibility).
@@ -754,6 +762,20 @@ function finishPrototype({ id, dir, file, final, finalChanges, request, row, bud
   fs.mkdirSync(path.dirname(xml), { recursive: true });
   if (fs.existsSync(xml)) fs.rmSync(xml);
   final=runPob({ input: fs.readFileSync(file), scenario: 'sustained', changes: finalChanges, saveXml: xml }); budget.take(1);
+  let curseRepair=null;
+  if(authorItems && budget.left()>=5){
+    const original=fs.readFileSync(xml,'utf8'),variants=curseRepairVariants(readBuild(xml),loadGems(),final.output?.EnemyCurseLimit);
+    const attempts=[];
+    for(const [i,v] of variants.entries()){
+      const target=path.join(dir,'repairs',`${id}-curse-${i}.xml`);fs.mkdirSync(path.dirname(target),{recursive:true});
+      if(fs.existsSync(target))fs.rmSync(target);
+      const run=runPob({input:original,scenario:'sustained',changes:v.changes,saveXml:target});budget.take(1);
+      attempts.push({...v,run,target});
+    }
+    const pick=attempts.filter(v=>!v.run.error&&!cannotPay(v.run)&&sustainOf(v.run)>=0&&bestDps(v.run)>0&&!unmetAttrs(v.run).length).sort((a,b)=>bestDps(b.run)-bestDps(a.run))[0];
+    if(pick){fs.copyFileSync(pick.target,xml);final=pick.run;const now=readBuild(xml);finalGroups.splice(0,finalGroups.length,...now.groups.filter(g=>g.enabled&&!g.source).map(g=>typedGroup({...g,main:g.index===now.main_socket_group,gems:g.gems.filter(x=>x.enabled)},loadGems())));}
+    if(attempts.length)curseRepair={removed:pick?.removed??null,attempts:attempts.map(v=>({removed:v.removed,calculation_id:v.run.calculation_id,damage:bestDps(v.run),mana:sustainOf(v.run)})),basis:'exact XML alternatives; external curse providers not assumed'};
+  }
   let joint=null,refinementFallback=null;
   // Joint search is on by default since the S7 equal-limit comparison of 25.11.2026 (improved, no regressions); request.joint_search:false or --no-joint-search turns it off.
   if(request.joint_search!==false&&budget.left()>=15){
@@ -816,7 +838,7 @@ function finishPrototype({ id, dir, file, final, finalChanges, request, row, bud
   let foundation = null;
   try { const fr = foundationReport({ file: xml, ascendancy: row.ascendancy ?? null }); foundation = { ...reconcileFoundation(fr.check, layers), norm_group: fr.norm_group, profile: fr.foundation }; }
   catch (e) { foundation = { error: e.message.slice(0, 300) }; }
-  return { id, status: failures.length ? 'rejected' : 'passed', failures, metrics: m, final_support_evidence:finalSupportEvidence,joint_search:joint,xml: path.relative(projectRoot, xml),
+  return { id, status: failures.length ? 'rejected' : 'passed', failures, metrics: m, final_support_evidence:finalSupportEvidence,curse_repair:curseRepair,joint_search:joint,xml: path.relative(projectRoot, xml),
     export_verification:{valid:exported.valid,key:exported.state.key,differences:exported.differences,state_file:path.relative(projectRoot,xml+'.state.json')}, calculation_id: final.calculation_id, encounters: { boss: boss?.calculation_id ?? null, rare: rare?.calculation_id ?? null },
     mechanics: mechanics && (mechanics.error ? mechanics : { valid: mechanics.valid, counts: mechanics.counts, flagged: mechanics.checks.filter(c => ['fail', 'warn'].includes(c.status)) }), foundation };
 }
@@ -871,7 +893,8 @@ function evaluateSeeded({ dir, row, request, gems, budget, concurrency, links, s
   const nc = neutralConfig(author, defaults, Object.keys(scenarios.sustained.config), pobConfigVars(), { sameAction: actionIdentity.same_action });
   const config = {...nc.config,customMods:''};
   let base = { config,selection:{character_level:request.level}, skills: { remove_groups: [idx], add_groups: [{ label: 'Main', slot: grp.slot ?? 'Body Armour', main: true, gems: [gemSpec(g)] }] } };
-  const supBudget = budget.sub(budget.left() - SEED_TAIL_CALCS);
+  const curseReserve=curseRepairVariants(build,gems,authorRun.output?.EnemyCurseLimit).length;
+  const supBudget = budget.sub(budget.left() - SEED_TAIL_CALCS - curseReserve);
   // Test the author's complete architecture before dismantling it for isolated probes.
   const authorGems = actionIdentity.gems ?? [];
   const authorSupports = authorGems.filter(x => [...gems.values()].some(y => y.name === x.name && y.is_support));
@@ -1279,13 +1302,13 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
     excluded_skills: cand.excluded,
     screen: screened.map(r => ({ id: r.id, skill: r.skill, ascendancy: r.ascendancy, form: r.form, damage: r.damage_types, score: r.score, themes_met: r.themes_met.map(x => `${x.theme}:${x.by}`), screen_dps: r.screen_dps, exploration_score:r.screen_quality, exploration_dps_scope:'generic preference proxy; encounter constraints unknown', error: r.screen_error ?? undefined, warnings: r.screen_warnings?.length ? r.screen_warnings : undefined })),
     prototypes: results.map(r => r.status === 'passed' || r.status === 'rejected' ? {
-      id: r.id, status: r.status, failures: r.failures, joint_search:r.joint_search,skill: r.blueprint.damage_chain.source.skill, ascendancy: r.blueprint.ascendancy, form: r.blueprint.damage_chain.form, damage: r.blueprint.damage_chain.damage_types,
+      id: r.id, status: r.status, failures: r.failures, joint_search:r.joint_search,curse_repair:r.curse_repair,skill: r.blueprint.damage_chain.source.skill, ascendancy: r.blueprint.ascendancy, form: r.blueprint.damage_chain.form, damage: r.blueprint.damage_chain.damage_types,
       origin: r.seed ? 'corpus_seed' : 'scratch', novelty: r.novelty ?? null, seed: r.seed ? { file: r.seed.file, main_skill: r.seed.main_skill, score: r.seed.score, reasons: r.seed.reasons, source: r.seed.source } : undefined,
       foundation: r.foundation?.error ? r.foundation : r.foundation ? { status: r.foundation.status, counts: r.foundation.counts, warnings: r.foundation.warnings?.map(w => `${w.code}: ${w.detail}`),
         layer_decisions: r.foundation.layer_decisions?.map(d => `${d.code} (${d.detail}): ${d.decision}`) } : null,
       supports: r.supports.chosen, auras: r.blueprint.resources.reservation, utility_groups: r.blueprint.resources.utility ?? [], layers: r.layers ?? [], flags: prototypeFlags(r.metrics), conditions: r.conditions?.length ? r.conditions : undefined, config_reset: r.config_reset ? { reset: r.config_reset.reset, kept: r.config_reset.kept } : undefined, budget_share: r.budget_share, budget: r.budget, ascendancy_nodes: r.tree.ascendancy, repairs: r.repairs, mechanics: r.mechanics, export_verification:r.export_verification, delivery_gate:r.delivery_gate,certified:r.certified===true, packages:r.packages,xml: r.xml,
       metrics: { boss_dps: r.metrics.boss_dps, rare_dps: r.metrics.rare_dps, dps_scope: r.metrics.dps_scope, boss_ttk_s: r.metrics.boss_ttk_s ?? r.metrics.boss_ttk_range_s, weakest_max_hit: r.metrics.weakest_max_hit, weakest_type: r.metrics.weakest_type, ehp: r.metrics.ehp, hits_to_die_rare: r.metrics.hits_to_die_rare,
-        life: r.metrics.life, resists: r.metrics.resists, mana_sustain: r.metrics.mana_sustain, buttons: r.metrics.buttons, clear_score: r.metrics.clear_score, explosions: r.metrics.explosions.map(e => `${e.source} ${Math.round((e.chance ?? 0) * 100)}% x ${e.pct_life}% life ${e.type}`) } } : r),
+        life: r.metrics.life, energy_shield:r.metrics.energy_shield,max_hit:r.metrics.max_hit,hits_to_die_boss:r.metrics.hits_to_die_boss,dps_basis:r.metrics.dps_basis,mana_cost:r.metrics.mana_cost,mana_unreserved:r.metrics.mana_unreserved,mana_payable_pool:r.metrics.mana_payable_pool,resource_use_rate:r.metrics.resource_use_rate,mana_sustain_continuous:r.metrics.mana_sustain_continuous,life_cost_sustain:r.metrics.life_cost_sustain, resists: r.metrics.resists, mana_sustain: r.metrics.mana_sustain, buttons: r.metrics.buttons, clear_score: r.metrics.clear_score, explosions: r.metrics.explosions.map(e => `${e.source} ${Math.round((e.chance ?? 0) * 100)}% x ${e.pct_life}% life ${e.type}`) } } : r),
     coverage: request.classes.map(c => ({ ascendancy: c.ascendancy, screened: screened.filter(r => r.ascendancy === c.ascendancy).length, viable: viable.filter(r => r.ascendancy === c.ascendancy).length,
       evaluated: results.filter(r => r.metrics && r.blueprint?.ascendancy === c.ascendancy).length, not_evaluated: results.filter(r => !r.metrics && r.id.includes('--' + slug(c.ascendancy))).length })),
     front: front.front.map(r => r.id), dominated: front.dominated, objectives, lab_failures: labRecords,

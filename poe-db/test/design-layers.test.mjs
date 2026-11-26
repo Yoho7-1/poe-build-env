@@ -124,3 +124,17 @@ test('seed normalizes Ruthless peak-only mode to continuous average without a UI
  assert.equal(r.config.ruthlessSupportMode,'AVERAGE');
  assert(r.reset.includes('ruthlessSupportMode'));
 });
+
+test('bounded curse alternatives preserve main and item-granted actions', async () => {
+ const {curseRepairVariants}=await import('../scripts/design-generate.mjs');
+ const gems=new Map([['a',{name:'Despair',types:['AppliesCurse']}],['b',{name:'Temporal Chains',types:['AppliesCurse']}]]);
+ const build={main_socket_group:1,groups:[{index:1,enabled:true,gems:[{index:1,name:'Summon Raging Spirit',enabled:true}]},{index:2,enabled:true,gems:[{index:1,name:'Despair',enabled:true},{index:2,name:'Flesh Offering',enabled:true}]},{index:3,enabled:true,gems:[{index:1,name:'Temporal Chains',enabled:true}]}]};
+ const vars=curseRepairVariants(build,gems,1);
+ assert.equal(vars.length,2);
+ assert.deepEqual(vars[0].changes.skills.groups,[{group:2,remove_gems:[1]}]);
+ assert.deepEqual(vars[1].changes.skills.groups,[{group:3,enabled:false}]);
+ assert.deepEqual(curseRepairVariants(build,gems,null),[]);
+ assert.deepEqual(curseRepairVariants(build,gems,2),[]);
+ build.groups[2].source='Item';assert.deepEqual(curseRepairVariants(build,gems,1),[]);
+ delete build.groups[2].source;build.main_socket_group=2;assert.deepEqual(curseRepairVariants(build,gems,1),[]);
+});

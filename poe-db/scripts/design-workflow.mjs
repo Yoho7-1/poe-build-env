@@ -113,7 +113,7 @@ export function prototypeGuide(report,state){
  // Skill and supports
  const gems=b.main_gems??[],sup=v?.applied_supports;
  push('## Навык и supports','','Main group (`build.main_gems`, level/quality): '+(gems.length?gems.map(g=>g.name+' '+guideValue(g.level)+'/'+guideValue(g.quality)).join(' + '):'unknown')+'.',
-  'Supports, которые PoB применил (`validation.applied_supports`, level/quality): '+(Array.isArray(sup)?(sup.length?sup.map(s=>s.name+' '+guideValue(s.level)+'/'+guideValue(s.quality)).join(', '):'нет'):'unknown')+'. Камень из группы, которого нет в этом списке, не влияет на расчёт.','');
+  'Supports, которые PoB применил (`validation.applied_supports`, level/quality): '+(Array.isArray(sup)?(sup.length?sup.map(s=>s.name+' '+guideValue(s.level)+'/'+guideValue(s.quality)).join(', '):'нет'):'unknown')+'. Список относится к Supports выбранного действия; utility и другие active skills требуют отдельной проверки.','');
  // Damage
  const expl=Array.isArray(m.explosions)?m.explosions:null;
  push('## Урон и область метрик','','- Boss DPS: '+M('boss_dps')+'; rare DPS: '+M('rare_dps')+'.','- Область DPS: '+M('dps_scope')+(m.dps_basis!==undefined?'; basis: '+M('dps_basis'):'')+'. FullDPS и CombinedDPS имеют разную область; сравнивать только при одинаковой области.',

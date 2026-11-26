@@ -88,16 +88,18 @@ export function seedsFor(row, gem, { cards = null, minLevel = 80, top = 1, direc
 // the class base run) like scratch prototypes do. Pure: author/defaults = runPob `config` tables; scenario keys stay
 // with the scenario. Keys without a default (nil in PoB) reset to false/0: PoB applies a check only when true and a
 // count only when non-zero. Custom modifier blocks are not inputs and are reported, not reset.
-export function neutralConfig(author = {}, defaults = {}, scenarioKeys = []) {
-  const skip = new Set(scenarioKeys), config = {}, kept = [];
+export function neutralConfig(author = {}, defaults = {}, scenarioKeys = [], known = null) {
+  const skip = new Set(scenarioKeys), config = {}, kept = [], ignored = [];
   for (const [k, v] of Object.entries(author)) {
     if (skip.has(k) || k === 'customMods' || JSON.stringify(defaults[k]) === JSON.stringify(v)) continue;
+    // A key from another PoB version that this engine does not define has no effect here and cannot be written.
+    if (known && !known.has(k)) { ignored.push(k); continue; }
     if (k in defaults) config[k] = defaults[k];
     else if (typeof v === 'boolean') config[k] = false;
     else if (typeof v === 'number') config[k] = 0;
     else kept.push(k);
   }
-  return { config, reset: Object.keys(config).sort(), kept };
+  return { config, reset: Object.keys(config).sort(), kept, ignored };
 }
 
 // Weapon class of an author's weapon from its base-type line (coarse: Sword/Axe/Mace/Staff/...). null when unknown.

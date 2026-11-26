@@ -28,7 +28,7 @@ import { orderByModel, modelProvenance } from './model-order.mjs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { dbRoot, projectRoot, flags, readJson, atomicJson } from './workspace.mjs';
-import { runPob, newPob, inspectBuild, scenarios } from './pob.mjs';
+import { runPob, newPob, inspectBuild, scenarios, pobConfigVars } from './pob.mjs';
 import { validatePrototype, specFromInspect, supportProbeVeto } from './mechanic-validate.mjs';
 import { foundationReport, chooseNormGroup, sustainComponents, corpusNorms } from './corpus-norms.mjs';
 import { loadTree, rootsFor, distances, connectOne, allocationRoutes, treeSpecFields } from './tree-graph.mjs';
@@ -760,7 +760,7 @@ function evaluateSeeded({ dir, row, request, gems, budget, concurrency, links, s
   const defaults = runPob({ input: fs.readFileSync(classBase(dir, row.class, row.ascendancy, request.level)), scenario: 'sustained', full: true }).config ?? {};
   const author = runPob({ input: fs.readFileSync(file), scenario: 'sustained', full: true }).config ?? {};
   budget.take(1);
-  const nc = neutralConfig(author, defaults, Object.keys(scenarios.sustained.config));
+  const nc = neutralConfig(author, defaults, Object.keys(scenarios.sustained.config), pobConfigVars());
   const config = {...nc.config,customMods:''};
   let base = { config,selection:{character_level:request.level}, skills: { remove_groups: [idx], add_groups: [{ label: 'Main', slot: grp.slot ?? 'Body Armour', main: true, gems: [gemSpec(g)] }] } };
   const supBudget = budget.sub(budget.left() - SEED_TAIL_CALCS);

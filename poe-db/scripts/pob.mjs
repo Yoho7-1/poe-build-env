@@ -82,6 +82,14 @@ export function decodeBuild(input) {
   if (!root || !root.Build) throw new Error('Missing PathOfBuilding/Build');
   return { xml: text, root };
 }
+// Configuration inputs PoB 2.68 knows (pinned ConfigOptions.lua). Inputs saved by other PoB versions may carry keys
+// this version ignores on load; writing such a key through changes.config fails in the worker.
+let knownConfig = null;
+export function pobConfigVars() {
+  if (knownConfig) return knownConfig;
+  const text = fs.readFileSync(path.join(dbRoot, 'vendor/pob/src/Modules/ConfigOptions.lua'), 'utf8');
+  return (knownConfig = new Set([...text.matchAll(/\bvar\s*=\s*"([^"]+)"/g)].map(m => m[1])));
+}
 export function inspectBuild(input) {
   const { root } = decodeBuild(input);
   const specs = asArray(root.Tree?.Spec);

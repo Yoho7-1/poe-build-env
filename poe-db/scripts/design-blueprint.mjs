@@ -360,7 +360,9 @@ export function hardFilters(m, request) {
   if (m.unmet_requirements?.length) fail.push({ code: 'requirements_unmet', detail: m.unmet_requirements.join('; ') });
   if (m.skill_disabled) fail.push({ code: 'skill_disabled', detail: m.skill_disabled });
   if (m.mana_unreserved != null && m.mana_cost != null && m.mana_unreserved < m.mana_cost) fail.push({ code: 'cannot_pay_cost', detail: `unreserved mana ${m.mana_unreserved} < cost ${m.mana_cost}` });
-  if (request.constraints?.no_mana_flask && m.mana_sustain != null && m.mana_sustain < 0) fail.push({ code: 'mana_not_sustained', detail: `mana per second ${m.mana_sustain} without flasks (profile dislikes flask pressing)` });
+  // The delivery state check (design-state resources) rejects negative modelled mana sustain; the search uses the same
+  // rule so it does not optimise candidates that delivery will discard. no_mana_flask only sharpens the message.
+  if (m.mana_sustain != null && m.mana_sustain < 0) fail.push({ code: 'mana_not_sustained', detail: `mana per second ${m.mana_sustain} at the assumed use rate${request.constraints?.no_mana_flask ? ' without flasks (profile dislikes flask pressing)' : ''}` });
   if (m.life_unreserved != null && m.life_unreserved <= 0) fail.push({ code: 'life_reserved_out', detail: 'no unreserved life' });
   // Skills paid with life (Blood Magic-type costs) must be covered by life recovery at the assumed use rate.
   if (m.life_cost_sustain != null && m.life_cost_sustain < 0) fail.push({ code: 'life_cost_not_sustained', detail: `life recovery minus life cost ${m.life_cost_sustain}/s at the assumed use rate` });
@@ -417,7 +419,7 @@ export function validateBlueprint(b) {
   if (!Array.isArray(b.success_criteria)) err('success_criteria must be an array');
   for (const c of b.success_criteria) {
     if (typeof c.metric !== 'string' || !['>=', '<=', 'rank'].includes(c.op)) err('success criterion needs metric and op >=|<=|rank');
-    if (!['profile', 'default', 'interpretation'].includes(c.source)) err('success criterion source must be profile|default|interpretation');
+    if (!['profile', 'default', 'interpretation', 'request'].includes(c.source)) err('success criterion source must be profile|default|interpretation|request'); // request: stated minimum/mandatory criteria
   }
   if (!Array.isArray(b.assumptions) || !Array.isArray(b.not_modelled)) err('assumptions and not_modelled must be arrays');
   return b;

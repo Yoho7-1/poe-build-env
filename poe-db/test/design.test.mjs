@@ -99,7 +99,8 @@ test('hard filters: damage, requirements, cost, flask-free mana sustain, unparse
   const codes = B.hardFilters({ dps: 0, mana_unreserved: 10, mana_cost: 20, mana_sustain: -3, unmet_requirements: ['You do not meet the Intelligence requirement of X'], unparsed_item_mods: 2 }, req).map(f => f.code);
   assert.deepEqual(codes, ['no_damage', 'requirements_unmet', 'cannot_pay_cost', 'mana_not_sustained', 'unparsed_item_mods']);
   assert.ok(B.hardFilters({ dps: 1, mana_sustain: -3, minion: true }, req).some(f => f.code === 'mana_not_sustained'));
-  assert.ok(!B.hardFilters({ dps: 1, mana_sustain: -3 }, { constraints: {} }).length);
+  // Same rule as the delivery resources check: negative modelled mana sustain fails without the flask constraint too.
+  assert.ok(B.hardFilters({ dps: 1, mana_sustain: -3 }, { constraints: {} }).some(f => f.code === 'mana_not_sustained'));
 });
 
 test('Pareto front: dominance over max/min objectives, nulls lose', () => {
@@ -123,6 +124,8 @@ test('blueprint schema validates the required sections', () => {
   assert.throws(() => B.validateBlueprint({ ...ok, damage_chain: { ...ok.damage_chain, form: 'laser' } }), /form/);
   assert.throws(() => B.validateBlueprint({ ...ok, defence_layers: [] }), /defence_layers/);
   assert.throws(() => B.validateBlueprint({ ...ok, success_criteria: [{ metric: 'x', op: '=', source: 'profile' }] }), /op/);
+  // Stated request minimums/mandatory criteria (source 'request') used to fail every scratch prototype of such requests.
+  assert.equal(B.validateBlueprint({ ...structuredClone(ok), success_criteria: B.successCriteria({ minimum_requirements: { weakest_max_hit: 5000 }, mandatory: { mana_sustained: true } }) }).id, 'vortex--occultist');
   assert.ok(B.successCriteria({ map_tier: 17, buttons: { max: 3 }, constraints: { no_mana_flask: true } }).some(c => c.metric === 'buttons' && c.value === 3));
 });
 

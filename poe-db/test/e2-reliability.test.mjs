@@ -52,3 +52,17 @@ test('E2: resource model counts regen, leech and on-hit, uses an assumed use rat
   assert.equal(metrics.life_cost_sustain.read({ LifePerSecondCost: 0, Speed: 2, LifeRegenRecovery: 100 }), null);
   assert.ok(hardFilters({ life_cost_sustain: -200 }, {}).some(f => f.code === 'life_cost_not_sustained'));
 });
+
+test('seed config: keys unknown to the pinned PoB are ignored, not written', async () => {
+  const { neutralConfig } = await import('../scripts/design-seed.mjs');
+  const { pobConfigVars } = await import('../scripts/pob.mjs');
+  const nc = neutralConfig({ useInspirationCharges: true, usePowerCharges: true }, {}, [], pobConfigVars());
+  assert.deepEqual(nc.ignored, ['useInspirationCharges']); assert.equal(nc.config.usePowerCharges, false);
+});
+
+test('scoreboard: a task without a prototype still meters its stage calculations', async () => {
+  const { scoreTask, SCOREBOARD_TASKS } = await import('../scripts/scoreboard.mjs');
+  const r = scoreTask(SCOREBOARD_TASKS[0], { status: 'unconfirmed', calculations: { stages: [{ name: 'generation', used: 150 }], total_used: null } }, '.', { gems: new Map() });
+  assert.equal(r.status, 'no_prototype'); assert.equal(r.calculations.used, 150);
+});
+

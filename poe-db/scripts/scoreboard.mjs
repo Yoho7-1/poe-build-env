@@ -66,6 +66,14 @@ function criteria(request, report, gems) {
   return out;
 }
 
+// Stage use is metered even when no prototype (and so no robustness) exists; unmetered stages leave it unknown.
+function meteredUse(report) {
+  if (Number.isFinite(report?.calculations?.total_used)) return report.calculations.total_used;
+  const st = report?.calculations?.stages;
+  if (!Array.isArray(st) || !st.length || !st.every(s => Number.isFinite(s.used))) return null;
+  const rb = report?.robustness?.budget?.used;
+  return st.reduce((n, s) => n + s.used, 0) + (Number.isFinite(rb) ? rb : 0);
+}
 export function scoreTask(task, report, dir, { gems = loadGems(), policy = DEFAULT_POLICY, ms = null, error = null } = {}) {
   const request = report?.request ?? task.request, list = criteria(request, report, gems);
   const fit = list.some(c => c.status === 'fail') ? false : list.some(c => c.status === 'unknown') ? null : true;
@@ -78,7 +86,7 @@ export function scoreTask(task, report, dir, { gems = loadGems(), policy = DEFAU
     constraints: { request_fit: fit }, criteria: list,
     unknowns: { mechanics: gate?.unknown_checks?.length ?? null, failed_checks: gate?.failed_checks?.length ?? null, price_requests: quotes?.requests?.length ?? null, feasibility_actions: quotes?.feasibility_actions?.length ?? null },
     build: report?.build ?? null, guide: !!report?.prototype && fs.existsSync(path.join(dir, 'guide-RU.md')),
-    calculations: { budget: taskBudget(policy), used: report?.calculations?.total_used ?? null, stages: report?.calculations?.stages ?? null },
+    calculations: { budget: taskBudget(policy), used: meteredUse(report), stages: report?.calculations?.stages ?? null },
     wall_ms: ms, report: report ? path.relative(projectRoot, path.join(dir, 'report.json')) : null };
 }
 
@@ -132,6 +140,16 @@ export function runScoreboard({ out, tasks = SCOREBOARD_TASKS, only = null, poli
   } finally { if (oldToken == null) delete process.env.POE_OPERATION_TOKEN; else process.env.POE_OPERATION_TOKEN = oldToken; release(); }
 }
 
+// Re-score stored workflow reports with the current scorer (no engine runs). The run fingerprint stays the run's own;
+// rescored_at records that the scoring changed after the run.
+export function rescoreScoreboard(out, { tasks = SCOREBOARD_TASKS, gems = loadGems() } = {}) {
+  const dir = path.resolve(out), file = path.join(dir, 'scoreboard.json'), sb = readJson(file);
+  sb.rows = sb.rows.map(row => { const task = tasks.find(t => t.id === row.task), tdir = path.join(dir, 'tasks', row.task); let report = null;
+    try { report = readJson(path.join(tdir, 'report.json')); } catch {}
+    return task ? scoreTask(task, report, tdir, { gems, policy: sb.policy, ms: row.wall_ms, error: row.error }) : row; });
+  sb.summary = summarizeScoreboard(sb.rows); sb.rescored_at = new Date().toISOString(); atomicJson(file, sb); return sb;
+}
+
 // ---------- comparing two stored runs ----------
 export function compareScoreboards(a, b, thresholds = {}) {
   if (a.task_set_sha256 !== b.task_set_sha256) throw Error('Different task sets');
@@ -157,6 +175,7 @@ export function scoreboardCommand(args) {
     if (![policy.generation_calcs, policy.refinement_calcs].every(n => Number.isInteger(n) && n >= 4) || !(Number.isInteger(policy.robustness_calcs) && policy.robustness_calcs >= 3)) throw Error('Stage limits: generation/refinement >= 4, robustness >= 3');
     return compact(runScoreboard({ out: options.out, policy, only: options.tasks ? options.tasks.split(',') : null, notify: m => process.stderr.write(m + '\n') }));
   }
+  if (op === 'rescore') { if (!positional[0]) throw Error('scoreboard rescore <dir>'); return compact(rescoreScoreboard(positional[0])); }
   if (op === 'show') { if (!positional[0]) throw Error('scoreboard show <dir>'); return compact(readJson(path.join(path.resolve(positional[0]), 'scoreboard.json'))); }
   if (op === 'compare') { if (positional.length < 2) throw Error('scoreboard compare <baseline dir> <candidate dir>'); return compareScoreboards(...positional.slice(0, 2).map(d => readJson(path.join(path.resolve(d), 'scoreboard.json')))); }
   throw Error('Use scoreboard tasks|run|show|compare');
@@ -165,5 +184,6 @@ export const scoreboardHelp = {
   'scoreboard tasks': 'Frozen neutral end-to-end tasks (validation/independent tiers) and the default per-task workflow policy',
   'scoreboard run --out <dir> [--tasks id,id] [--generation-calcs 160] [--refinement-calcs 24] [--robustness-calcs 30]': 'Run design workflow on every task and score delivery (valid replay, request fit, metrics, unknowns, calculations, time); resumable on the same code version; long CPU run under the operation lock, only with user consent',
   'scoreboard show <dir>': 'Compact scorecard of a stored run',
+  'scoreboard rescore <dir>': 'Re-score stored workflow reports with the current scorer (no engine runs); keeps the run fingerprint and records rescored_at',
   'scoreboard compare <baseline dir> <candidate dir>': 'Verdict between two stored runs of the same task set and policy (any regression blocks; improvement needs independent tasks)'
 };

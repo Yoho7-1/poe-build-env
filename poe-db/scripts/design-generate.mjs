@@ -609,19 +609,19 @@ function evaluateArchitecture({ dir, row, request, t, gems, budget, concurrency,
   if (!final) return { id: row.id, status: 'not_evaluated', reason: 'calculation budget exhausted' };
   // WP5b: spend the mastery reserve on PoB-probed mastery effects (after auras: mana sustain depends on them).
   const masteries = probeMasteries({ file, base: finalChanges, t, budget: part(0.15), concurrency, count: masteryReserve });
-  if (masteries.chosen.length && budget.left() > 0) {
+  if (masteries.chosen.length && pre.left() > 0) {
     const c = withMasteries(finalChanges, masteries.chosen);
     const r = runPob({ input: fs.readFileSync(file), scenario: 'sustained', changes: c });
-    budget.take(1);
+    pre.take(1);
     if (!r.error) { finalChanges = c; final = r; } else masteries.chosen = [];
   }
   // WP11 masteries layer: the chosen effects against the same points on ordinary tree nodes (tree regrown without
   // the mastery reserve, cluster kept). Without chosen masteries the reserve goes back to the tree.
-  if (masteryReserve > 0 && budget.left() > 0) {
+  if (masteryReserve > 0 && pre.left() > 0) {
     const p = prototypeChanges(row, request, t, gems, { reserve: jewelReserve+(cluster.chosen ? CLUSTER_RESERVE : 0) });
     const { masteries: _m, ...tree } = { ...finalChanges.tree, ...p.changes.tree, allocate: [...p.changes.tree.allocate, ...(cluster.chosen ? [cluster.chosen.socket] : [])] };
     const altC = { ...finalChanges, tree };
-    budget.take(1);
+    pre.take(1);
     const altR = runPob({ input: fs.readFileSync(file), scenario: 'sustained', changes: altC });
     const altText = `the same ${masteryReserve} points on ordinary tree nodes`;
     if (altR.error) layers.push(layerRecord('masteries', masteries.chosen.length > 0, null, altText, `alternative failed in PoB: ${String(altR.error).slice(0, 120)}`, { decided_by: 'alternative_failed' }));
@@ -787,7 +787,7 @@ export function groupRoles(groups, gems) {
 // reported as such instead of letting the job die half-way with "budget exhausted".
 export const SCREEN_SHARE = 0.35;                       // F5: screening share of the architecture budget
 export const SCRATCH_TAIL_CALCS = 5;
-export const REPAIR_SHARE = 0.25;                       // scratch share kept for mana/attribute repairs
+export const REPAIR_SHARE = 0.3;                        // scratch share kept for mana/attribute repairs
 export const SEED_TAIL_CALCS = 4;                        // after supports: final run, group rewrite, tree trim, a repair
 export const SEED_FINISH_CALCS = 4;                      // finishPrototype: saved run, export replay, boss + rare
 export const SEED_MIN_CALCS = 1 + SEED_TAIL_CALCS + SEED_FINISH_CALCS + 2; // config run + repairs tail + finish + two support probes

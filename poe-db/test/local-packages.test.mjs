@@ -83,6 +83,8 @@ test('adaptive scope allocation spends the reserve on a second round from the le
  // Equal mode: no second round, equal shares as before.
  calls.length=0;const e=generateLocalScopes({request:req({}),localPrices:{},out:path.join(out,'eq'),budgetCalcs:40,runScope});
  assert.equal(calls.length,2);assert(calls.every(c=>c.budget===20));assert.equal(e.allocation.second_round,null);assert.equal(e.equal_budget_per_scope,20);
+ const unknown=generateLocalScopes({request:req({local_scope_allocation:'adaptive'}),localPrices:{},out:path.join(out,'unknown'),budgetCalcs:40,runScope:args=>({...runScope(args),calculations:{used:null}})});
+ assert.equal(unknown.calculations.used,null);assert.equal(unknown.allocation.second_round.status,'omitted');assert.match(unknown.allocation.second_round.reason,/usage unknown/);assert.equal(unknown.scopes.length,2);
 });
 test('opt-in main-skill move switches the main group inside one base and PoB applies it',async()=>{
  const {proposeBuildMoves,normaliseChanges}=await import('../scripts/design-search.mjs');const {loadGems}=await import('../scripts/design-generate.mjs');const {runPob}=await import('../scripts/pob.mjs');

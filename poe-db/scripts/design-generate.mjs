@@ -1384,9 +1384,10 @@ export function generateLocalScopes({request,localPrices,out,budgetCalcs,checkpo
  const policy=request.preferences?.priority??'cost';
  let second=null;
  if(alloc.mode==='adaptive'){
-  const usedFirst=scopes.reduce((n,s)=>n+(s.used??0),0),budget=budgetCalcs-usedFirst,lead=rankPackages(rows,policy).selected,leader=rows.find(r=>r.index===lead);
+  const usedFirst=scopes.every(s=>Number.isFinite(s.used))?scopes.reduce((n,s)=>n+s.used,0):null,budget=usedFirst==null?null:budgetCalcs-usedFirst,lead=rankPackages(rows,policy).selected,leader=rows.find(r=>r.index===lead);
   const leaderXml=leader?.xml?path.resolve(projectRoot,leader.xml):null;
-  if(reason)second={status:'omitted',reason:'first round stopped: '+reason};
+  if(budget==null)second={status:'omitted',reason:'first round calculation usage unknown'};
+  else if(reason)second={status:'omitted',reason:'first round stopped: '+reason};
   else if(!leader)second={status:'omitted',reason:'no selected kit after the first round'};
   else if(!leaderXml||!fs.existsSync(leaderXml))second={status:'omitted',reason:'leading kit has no saved XML'};
   else if(budget<8)second={status:'omitted',reason:`only ${budget} calculations left for the second round`};
@@ -1402,7 +1403,7 @@ export function generateLocalScopes({request,localPrices,out,budgetCalcs,checkpo
  const selected=prototypes.find(r=>r.index===ranked.selected);
  const report={analysis:'design_generate',mode:'local_scopes',status:scopes.every(s=>s.status==='done')&&second?.status!=='partial'?'done':'partial',reason,request,scopes,allocation:{...alloc,second_round:second},equal_budget_per_scope:alloc.mode==='equal'?share:null,first_round_share:share,
   prototypes,front:ranked.pareto.map(i=>prototypes.find(p=>p.index===i).id),selected:selected?.id??null,best_verified:selected?[selected]:[],selection_policy:policy,tradeoffs:tradeoffReport(rows.map(r=>({...r,index:r.index})),ranked.pareto),
-  calculations:{used:scopes.reduce((n,s)=>n+(s.used??0),0),budget:budgetCalcs},omitted:['main skill changes inside one base',...(alloc.mode==='equal'?['adaptive budget between scopes (opt-in local_scope_allocation: adaptive)']:[])]};
+  calculations:{used:scopes.filter(s=>s.status!=='omitted').every(s=>Number.isFinite(s.used))?scopes.reduce((n,s)=>n+(s.used??0),0):null,budget:budgetCalcs},omitted:['main skill changes inside one base',...(alloc.mode==='equal'?['adaptive budget between scopes (opt-in local_scope_allocation: adaptive)']:[])]};
  report.certified=report.status==='done'&&selected?.gate?.certified===true;
  if(report.status==='partial')for(const p of prototypes)p.certified=false;
  const rb=robustnessOptions(request);

@@ -16,3 +16,16 @@ test('workflow excludes competing operation before writing output',()=>{const ou
 test('workflow validates caps before dispatch and reports unknown totals honestly',()=>{const out=fs.mkdtempSync(path.join(os.tmpdir(),'poe-flow-'));try{assert.throws(()=>workflow({request:{},out,generationCalcs:1,run:()=>assert.fail()}),/stage limits/);const r=workflow({request:{},out,run:()=>({status:'partial',prototypes:[],calculations:{used:3}})});assert.equal(r.calculations.total_used,3);assert.equal(r.certified,false);}finally{fs.rmSync(out,{recursive:true,force:true});}});
 
 test('robustness identity rejects edited XML, scenario and engine even with pass verdict',()=>{const state={versions:{engine:'engine1',contract:'contract'},scenario:{name:'sustained',config:{boss:true}}};const r={xml_sha256:'2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881',baseline:{engine:'engine1',contract:'contract',scenario:'sustained',config:{boss:true}},overall:'pass'};assert(robustnessMatches(r,'x',state));assert(!robustnessMatches(r,'y',state));assert(!robustnessMatches(r,'x',{...state,versions:{engine:'engine2',contract:'contract'}}));assert(!robustnessMatches(r,'x',{...state,scenario:{name:'burst',config:{boss:true}}}));});
+
+test('workflow refines several verified architectures with bounded equal shares',()=>{
+ const out=fs.mkdtempSync(path.join(os.tmpdir(),'poe-architectures-'));
+ try{
+  const xml=path.resolve('poe-db/fixtures/fireball-control.xml');
+  const state=path.join(out,'state.json');
+  fs.writeFileSync(state,JSON.stringify({xml:fs.readFileSync(xml,'utf8'),key:'bound',validation:{valid:true},checks:Object.fromEntries(REQUIRED_DELIVERY_CHECKS.map(k=>[k,{status:k==='items'?'unknown':'pass'}]))}));
+  const rows=['Fireball','Freezing Pulse','Arc'].map((skill,i)=>({id:'architecture-'+i,skill,xml,state_file:state,state_key:'bound',export_valid:true,metrics:{boss_dps:100-i},failures:[]}));
+  const calls=[];
+  const r=workflow({request:{},out,refinementCalcs:24,run:args=>{calls.push(args);return {status:'done',prototypes:calls.length===1?rows:[],calculations:{used:2}};}});
+  assert.equal(calls.length,4);assert.deepEqual(calls.slice(1).map(c=>c.budgetCalcs),[8,8,8]);assert.equal(r.refinement_allocation.evaluated,3);assert.equal(r.prototype,'prototype.xml');assert.equal(r.certified,false);
+ }finally{fs.rmSync(out,{recursive:true,force:true});}
+});

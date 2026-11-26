@@ -21,6 +21,18 @@ export function cardFamily(card) {
   return tags.has('attack') ? 'attack_hit' : 'spell_hit';
 }
 
+// Similarity cannot authorize carrying attack recovery into summon/spell actions.
+export function seedArchitecture(card, wanted) {
+  const source = cardFamily(card), target = wanted.form;
+  const sourceSkill = card.features?.main_skill ?? null;
+  const incompatible = source !== target, changed = sourceSkill !== wanted.skill;
+  return { status: !sourceSkill || !target ? 'unknown' : incompatible ? 'incompatible' : 'compatible',
+    source_family: source, target_family: target ?? null, main_changed: changed,
+    providers_require_revalidation: changed || incompatible,
+    request_fit_require_revalidation: changed || incompatible,
+    reasons: incompatible ? ['main_action_family_changed'] : changed ? ['main_skill_changed'] : [] };
+}
+
 // Similarity of a corpus build to a candidate skill: the same skill dominates; then the same form family (attack vs
 // spell vs DoT vs minion decides tree, items and sustain), shared gem tags and the main damage type.
 export function seedScore(card, { skill, form, damageTypes = [], tags = [] }) {
@@ -69,16 +81,17 @@ export function seedsFor(row, gem, { cards = null, minLevel = 80, top = 1, direc
   return list.filter(c => q.keep.has(stem(c.identity?.file ?? c._card)) && c.features?.ascendancy === row.ascendancy)
     .map(c => {
       const s = seedScore(c, want);
+      s.architecture = seedArchitecture(c, want);
       if (!priceOf) return { card: c, ...s };
       const cost = uniqueCostFloor(c.features?.uniques ?? [], priceOf);
       const over = cost.divine_floor > budgetDivine;
-      return { card: c, score: s.score, over, reasons: over ? [...s.reasons, `over_budget:${cost.divine_floor}div>${budgetDivine}`] : s.reasons, cost };
+      return { card: c, ...s, over, reasons: over ? [...s.reasons, `over_budget:${cost.divine_floor}div>${budgetDivine}`] : s.reasons, cost };
     })
-    .filter(x => x.score > 0)
+    .filter(x => x.score > 0 && x.architecture.status === 'compatible')
     .sort((a, b) => (a.over ? 1 : 0) - (b.over ? 1 : 0) || b.score - a.score || (b.card.identity?.level ?? 0) - (a.card.identity?.level ?? 0) || stem(a.card.identity?.file).localeCompare(stem(b.card.identity?.file)))
     .slice(0, top)
     .map(x => ({ xml: path.join(directory, 'xml', `${stem(x.card.identity.file)}.xml`), file: stem(x.card.identity.file), main_skill: x.card.features?.main_skill ?? null,
-      main_group: x.card.skills?.main_selection?.chosen_group ?? null, level: x.card.identity?.level ?? null, source: x.card.identity?.source ?? null, score: x.score, reasons: x.reasons, unique_cost_floor: x.cost ?? null }))
+      main_group: x.card.skills?.main_selection?.chosen_group ?? null, level: x.card.identity?.level ?? null, source: x.card.identity?.source ?? null, score: x.score, reasons: x.reasons, architecture: x.architecture, unique_cost_floor: x.cost ?? null }))
     .filter(s => fs.existsSync(s.xml));
 }
 

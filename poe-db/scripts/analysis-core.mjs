@@ -39,6 +39,18 @@ export function pobUseRate(o) {
   const speed = num(o.Speed), repeats = num(o.Repeats) ?? 1;
   return speed > 0 ? speed / Math.max(1, repeats) : null;
 }
+// Interpretation stays separate from numeric continuous stress. No inferred upkeep rate.
+export function resourceAssessment(model, { action = null, upkeep = null } = {}) {
+  if (!model) return null;
+  const evidenced = upkeep?.verified === true && typeof upkeep?.evidence === 'string' && upkeep.evidence.trim().length > 0;
+  const rate = evidenced && Number.isFinite(upkeep.paid_events_per_second) && upkeep.paid_events_per_second >= 0 ? upkeep.paid_events_per_second : null;
+  return { action, scope: 'selected_main_action_only', utility_costs: 'not_modelled',
+    continuous: Object.fromEntries(['mana','life','es'].filter(k=>model[k]).map(k=>[k,{ net: model[k].net_continuous, affordable: model[k].payment?.affordable ?? null }])),
+    upkeep: { status: rate == null ? 'unknown' : 'evidenced_rate_requires_recalculation', paid_events_per_second: rate,
+      evidence: rate == null ? null : upkeep.evidence },
+    gameplay_sustain: 'unknown',
+    observation_required: 'Identify paid events, repeats/triggers/upstream actions, refresh/replacement frequency and recovery uptime; continuous deficit alone does not prove gameplay failure.' };
+}
 export function resourceModel(o, { useRate = DEFAULT_USE_RATE } = {}) {
   if (!o) return null;
   const pob = pobUseRate(o), continuous = useRate === 'continuous' || useRate == null || useRate === Infinity;

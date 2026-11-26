@@ -63,3 +63,12 @@ test('seed weapon must satisfy the skill weapon restrictions', () => {
   assert.equal(weaponCompatible(t, []).ok, true);
   assert.equal(slotItemText('<Slot itemId="0" name="Weapon 1"/>'), null);
 });
+
+test('architecture transition invalidates provider assumptions', async () => {
+ const { seedArchitecture } = await import('../scripts/design-seed.mjs');
+ const attack=card('attack',{skill:'Dominating Blow',tags:['attack'],form:'hit'});
+ const r=seedArchitecture(attack,{skill:'Summon Skeletons',form:'minion'});
+ assert.equal(r.status,'incompatible'); assert.equal(r.providers_require_revalidation,true);
+ assert.equal(seedArchitecture(card('same'),{skill:'Vortex',form:'damage_over_time'}).providers_require_revalidation,false);
+ assert.equal(seedArchitecture(card('same'),{skill:'Cold Snap',form:'damage_over_time'}).request_fit_require_revalidation,true);
+});

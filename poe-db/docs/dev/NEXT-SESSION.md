@@ -54,3 +54,7 @@ SYSTEM-ROADMAP, пункт1а: проверить Timeless Jewels/Tattoos/Runegr
 ## Ограничения
 
 Без новых API/ключей/серверов; цены не выдумывать; unknown не pass/0; личные builds/main и глобальные настройки не менять; ASCII filenames/Notes, RU guide UTF-8; tracked без абсолютных путей и личных данных.
+
+## Integration checkpoint — architecture/comparison
+
+Current implementation/remaining scope: progress/architecture-comparison-contract.md. New card strength CLI requires explicit normalization/replay evidence; legacy cards remain unknown. Cross-family seeds excluded; same-family changes still need provider revalidation. Resource assessment is explanatory; shared gates not migrated. Finish action/provider contract and support usefulness before the next frozen scoreboard. S3 reference replay lineage is a prerequisite; do not reuse stale card calculations as current XML strength.

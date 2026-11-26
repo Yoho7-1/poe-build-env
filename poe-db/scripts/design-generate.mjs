@@ -564,7 +564,9 @@ function probeOrdinaryJewels({file,final,base,t,proto,row,budget,concurrency,res
 
 function evaluateArchitecture({ dir, row, request, t, gems, budget, concurrency, links, masteryReserve = 0, cards = null, priors = [] }) {
   // WP11: the prototype's budget share is split into step caps; what a step leaves stays for the next steps/prototypes.
-  const tailBudget=budget; budget=budget.sub(Math.max(0,budget.left()-3));
+  // The tail keeps SCRATCH_TAIL_CALCS for finishPrototype: socket layout run, saved run, export replay, boss + rare
+  // encounters (S1: a tail of 3 left a passed prototype without boss/rare metrics).
+  const tailBudget=budget; budget=budget.sub(Math.max(0,budget.left()-SCRATCH_TAIL_CALCS));
   const S = budget.max;
   const part = (f, min = 4) => budget.sub(Math.max(min, Math.floor(S * f)));
   const ctx = { batch: (f, l, b) => batch(f, l, b, concurrency), prototypeChanges, gemSpec, withGroup, CLUSTER_RESERVE };
@@ -778,6 +780,7 @@ export function groupRoles(groups, gems) {
 // so the probe pool gets a sub-share and what the tail needs stays with the job. A share below the job minimum is
 // reported as such instead of letting the job die half-way with "budget exhausted".
 export const SCREEN_SHARE = 0.35;                       // F5: screening share of the architecture budget
+export const SCRATCH_TAIL_CALCS = 5;
 export const SEED_TAIL_CALCS = 4;                        // final run + boss and rare encounters + headroom
 export const SEED_MIN_CALCS = 1 + SEED_TAIL_CALCS + 4;   // config run + tail + bare group and three support probes
 export const JOB_MIN_CALCS = { scratch: 0, seed: SEED_MIN_CALCS };

@@ -39,13 +39,18 @@ export function calculationControl({ limit, used = 0, stopped = () => false, sto
 
 // No-progress is measured only across completed architectures with verified feasible metrics.
 // A new non-dominated vector is progress; unknown/rejected/error results cannot reset the counter.
+// A job that spent nothing on the question (not_evaluated: below its minimum share; error) is not evidence of no
+// progress, and the first passed result counts even when its metrics are unknown (S1 scoreboard: champion stopped at
+// 131/160 after a passed Boneshatter with boss_dps null and three seeds below their minimum).
 export function architectureProgress(state, result, limit = 8) {
+  if (result?.status === 'not_evaluated' || result?.status === 'error') return (state.stale ?? 0) >= limit;
   const keys = ['boss_dps','ehp','weakest_max_hit'];
   const vector = keys.map(k => result?.metrics?.[k]);
   const known = result?.status === 'passed' && vector.every(x => Number.isFinite(x));
   const dominates = (a,b) => a.every((x,i) => x >= b[i]);
   state.front ??= [];
-  const improved = known && !state.front.some(v => dominates(v,vector));
+  const improved = (known && !state.front.some(v => dominates(v,vector))) || (result?.status === 'passed' && !known && !state.front.length && !state.firstPassed);
+  if (result?.status === 'passed') state.firstPassed = true;
   if (improved) state.front = [...state.front.filter(v => !dominates(vector,v)),vector];
   state.stale = improved ? 0 : (state.stale ?? 0) + 1;
   return state.stale >= limit;

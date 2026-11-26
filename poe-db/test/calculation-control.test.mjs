@@ -65,4 +65,14 @@ test('stop/deadline latch before real adapters and no-progress preserves feasibl
   assert.equal(architectureProgress(progress,{status:'rejected'},2),false);
   assert.equal(architectureProgress(progress,result(null,40,50),2),true);
   assert.equal(progress.front.length,2);
+  // Not evaluated / errors leave the counter alone; the first passed result counts even with unknown metrics.
+  const p2={};
+  assert.equal(architectureProgress(p2,{status:'rejected'},2),false);
+  assert.equal(architectureProgress(p2,{status:'not_evaluated'},2),false);
+  assert.equal(architectureProgress(p2,{status:'error'},2),false);
+  assert.equal(p2.stale,1);
+  assert.equal(architectureProgress(p2,result(null,40,50),2),false);
+  assert.equal(p2.stale,0);
+  assert.equal(architectureProgress(p2,result(null,40,50),2),false);
+  assert.equal(architectureProgress(p2,{status:'rejected'},2),true);
 });

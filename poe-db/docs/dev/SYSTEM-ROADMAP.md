@@ -1,114 +1,64 @@
-# План доведения системы до качественного пользовательского результата
+# План: восстановить качество и довести до ограниченного выпуска
 
-Редакция 26.11.2026 после S1f (3b273d5). Заменяет прежний порядок E0-E7/S1-S8 в этом файле; история изменений и доказательства остаются в SYSTEM-PROGRESS и progress/. Старый широкий план P1-P7/K0-K4 хранится в archive/SYSTEM-ROADMAP-20261126.md. Область PoE1/3.30/Softcore. Цель первого выпуска — надёжно создавать, проверять и объяснять сильные реализуемые билды в заявленной области, не обещать глобальный оптимум.
+Редакция 26.11.2026 после S1g. Область PoE1/3.30/Softcore. Это единственный действующий порядок; прежние E/S/P/K обозначения в progress — история, не конкурирующие очереди. Цель: сильный проверяемый билд под запрос, exact XML и понятный гайд. Обещание глобального оптимума не является критерием выпуска.
 
-## Исходная точка
+## Состояние и решение
 
-- H-021 execution: три matched development семейства свежо replayed, две conditional intervention comparison пары; ED восстановление Supports и Cyclone recovery tradeoff измерены. [Результат и оставшийся scope](progress/matched-replay-results.md). Это частичное выполнение пакетов 1/2/6, не универсальное завершение action/provider gates. Active tree override acquisition rows интегрированы, effective-node mastery coverage остаётся unknown.
+- S1g, код2052782:1/10 valid против S1f6/10. Сильный Cyclone seed потерян, выбран scratch100.9k вместо34.2M boss DPS. Коммит12225b6 фиксирует результат. Tests501/501 не доказали полезность поведения.
+- Новый фильтр Supports зависит от непроверенного selected-main/scope и неполных marginal probes, а резерв до трети quota уменьшает coverage. У ED baseline и8 разных probes дают946762DPS; причина не доказана. Это нельзя интерпретировать как бесполезность всех Supports.
+- Решение: экспериментальную integration не считать принятой или пользовательской. Сначала локализовать и изолировать неудачное поведение, сохранить независимые исправления. Не ослаблять доказанные mechanic/resource/budget gates и не откатывать честные исправления только ради числа valid.
+- Последние доказанные частные результаты: Cyclone recovery-preserving repair -98.2->+105.3Mana/s ценой~2.7%DPS; ED447214->1581974DPS с5 измеренными Supports, но continuous mana deficit и upkeep/acquisition unknown. Это conditional development примеры, не готовые рекомендации.
+- Active model прежняя, UI load-only (automation=false). Данные/историю/negative evidence не удалять.
 
-- Сквозной workflow/XML/replay/guide и табло10задач работают. Лучший s1d8/10, последний S1f6/10,0certified,1793calcs/13.29task-min. Это регрессия с изменёнными resource semantics, не принятый прирост качества. Смешанный прогон не изолирует вклад каждой правки.
-- Корпусные пары показали: у Cyclone trim удалял Mana Leech (исправлено); у Guardian замена основного действия разрушила применимость recovery; у Essence Drain continuous casting не равно upkeep DoT. Fireball меняет связку/частоту и имеет attribute warnings. Полной нормализованной модели действий/providers ещё нет.
-- Double-count on-hit и EB payable pool исправлены a493dda. Универсальный предел2/s отозван; default continuous PoB, пониженная частота только отдельный обоснованный сценарий. Оплата одного события и устойчивость расхода различны.
-- Inherited mechanics checkpoint принят b54fe8c, весь audit A-D не закрыт. Tests492/492 pass, git был чистый. UI load-only (automation=false), модель прежняя; обучения нет.
+## **Приоритет 1 — локализовать регрессию и восстановить рабочую выдачу**
 
-## Что считать готовым продуктом
+1. Отдельно проверить вклад selected-main/scope, shortlist quota и нового обязательного support gate. Не смешивать их в очередной большой недиагностируемый прогон. Контрольная точка bdda3b8/S1f нужна для сравнения, не объявляется user-ready.
+2. Добавить экспериментальный shadow/off путь для недоказанной политики либо точечно изолировать её изменения; полезные config/resource fixes сохранить. Сильный ранее проверенный кандидат не теряется до получения допустимой замены или доказанного нарушения актуальных требований. Не использовать старый непроверенный XML как обход gate.
+3. Покрыть регрессии реальными integration controls: сильный seed не заменяется слабым fallback из-за исчерпания новой диагностической квоты; расходы не растут скрыто; отказ сохраняет конкретную причину. Не только mocked unit tests.
 
-1. Область поддержки опубликована: поддержанные archetypes/механики, бюджетные режимы и ограничения. Неподдержанный запрос распознаётся до дорогого поиска; отказ объясняет отсутствующие данные/возможные изменения запроса.
-2. Выдача содержит exact XML, воспроизводимый fresh replay, условия сценариев, выполняемые ограничения и понятный русский гайд. Никаких критических hard failures или скрытых provider/resource assumptions.
-3. Готовый билд, условный прототип и обоснованный отказ — разные результаты. Неизвестная acquisition/цена блокирует утверждение «реализуем в бюджете», но не уничтожает полезный условный результат. Условный прототип не выдаётся за готовую рекомендацию.
-4. Сила измерена относительно сопоставимых reference builds по нескольким осям; нет выигрыша только за счёт config, уровня, дополнительных очков/дорогих недоступных предметов или ослабления критериев.
-5. На замороженных поддержанных feasible задачах целевой valid-useful rate не ниже80%; в старом табло ориентир8/10 и4/6 остаётся диагностическим, не новым независимым доказательством. Заведомо infeasible/без цен бюджетные задачи оцениваются отдельно как корректные отказы. До нового final test зафиксировать состав/размер/пороги, публиковать фактические числа и неопределённость, не выбирать пороги после результата.
-6. Доказано воспроизведение из нового чата, остановка/восстановление, отсутствие потери лучшего завершённого результата; fresh environment/setup проверяется отдельно. Ключевые нерассчитываемые механики подтверждены игровыми наблюдениями либо исключены из готовых рекомендаций.
+Приёмка: причинный диагноз и воспроизводимый рабочий путь без навязанной регрессии. Возврат одного лишь счётчика недостаточен: по задачам сравниваются сила, защита, constraints, unknowns и затраты. Это ближайший пакет; новые механики/манаремонты до него не приоритет.
 
-## Порядок крупных пакетов
+## **Приоритет 2 — доказать, что измеритель Supports измеряет нужный навык**
 
-### 1. Исправить смысл действий и сохранить авторские решения (E2/S1)
+Проверять exact main group/active skill/minion selection, damage scope/basis, scenario/conditions и engine outputs на baseline/каждой пробе. Known-sensitive positive control обязан изменять выбранный результат; irrelevant control не должен ошибочно становиться strong. Flat output по разным изменениям — diagnostic failure/unknown до установления причины, не nonpositive truth. Проверить несоответствие transient changes и сохранённого XML/selection/cache.
 
-Закончить matched author->seed->final audit на проблемных и контрольных линиях. Различать player action, upstream trigger/attack, paid event/repeat, channel ticks, поддержание DoT, создание/замену minions, подготовку/utility, life/ES cost. Выводить affordability, continuous stress, обоснованный upkeep и provider uncertainty отдельно. Не подменять неизвестную частоту произвольной константой и не принимать continuous deficit за доказательство игровой неработоспособности.
+Замер полезности учитывает Damage/DoT/utility/conditions: applied metadata недостаточно, но отсутствие роста одного DPS также не доказывает бесполезность. Пять сильных Supports — правило пользователя; не заполнять связку вредящими/фиктивными Gems и не выбирать Supports по дешёвой мане. Сначала сохранить и проверить авторскую связку, потом искать замену. Независимые marginal gains не складываются как совместный выигрыш.
 
-Сохранять связку main skill->scaling->resource providers->defence при trim/смене Skill/Supports. Смена типа действия должна инвалидировать старые предположения о leech/recovery. Источники условия в XML проверяются; provider-clean intervention не proof uptime. Устранить доказанные extractor/scenario/adaptation ошибки общим контрактом, не списком исключений Skills.
+Приёмка: несколько реальных разных архетипов, включая ED/Cyclone и доступный minion или trigger control, exact baseline/modified/final evidence и понятные positive/negative/unknown. Отдельная диагностика до доказательства не становится новым обязательным фильтром всей выдачи.
 
-Только затем bounded final seed repair настоящих deficits: >=5 сильных Supports сохраняются, mana flask нет, Supports ради маны не менять. Leech/cost reduction/иногда EB/regen применять при доказанной применимости с учётом защиты. Не тратить весь пакет на новые repair strategies.
+## **Приоритет 3 — безопасно встроить улучшение и доказать пользу**
 
-Приёмка: несколько exact matched chains с объяснением каждой потери/условия, regression controls, ни одного нового pass за счёт спрятанного unknown; весь ресурсный расчёт согласован с guide/gates. Старые ошибки не пересчитывать снова без причины. Одно табло после стабильного кода, прогноз до run; не повторять до удачи.
+В одной заранее заданной квоте сбалансировать shortlist, проверку совместной связки и final replay; не забирать ресурсы без оценки coverage. Новая связка принимается только после проверки точного конечного XML с текущими providers/constraints. Сохранить причинную архитектуру seed, не сбрасывать нужные recovery/Pantheon/distance молча и не оставлять недоказанные buffs как факты.
 
-### 1а. Преобразования дерева: Timeless Jewels, Tattoos, Runegrafts
+Разделять affordability, continuous stress и evidence-based upkeep. Universal2/s запрещён; новые repair стратегии только для доказанных remaining deficits, bounded и после сильных Supports. Проблема маны не должна поглотить весь пакет.
 
-Сквозная задача достоверности для пакетов1-3; автоматическая оптимизация относится к пакету4, цена/получение — к пакету5. Не откладывать проверку уже импортированных преобразований до реализации их подбора.
+Сначала реальные end-to-end regression controls, затем full tests на стабильном коде. После этого ОДИН frozen scoreboard с прогнозом и коммитом до run. Сравнить с S1g/S1f и индивидуальными references, учитывая изменённые правила. Никаких rerun до удачи. Если нет пользы или есть необъяснённая регрессия — новая политика остаётся off/experimental, вывод и evidence сохраняются, «улучшение» не объявляется.
 
-Текущий результат только статической проверки кода: pinned PoB содержит загрузку seed-based Timeless преобразований (локально установлены GloriousVanity/LethalPride/BrutalRestraint/MilitantFaith/ElegantHubris/HeroicTragedy), Tattoos через hashOverrides, Runegrafts через AlternateMastery. Локальный TattooPassives каталог содержит32записи Runegraft; это присутствие данных, не availability лиги или исчерпывающее покрытие эффектов. Tattoo effects доступны как источники в design reverse. Полный подбор/применение, purchase ledger и собственная валидация всех этих преобразований не доказаны.
+Приёмка: несколько полезных реальных generator artifacts, origin lineage, exact fresh replay, сильные совместимые Supports, честные providers/resources/цены, без необъяснённых потерь прежних результатов. Не unit-pass вместо product acceptance.
 
-**Сначала контрольный пакет:**
-- Репрезентативные нейтральные XML с точными Timeless seed/вариантом/завоевателем/socket, Tattoo node overrides и Runegraft Mastery overrides. Проверить импорт -> расчёт -> правку/адаптацию -> экспорт -> fresh replay; сохранить source identity и mapped effective nodes. Нельзя считать успешную загрузку доказательством работающего эффекта.
-- Проверить исходное и фактически преобразованное дерево: Attributes/requirements, topology/allocation, stats/conditions, mastery effect identity, ограничения числа/совместимости и radius, где они определены pinned data. Unknown constraints не pass.
-- Проверить подозрение: собственная mastery-валидация сверяет исходные обычные эффекты и может ложно отклонять Runegraft. Это гипотеза по коду, не установленный баг. Контроль должен различать корректный AlternateMastery, неверный обычный effect и недопустимый override; не принимать любой override как обход проверки.
-- Seed trim/смена ветви/socket/Jewel не должны терять override или сохранять устаревший расчёт. Пересчитать providers, resources, defence и damage scope после изменения. Аффиксы, влияющие на преобразованные узлы, не оценивать по статическим исходным stats.
-- Ablation Timeless сейчас пропускается из-за структурного изменения дерева. Не выдавать skipped за negligible; корректная абляция требует пересчёта всей затронутой конструкции. Сопоставимость с корпусом/семейства должны учитывать transformation identity и происхождение, иначе conditional/not_comparable.
+## Следующий этап — сила относительно референсов и адаптация
 
-**Затем подбор и достижимость:**
-- Bounded search по Timeless type/seed/socket и окружающим ветвям вместе с equipment/resource/defence; не полный перебор всех seed и не доказательство глобального оптимума.
-- Tattoos: сравнить добавленный эффект и потерянный исходный stat/Attributes с учётом потребностей вещей/Gems, допустимости узла и требуемого количества.
-- Runegrafts: сравнить замену обычной Mastery и альтернативных эффектов с учётом доступности узла/ограничений; число выбранных эффектов не заменяет полезность.
-- Связать exact variants/quantity/application operations с price/acquisition manifest; для Timeless учитывать точный seed/variant, для Tattoos/Runegrafts — конкретный тип и количество. Отсутствующий quote unknown, не бесплатность. Наличие в PoB/client не подтверждает league acquisition. В GUIDE показывать места применения, исходные/заменённые эффекты, измеренный вклад и неизвестности.
+После восстановления качества использовать existing build card replay/strength, не строить новый framework. Малый заранее выбранный cohort пересчитать на текущих exact XML; сопоставить skill/scope/scenario/providers/уровень/очки/правила/цену. При маломn — отдельные multi-axis deltas, не percentile; unpriced conditional не equal-budget winner. Существующий корпус730cards/584migrated со старыми hashes не готовая таблица эталонной силы.
 
-Приёмка: положительные/отрицательные controls на transformation identity и effective tree; сохранность после adaptation/export; fresh engine replay и честный ledger/coverage. До этого не заявлять полную поддержку. Предположения о сочетании разных преобразований проверять по pinned engine и источникам, не угадывать порядок. Новых сетевых загрузок/таблиц этим пунктом не разрешается.
+Далее seed-first против scratch-first на одинаковом бюджете; потом deep refinement 2-3 архитектур и совместные tree/items/Jewels/Clusters, закрытие полезных coverage gaps. Каждое расширение — по обнаруженному ограничению и измеримому результату, не ради количества возможностей.
 
-### 2. Научиться измерять силу, а не только валидность (E1/S3)
+## Финальный этап — ограниченный качественный выпуск
 
-Добавить comparison eligibility и percentiles/relative deltas против референсов того же Skill/семейства. Сопоставить scenario, main scope, uptime, уровень/очки, правила Gems/Supports, стоимость/доступность. Где бюджет или нормализация неизвестны — отдельный conditional slice, не ранжировать как equal-budget победу. По малой выборке показывать размер и ограничение, а не уверенный percentile.
+Публично указать поддержанные archetypes/content/режимы и исключения. Готовый билд, условный прототип и обоснованный отказ — разные результаты. Exact XML/fresh replay, выполненные обязательные условия, понятный RU guide (действия, scaling, ресурсы, защита, слабости/uptime, покупки/альтернативы/unknown), import и stop/recovery/new-chat handoff. Непроверенная campaign progression явно omitted; не обещать полный leveling в ограниченном endgame выпуске.
 
-Отчёт одновременно показывает damage, max hit по типам, recovery/resource, EHP с caveats, defence weaknesses, удобство/proxies и unresolved mechanics. Одной медианой DPS нельзя компенсировать неработоспособность или защиту. Нормы корпуса — ориентиры по архетипу, не одинаковые обязательные suppression/block/ES для всех.
+Новые final-test families и критерии заморозить ДО настройки; старые scoreboard independent уже development/regression evidence. Цель >=80% полезно-валидных среди заранее объявленных поддержанных feasible задач; заведомо infeasible/неоценённые бюджетные случаи отдельно проверяются на корректный отказ. Размер/пороги до test, фактические числа и неопределённость открыто. Ключевые механики вне PoB проверить игрой либо исключить из готовых рекомендаций.
 
-Приёмка: можно объяснить, почему валидный билд слаб, где уступает reference, что именно мешает улучшению; frozen dev protocol до изменения search.
+## Отложено, но не потеряно
 
-### 3. Стартовать с подходящих сильных архитектур (E4/S2)
+- Timeless Jewels/Tattoos/Runegrafts: existing packet research/lab/effective-tree-controls-20261126 исполнен16calls; Int/Str deltas видны, Override intent в purchase manifest исправлен bdda3b8. Нужны effective PassiveSpec snapshots, normal/AlternateMastery identity с wrong-target/duplicate/unknown controls и mutation replay. До этого полная поддержка unknown. Подбор seed/socket и цены/доступность — отдельная задача после correctness. Если конкретный импорт блокируется этим дефектом — точечное исправление можно поднять раньше, не расширять весь поиск.
+- Крафт/предметы/защита: only concrete output gaps; legality и exact acquisition, unknown price не0. Нормы корпуса не одинаковые обязательные defence templates для всех.
+- Корпус: сначала metadata/provenance/семейства, targeted gap-based expansion и новые final reservations. Не массовый сбор и не ещё600абляций. Source popularity не proof correctness.
+- Обучение frozen до проверенных addition/replacement/package trajectories и новых заранее разделённых families. Acceptance по качеству конечных билдов/эффективности расчётов; consumed contextual31final не использовать для tuning. После двух честных неудач модель убрать из critical path, оставить статистику.
 
-Seed-first сравнить со scratch-first при одинаковых ресурсах. Reference выбирается по request fit, legality, сопоставимой силе и происхождению, а не популярности/наибольшему импортированному DPS. Не переобозначать авторский Skill без перестройки причинной схемы. Scratch остаётся для новых/непокрытых архитектур, выбор объясняется.
+## Правила работы и остановки
 
-Приёмка: несколько областей запроса проходят адаптацию без потери ключевых providers; сохранены несколько разнообразных кандидатов и честные отклонения. Сравнить результат против исходной архитектуры и альтернативного пути.
+Один integration owner. Этот чат координирует, реализация в новых рабочих сессиях. Крупный пакет = законченный результат с небольшим числом зависимых изменений; не поручать одновременно десятки подсистем и не заканчивать только scaffolding.
 
-### 4. Глубоко улучшать перспективные варианты (E4/S4-S5)
+Перед исходниками свежие jobs/freeze/UI, snapshot, preserve automation=false. Никаких изменений scripts/ui/data во время calculations acceptance/tests/scoreboard. Syntax/targeted в работе, full node --test перед code-package commit. Полный дорогой scoreboard только после локальных доказательств; отрицательный результат сохранять и выключать недоказанное, а не повторятьrun.
 
-Лестница расчётов: ограниченный широкий отбор ->2-3архитектуры ->глубокая доводка лидеров; caps и остановки до run. Совместные tree routes/Notables/Masteries/Jewels/Clusters/items/resources/defence, полная стоимость подключения и равенство очков. Проверять coverage gaps (сокеты/очки/anoint/curse/exposure/auras/implicits/affixes/Pantheon), брать только полезные и достижимые варианты.
-
-Отключённые adaptive/triples не включать обратно без отдельной гипотезы и честного равноресурсного доказательства. Occupied/nested Clusters/Bloodline при отсутствии replay остаются omitted. Внешняя форма дерева не критерий качества.
-
-Приёмка: измеримое улучшение целых допустимых результатов, constraints сохранены, exact XML/scenario replay; ошибки/omitted и расходы видимы.
-
-### 5. Сделать предметы достижимыми и защиту достаточной (E6/S6-S7)
-
-По пробелам табло подключать unique/rare/Jewel/Cluster alternatives и существующий knowledge/craft engine. Проверять item state, Influence, fracture/corruption/metamods, Links, операции, вероятность/риски и расходы. Price estimate не delivered quote; unknown prices не0. Не расширять каталог без применения.
-
-Defence constraints задаются контентом и архитектурой: elemental caps, chaos/ailment/corrupting blood и прочие risks, hit/DoT/recovery. Unknown immunity/provider не pass; не навязывать один defensive template всем.
-
-Приёмка: предложенный обязательный комплект имеет доказанный способ получения/цену либо явно остаётся conditional, слабости понятны, сравнение не пользуется нереальными affixes/availability.
-
-### 6. Пользовательская выдача и проверка выпуска (E5/E3/S8)
-
-Гайд объясняет фактический XML: почему работает Skill, какие Supports применены, действия/ресурсы, защита/слабости, условия uptime, обязательные и stress сценарии, метрики/scopes, варианты/цена компромисса, порядок приобретений и next upgrades. Поля unknown перевести в конкретные действия, не скрывать в JSON.
-
-Отдельно проверять campaign/early maps/Atlas/endgame переходы; не выдумывать progression. Для первой ограниченной endgame-версии честно объявить отсутствие leveling, вместо обещания полного guide. Проверить импорт XML, fresh replay, clean setup, stop/recovery/new-chat handoff, пример честного отказа и пример conditional результата. UI обучения не превращать в форму заказа билдов.
-
-Независимую final матрицу заморозить ДО разработки по ней; текущие многократно изученные independent задачи считать regression/development evidence. Игровые проверки небольшие и конкретные (прогноз до наблюдения, observe), результат сохраняется. Выпускать в ограниченной подтверждённой области, расширять по доказательствам.
-
-### 7. Обучение после качественных данных (E7)
-
-Оставить текущую модель frozen до task-specific addition/replacement/package trajectories с pre-result features, parent/XML/scenario identity, mastery effects, legality/errors/unknown и фактическими gains. Removal tiers не переименовывать в upgrade truth. Новые family dev/validation/final splits до обучения; contextual31 final consumed.
-
-Acceptance — больше качественных допустимых билдов/лучший probe efficiency при равных ресурсах, не только classification accuracy. Старый active/rollback сохраняются, gates не ослабляются. Если две честные попытки без выигрыша — эмпирическую модель убрать из critical path, оставить статистику.
-
-## Корпус: расширять выборочно, не по счётчику
-
-Имеющихся примерно730карточек достаточно для начала диагностики, но не для всех механик и уверенного независимого сравнения. Сначала inventory: уникальные families/дубликаты, native/migrated patch, полнота XML, scenario/providers, ресурсная схема, содержимое guide/progression, бюджет/дата/availability и provenance. Карточка не равна независимому качественному билду; популярность не proof correctness.
-
-Следующая выборка закрывает конкретные пробелы: action/resource families, разные scaling/defence, редкие archetypes и support interactions, бюджетные категории и переходы. Особый приоритет — хорошие сравнимые author->adaptation examples и НОВЫЕ final-test families, зарезервированные до tuning. Где нет gameplay/цены/условий, metadata null. Новые references сначала размечаются/проверяются, не автоматически вливаются в обучение.
-
-Критерий импорта: добавляет покрытие или независимость, есть источник и достаточная проверяемость. Не цель «ещё600/1000билдов», никаких массовых абляций. Отдельно фиксировать evaluation-use/learning eligibility/family reservations. Сеть только явно по запросу; существующие разрешённые hosts/catalogs из AGENTS, никаких обходов/сбора запрещённых источников.
-
-## Выполнение и заметки
-
-Ближайшая большая сессия: пакет1 + основа comparison eligibility пакета2, затем пакет3. Не тратить весь заход на ресурсные микроправки; при отсутствующих данных фиксировать unknown и продолжать независимое. Несколько законченных commits за заход допустимы.
-
-Во время работы syntax/targeted tests; полный node --test перед каждым code-package commit по текущим правилам. До дорогого scoreboard прогноз/commit, стабильный source и freeze, один осмысленный run; полные benchmarks не повторять до удачи. UI load-only/automation=false, очередь не запускать, модель не активировать. Один integration owner, без изменений при evaluation/run.
-
-Прогресс фактический в SYSTEM-PROGRESS/профильном progress, текущая передача NEXT-SESSION редактируется на месте. Старые completed задачи не поручать повторно. Не обещать идеальность/глобальный оптимум по тестам. Инварианты AGENTS неизменны: неизвестное не pass/0, omitted не отсутствие вариантов, PoB не игровой тест, данные/личные пути не публиковать.
+Commits законченных пакетов текущей ветки разрешены,push/PR/merge нет. Без новых API/ключей/серверов/сетевого сбора/обучения. Личные builds/main/глобальные настройки не менять. ASCII filenames/Notes,RUUTF8,tracked без личных путей/данных. Unknown не pass/0,omitted не отсутствие вариантов,PoB не игровой тест. История и evidence в SYSTEM-PROGRESS/progress, текущая передача NEXT-SESSION короткая и без конкурирующих приоритетов.

@@ -170,7 +170,7 @@ export function createTrainingServer({ root = projectRoot, runner = runCommand, 
       try {
       if(search)atomicJson(path.join(workspace,'search-history',randomUUID()+'.json'),search);
       search={status:'running',target:b.target,found:0,added:0,duplicates:0,excluded:0,text:'Начинаем поиск'};
-      automation.enabled=true;saveAutomation();clearTimeout(autoTimer);
+      clearTimeout(autoTimer);
       const update=extra=>{Object.assign(search,extra);atomicJson(searchFile,search);};update({});
       searchBuilds({root,target:b.target,stopped:()=>shuttingDown||search.stop_requested,update,load:async url=>{
         const known=readCards(path.join(root,'research/lab/cards')).find(c=>c.identity?.source===url);

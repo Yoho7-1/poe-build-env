@@ -19,7 +19,7 @@ const mod = {
   item: lazy('./item-builder.mjs'), appraise: lazy('./item-appraise.mjs'), acquire: lazy('./design-acquisition.mjs'), robustness: lazy('./design-robustness.mjs'), compare: lazy('./search-compare.mjs'), searchBench: lazy('./bench-design-search.mjs'), observe: lazy('./observations.mjs'), lab: lazy('./lab.mjs'),
   bench: lazy('./lab-bench.mjs'), card: lazy('./build-card.mjs'), corpus: lazy('./corpus.mjs'), learn: lazy('./corpus-learn.mjs'),
   discover: lazy('./corpus-discover.mjs'), novelty: lazy('./novelty.mjs'), norms: lazy('./corpus-norms.mjs'), design: lazy('./design-generate.mjs'),
-  taxonomy: lazy('./mechanic-taxonomy.mjs'), principles: lazy('./corpus-principles.mjs')
+  taxonomy: lazy('./mechanic-taxonomy.mjs'), principles: lazy('./corpus-principles.mjs'), scoreboard: lazy('./scoreboard.mjs')
 };
 export const lazyModules = mod;
 
@@ -100,6 +100,7 @@ function agentUnlocked(args) {
   if(command==='design'&&rest[0]==='robustness') return mod.robustness().robustnessCommand(rest.slice(1));
   if(command==='compare'&&rest[0]==='run'){const {options}=flags(rest.slice(1),['out','budget'],[]);if(!options.out)throw Error('compare run --out <new dir> [--budget 400]');const r=mod.searchBench().compareDesignSearch({out:path.resolve(options.out),budget:Number(options.budget??400)});return {verdict:r.verdict??null,keep_baseline:r.keep_baseline??null,out:options.out,next:'compare summary '+options.out};}
   if(command==='compare') return mod.compare().searchCompareCommand(rest);
+  if(command==='scoreboard') return mod.scoreboard().scoreboardCommand(rest);
   if(command==='design') return mod.design().designCommand(rest);
   // price status|refresh (freshness, network refresh) live in price-refresh.mjs; list|get|import stay below.
   if(command==='price'&&priceOperations.has(rest[0])) return priceCommand(rest);
@@ -225,6 +226,7 @@ function agentUnlocked(args) {
     ...mod.acquire().acquireHelp,
     [mod.robustness().robustnessHelp.usage]:mod.robustness().robustnessHelp.note,
     ...mod.compare().searchCompareHelp,
+    ...mod.scoreboard().scoreboardHelp,
     'compare run --out <new dir> [--budget 400]':'Real equal-budget comparison of design search sides (default joint_search off vs on) on the 8 neutral tasks; long CPU run under the operation lock; run only with user consent and a code/data freeze (fingerprint checked per side)',
     ...priceHelp,
     ...mod.craftKnowledge().knowledgeHelp,

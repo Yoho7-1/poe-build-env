@@ -59,3 +59,5 @@
 26. Search integration поверх a3773f7: F1 skills merger, F2 pre-evaluate dedup, F3 bounded stress alternatives; point transfers/refill, resource quotas и physical-socket preservation. 34 уникальные целевые проверки (27 + 6 local + 1 search-delivery), smoke automatic local и joint search с exact replay. Без benchmark/обучения; SYNTHETIC цены.
 
 27. S8 workflow CLI и отдельный conditional prototype: exact XML/state handoff, bounded refinement, durable stage failures, quote requests и RU guide. Local smoke даёт полезный XML при unconfirmed ценах; selected null/certified false, robustness partial/unknown сохранены. Syntax + 8 целевых tests pass. Полный S8 ещё не закрыт: реальный scratch handoff и реальный evidence import не доказаны. См. progress/s8-e2e.md.
+
+28. Планирование после полного аудита (26.11.2026): сохранён план дальнейших исправлений и развития; ближайший приоритет пользователя изменён на K0-K4 (знания, теги/моды, Bench/Harvest, acquisition, стоимость и риск крафта). Подробности и критерии в SYSTEM-ROADMAP, точка старта обновлена в NEXT-SESSION. Только документация: новые данные/механики/источники не импортированы, tests/benchmark не запускались.

@@ -15,7 +15,7 @@ const lazy = file => { let m; return () => (m ??= require(file)); };
 const mod = {
   learning: lazy('./learning.mjs'), query: lazy('./compact-query.mjs'), environment: lazy('./environment.mjs'), mechanics: lazy('./mechanics.mjs'),
   store: lazy('./build-store.mjs'), pob: lazy('./pob.mjs'), pobPool: lazy('./pob-pool.mjs'), pobCli: lazy('./pob-cli.mjs'), analysis: lazy('./analysis-cli.mjs'),
-  reference: lazy('./reference-store.mjs'), data: lazy('./data-cli.mjs'), craftSim: lazy('../experiments/craft-lab/v2/cli.mjs'),
+  craftKnowledge: lazy('./crafting-knowledge.mjs'), reference: lazy('./reference-store.mjs'), data: lazy('./data-cli.mjs'), craftSim: lazy('../experiments/craft-lab/v2/cli.mjs'),
   item: lazy('./item-builder.mjs'), appraise: lazy('./item-appraise.mjs'), acquire: lazy('./design-acquisition.mjs'), robustness: lazy('./design-robustness.mjs'), compare: lazy('./search-compare.mjs'), searchBench: lazy('./bench-design-search.mjs'), observe: lazy('./observations.mjs'), lab: lazy('./lab.mjs'),
   bench: lazy('./lab-bench.mjs'), card: lazy('./build-card.mjs'), corpus: lazy('./corpus.mjs'), learn: lazy('./corpus-learn.mjs'),
   discover: lazy('./corpus-discover.mjs'), novelty: lazy('./novelty.mjs'), norms: lazy('./corpus-norms.mjs'), design: lazy('./design-generate.mjs'),
@@ -78,6 +78,7 @@ export function agent(args) {
 function agentUnlocked(args) {
   const [command,...rest] = args;
   if(command&&command!=='help'&&command!=='craftsim'&&(rest.includes('--help')||rest.includes('-h')))return groupHelp(command,rest.filter(x=>x!=='--help'&&x!=='-h'));
+  if(command==='knowledge')return mod.craftKnowledge().knowledgeCommand(rest);
   if(command==='query') return mod.query().compactQuery(rest);
   if(command==='learning') return mod.learning().learningCommand(rest);
   if(command==='bootstrap') return mod.environment().bootstrap(rest[0] ?? 'main');
@@ -226,6 +227,7 @@ function agentUnlocked(args) {
     ...mod.compare().searchCompareHelp,
     'compare run --out <new dir> [--budget 400]':'Real equal-budget comparison of design search sides (default joint_search off vs on) on the 8 neutral tasks; long CPU run under the operation lock; run only with user consent and a code/data freeze (fingerprint checked per side)',
     ...priceHelp,
+    ...mod.craftKnowledge().knowledgeHelp,
     ...mod.observe().observeHelp,
     ...mod.lab().labHelp,
     ...mod.bench().benchHelp,

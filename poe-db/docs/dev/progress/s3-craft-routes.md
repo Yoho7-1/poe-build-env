@@ -67,3 +67,17 @@
   - добавляет в результат список `omitted`;
   - `routes:null` выключает новые маршруты.
 - CLI `agent.mjs` патч не трогает. Флаг для `assume.harvest_swap_cost` можно добавить позже.
+
+## Пакет29 — knowledge facade, 26.11.2026
+
+Локально реализован общий read-only knowledge CLI поверх pinned craft-lab catalog, без копирования базы или импорта новых источников. K0 inventory: 1707 craftable bases, 41336 mods (все domains), 782 bench recipes, 1183 currency/resource records, 69 currency handlers, 107 essence records, 445 fossil records (named count отдельно), 115 rules; 90 rules имеют прежний patch provenance. Эти числа не доказывают игровую полноту или доступность лиги. Matrix сохраняет unknown search coverage и gaps.
+
+K1: in-memory индексы mod/base/spawn/generation/stat/group/domain/side/class; точные AND filters, поиск базы/class и mod stats/groups/tags; при base/ilvl/influence допустимый пул, weights и tier считает прежний engine. Источники мода связывают точные Bench/Essence IDs, Harvest tags и Fossils с явным blocks_tag/changes_tag_weights. Связь по тегу не объявляется способом гарантированно получить мод.
+
+K2: каталог всего локального Bench с фильтрами class/base/tag/stat, provenance, base cost, unknown unlock; 42 Harvest entries из существующих rules (включая 12 элементальных swaps с неизвестными конкретными Lifeforce types). Costs и applicability на scenario через старые costOf/session step; corrupted socket surcharge, unlock, item constraints не обходятся. Harvest наследует patch/confidence, не переаттестован как 3.30 game fact.
+
+K4 частично: bounded fixed-route samples через тот же engine, учёт уже потраченного при ошибке, target success fraction при заданной target, resource totals/means и monetary sample quantiles. Новый ресурсный price contract описан в LOCAL-PRICES; unknown total null, synthetic только в tests. No optimal-policy/acquisition/affordability claim.
+
+Проверки: syntax agent/knowledge; 7/7 targeted crafting-knowledge tests (pool parity, namespaces, provenance, Harvest unknown, dated prices, corrupted Bench/unlock, fixed-route failure spend); локальный CLI smoke Harvest life reforge на neutral Vaal Regalia: model_probe_pass, 75 Wild по прежней таблице, money unknown, 6 cited rules. Evidence research/lab/ui/checks/knowledge-inventory.json и knowledge-smoke/report.json; цены не собирались. Full suite, PoB search и обучение не запускались.
+
+Осталось: внешняя актуальность рецептов/числовых таблиц не перепроверена; recipe unlock sources unknown; база не расширилась новыми независимыми фактами, расширились связи/доступность знаний для ассистента. Полнота Bench handlers не доказана для всех 782 recipes. Источники модов не покрывают все специальные способы. Нет автоматического использования новых source-links всем поиском билдов и нет оптимизации route policy/risk. Продолжать со сверки Bench/Harvest, provenance и недостающих операций; сеть требует отдельного запроса пользователя.

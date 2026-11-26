@@ -202,3 +202,7 @@ K0 -> K1 -> K2 -> K3/K4 небольшими законченными пакет
 8. Законченная выдача S8: scratch -> verified handoff -> refinement -> robustness -> quotes/import -> XML/guide/tradeoffs/progression; recovery из нового чата и одинаковый файловый контракт клиентов. S8 остаётся частичным до реальных доказательств.
 
 Доказательства аудита: 9 executable mechanic rules; 56 cards; fresh taxonomy 1218 mod names/727 condition vars/23 gaps, keyword coverage не доказательство. Чистый contract probe допускает certified при вложенном mechanics unknown и pass всех верхних checks; это не наблюдение реального сертифицированного билда. Corpus summary 730 cards не равен числу независимых builds активной модели. Крупные benchmark/full suite и игровые проверки в этом аудите не выполнялись.
+
+### Факт пакета29 (26.11.2026)
+
+K0 inventory и K1 typed index/source links доступны через knowledge CLI; K2 локальный Bench/Harvest catalog и costs/probes, K4 fixed-route resource samples реализованы частично. Новых внешних знаний не импортировано. Точный статус, tests и gaps: progress/s3-craft-routes.md. Ближайшее: сверка coverage Bench/Harvest, unlock sources, старых 3.29 claims и подключения links к поиску; не объявлять весь K0-K4 завершённым.

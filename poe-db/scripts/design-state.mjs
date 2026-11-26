@@ -48,7 +48,7 @@ export function evidenceChecks({xml,run,scenario,context,authorItems=false}){
  c.scenarios=!context.definition?{status:'unknown',reason:'scenario_not_defined'}:{status:run.scenario===scenario?'pass':'fail',name:scenario};
  const want=context.definition?.config??null;
  if(want&&run.config){const mismatch=Object.entries(want).filter(([k,v])=>run.config[k]!==v&&!(v===false&&run.config[k]==null)).map(([k])=>k);c.configuration={status:mismatch.length?'fail':'pass',checked:Object.keys(want).length,mismatch};}
- if(Array.isArray(run.unparsed_item_modifiers)){const {ours,author}=splitUnparsed(run.unparsed_item_modifiers,authorItems);c.items={status:ours.length?'fail':'pass',unparsed:ours.length,...(author.length?{author_unparsed:author.length,basis:'author item lines not modelled by PoB; numbers are a lower bound'}:{})};}
+ if(Array.isArray(run.unparsed_item_modifiers)){const {ours,author}=splitUnparsed(run.unparsed_item_modifiers,authorItems);c.items={status:ours.length?'fail':'pass',unparsed:ours.length,...(author.length?{author_unparsed:author.length,effect_direction:'unknown',basis:'author item lines not modelled by PoB; numbers are conditional, effect direction unknown'}:{})};}
  const assessment=resourceAssessment(resourceModel(run.output??{}));
  c.resources={status:"unknown",assessment};
  const o=run.output??{},sustain=coreMetrics.mana_sustain.read(o),payable=o.ManaCostPayablePool??o.ManaUnreserved;

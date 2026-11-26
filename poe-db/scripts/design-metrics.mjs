@@ -29,7 +29,7 @@ export function summarise(final, boss, rare, gem, groups, { authorItems = false 
     unmet_requirements: warnings.filter(w => /do not meet|too many gems|not enough sockets/i.test(w)), skill_disabled: final.skill_disabled_reason ?? null,
     // Flask activation triggers ("Used when Charges reach full", the kit's automatic flasks) carry no stat: PoB leaves
     // them unparsed and models them through the slot's active flag, so they are not unparsed kit modifiers.
-    // Author lines stay visible (PoB numbers are a lower bound for them) but are not a kit failure.
+    // Author lines stay visible; their unmodelled effects can help or harm, so the numeric direction is unknown.
     unparsed_item_mods: unparsed.ours.length, author_unparsed_item_mods: unparsed.author.length,
     author_unparsed_item_modifiers: unparsed.author.map(u => ({ slot: u.slot ?? null, line: u.line ?? null })), engine_warnings: warnings,
     budget: final.budget ?? null

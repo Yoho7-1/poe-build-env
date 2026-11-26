@@ -1,3 +1,17 @@
+# План после architecture-retention acceptance
+
+Код4f5f10d: 7/10 replay-valid, 5 request-fit, 0 certified; tests516/516. [Поимённые результаты и причины](progress/architecture-boundary-retention.md). Прежние пять fits сохранены, два дополнительных не получены. Это bounded correctness/conditional delivery, не общий production upgrade.
+
+1. ED/HFT: читать exact author/seed scope, неподтверждённый HFTTotems16/limit4 и сохранённые regen-only boundaries. Проверять paid refresh/placement и utility schedules с evidence. Continuous stress не заменять предположенной меньшей частотой.
+2. Champion: сохранять native Bladefall и измеренную Wand correction; разбирать active unparsed Dawnbreaker и остальные выбранные строки, exceptional gem acquisition, обязательные scenarios и providers. Не добавлять фиктивные Supports и не выключать gates ради request fit. Источник Earthshatter уже не проходит Life4000; это не потеря только от trim.
+3. Saboteur: ES recovery отдельно от Mana; точные Weapon2/Helmet/Body Armour structural failures, delivered variants/operations и300Chaos quotes. Неподтверждённое не0 и не infeasible.
+4. Skeletons/minions: mandatory scenarios, actor/scope, utility Supports, AG/Spectres и shared EB/MoM остаются условными.
+5. Transfer/learning: свежие семейства по имеющейся истории не доказаны. Decision pairs сохранены; перед будущей настройкой нужен подтверждённый exposure split. Активная модель frozen, массовые ablations и retraining отложены.
+
+Не rerun этого же кода до удачи. Новый конкретный defect требует forecast, целевых controls, full node --test перед code commit и отдельного frozen acceptance. Один owner; source/data/UI frozen при расчётах; main/profile/global settings не менять, сеть только по запросу. UIload-only/automationfalse. Push/PR/merge нет.
+
+## Исторический план стабилизации
+
 # План после проверенной стабилизации
 
 Актуальный код62daa96 и frozen fingerprint 4c2083c3351cb9528a5b2de1848aa21b4284feed135f53fe57f9c713963e32c8; результат и доказательства: [stabilization-resource-reservation](progress/stabilization-resource-reservation.md). Это действующее состояние, прежние S1 priorities являются историей.

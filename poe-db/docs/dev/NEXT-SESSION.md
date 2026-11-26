@@ -1,13 +1,13 @@
-# Передача — 26.11.2026, stabilization
+# Передача —27.11.2026, architecture retention
 
-Старт AGENTS -> bootstrap -> NEXT-SESSION -> HANDOFF.local -> SYSTEM-ROADMAP. Один integration owner; без новых чатов/агентов.
+Старт AGENTS -> bootstrap -> NEXT-SESSION -> HANDOFF.local -> SYSTEM-ROADMAP. Один integration owner, без новых чатов/агентов.
 
-Финальный код62daa96; fingerprint 4c2083c3351cb9528a5b2de1848aa21b4284feed135f53fe57f9c713963e32c8. Tests510/51052.205s. Final scoreboard-stabilization-release-20261126:6/10 valid,5 request-fit,0certified,1854logical evaluations; шесть exact share/import/fresh replay artifacts проверены отдельно36calls. Поимённый результат/отказы/история трёх frozen versions: progress/stabilization-resource-reservation.md.
+Код4f5f10d, tests516/516, 7/10 replay-valid, 5 request-fit, 0 certified, 1890logical evaluations +42exact artifact calls. Frozen scoreboard-architecture-retention-release-20261127, те же160+24+30. Поимённая база e25f0f5/62daa96 сохранена без rerun:6valid/5fit/0certified. Прежние пять fits сохранены; цель+2fit не достигнута. Подробности и ограничения: progress/architecture-boundary-retention.md.
 
-Исправлены: mana repair больше не заменяет Supports; null sustain не считается sustained; negative reservation не прячется EB pool; bounded repair продолжает untested candidates; excess Curse repair по exact alternatives/normalized baseline; seed minimum не вычитает finish reserve дважды; resource/defence/basis поля не теряются в handoff; unknown explosion source не печатается undefined.
+Общие исправления: open request сохраняет допустимый native seed action; explicit1/0overflow не ломает whole link; два exact conflicting-affix deletions измеряются в прежнем лимите; inactive unparsed variants отделены через pinned PoB; resource assessment сохраняет regen-only paid-event boundary как approximation, а не gameplay cadence.
 
-SRS497534boss/EHP64981/Mana+38.8 — conditional seed; Fireball596649, Cyclone44153738, Barrage2196398, GroundSlam3346463 сохранены. Skeletons288273 после reservation repair, EHP76574 вместо90004; scenarios unknown. Official compareS1j/I/F regression из-за этой объяснённой correction, общего production upgrade/8of10/сертификации нет.
+У author unparsed направление влияния unknown: числа PoB условны и не являются доказанной нижней границей. Активный отрицательный drawback Dawnbreaker сохранён в evidence.
 
-Открыто: ED/Hiero gameplay upkeep/continuous ресурсы; Saboteur budget/acquisition/items; Champion life/support/provider/attributes. Unknown не pass/0; omitted не отсутствие вариантов. Нужны конкретные evidence или bounded архитектурные изменения, не ещё один run неизменного кода и не новый framework. support_joint_search off/opt-in, marginal policy shadow; модель/corpus/pinnedPoB frozen.
+ED deficit уже у автора; HFT authorTotems16 при limit4, normalized engine4, continuous deficit остаётся даже после сохранения link. Champion Bladefall conditional, Life5220, boss7.749M, EHP100136, Mana+96.9; active Dawnbreaker/прочие unparsed и mandatory scenarios не закрыты. Saboteur: ES deficit отдельно от Mana+, structural failures и complete300Chaos unknown; final exact quotes сохранены. Skeletons scenarios unknown. Ни неизвестные цены, ни меньшая frequency не превращены в pass.
 
-Private delivery: research/lab/stabilization-20261126/delivery-final/INDEX-RU.md и manifest.json (ready0/conditional6/no_delivery4). Stop/resume checkpoint проверен ограниченным примером. UI4317 HTTP200, automationfalse/pending0/active0; managed direct Node server, supervisor launch blocked by policy, auto-restart/GUI не проверены. Main28/old active model unchanged. Commits разрешены, push/PR/merge нет.
+Private evidence research/lab/architecture-boundary-20261127, delivery-final/INDEX-RU.md. Native-only/HFT отрицательные controls и обе Wand alternatives сохранены. Свежий transfer split по локальной истории не доказан; consumed tasks не independent. Model/corpus/pinned engine frozen; обучение/абляции отложены. Main28, UIautomationfalse. Только законченные commits в текущую ветку; push/PR/merge, сеть и global changes запрещены.

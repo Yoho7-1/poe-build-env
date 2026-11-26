@@ -1,5 +1,10 @@
 # Прогресс SYSTEM-ROADMAP
 
+## 27.11.2026 — сохранение архитектуры и paid-event boundaries
+
+[Отчёт](progress/architecture-boundary-retention.md). Код4f5f10d, tests516/516. 7/10 replay-valid, 5 request-fit, 0 certified, 1890logical evaluations +42artifact checks, те же160+24+30. Сохранены прежние пять fits; цель+2fit не достигнута. Native Champion даёт conditional Bladefall; ED/HFT upkeep и Saboteur300Chaos не доказаны. Inactive variant diagnostics исправлены через PoB; active unparsed не скрыты. Model/main frozen, UIautomationfalse.
+
+
 ## 26.11.2026 — S1h: измеритель восстановлен, политика experimental
 
 [Результат и ограничения](progress/s1h-scoreboard.md). Код e9f5a43, tests502/502. Доказано маскирование selected ED/minion damage сторонним FullDPS, включая точное946762 S1g; selected scope исправлен, quota reserve снят, недоказанный mandatory marginal gate shadow. Один frozen scoreboard6/10 valid,0 certified,1782 evaluations: Cyclone44.154M boss/+101.5Mana восстановлен, Fireball регрессирует относительно S1f567027->394064; compare regression/keep_baseline. Три новых exact workflow artifacts проверены18 дополнительными calls; Cyclone5positive, Ground Slam2negative damage marginals, Skeletons2слишком малых вклада. Это не выполнение пяти strong Supports повсеместно. Generation evidence не автоматически final после workflow refinement. Пакет experimental; следующие действия — Fireball loss и bounded joint Supports/final workflow evidence, без повторного scoreboard до удачи. UI endpoint в конце недоступен; до работ automation=false, active/main не менялись.

@@ -568,7 +568,13 @@ function evaluateArchitecture({ dir, row, request, t, gems, budget, concurrency,
   // encounters (S1: a tail of 3 left a passed prototype without boss/rare metrics).
   const tailBudget=budget; budget=budget.sub(Math.max(0,budget.left()-SCRATCH_TAIL_CALCS));
   const S = budget.max;
-  const part = (f, min = 4) => budget.sub(Math.max(min, Math.floor(S * f)));
+  // Repairs (mana, attributes) decide validity; the layers before them are optional. A share of REPAIR_SHARE (at least
+  // 12, at most 45%) is kept out of the pre-repair layer caps (S1c: champion's 33-calc share and hiero's 89 were spent
+  // before the repairs ran, so a fixable deficit stayed a rejection).
+  const repairReserve = Math.min(Math.max(12, Math.floor(S * REPAIR_SHARE)), Math.floor(S * 0.45));
+  const pre = budget.sub(Math.max(0, budget.left() - repairReserve));
+  const part = (f, min = 4) => pre.sub(Math.max(min, Math.floor(S * f)));
+  const partAfter = (f, min = 4) => budget.sub(Math.max(min, Math.floor(S * f)));
   const ctx = { batch: (f, l, b) => batch(f, l, b, concurrency), prototypeChanges, gemSpec, withGroup, CLUSTER_RESERVE };
   const file = classBase(dir, row.class, row.ascendancy, request.level);
   const clusterReserve = clusterReserveFor(row, gems.get(row.gem), cards);
@@ -635,19 +641,19 @@ function evaluateArchitecture({ dir, row, request, t, gems, budget, concurrency,
   const jewelLayer=probeOrdinaryJewels({file,final,base:finalChanges,t,proto,row,budget:part(0.05,6),concurrency,reserve:jewelReserve});
   final=jewelLayer.final;finalChanges=jewelLayer.changes;layers.push(jewelLayer.layer);
   // The mana share must hold three repair rounds (design-layers probeCap splits it), hence the floor of 12 calculations.
-  const repairs = repairPrototype({ file, row, request, t, gems, budget, concurrency, state: { final, finalChanges, proto, sup, util }, cards, ctx, manaBudget: part(0.16, 12) });
+  const repairs = repairPrototype({ file, row, request, t, gems, budget, concurrency, state: { final, finalChanges, proto, sup, util }, cards, ctx, manaBudget: partAfter(0.16, 12) });
   ({ final, finalChanges } = repairs.state);
   // WP11 kit layers on the finished kit: eldritch implicits, automatic flasks, anoint.
   let normAnoints = [];
   try { normAnoints = chooseNormGroup({ cards: cards ?? undefined, ascendancy: row.ascendancy, family: B.damageFormOf(proto.gem) === 'minion' ? 'minion' : proto.gem.types.includes('Attack') ? 'attack' : 'spell' }).norms.anoint.top.map(x => x.value); } catch { normAnoints = []; }
-  const kit = probeKitLayers({ ctx, file, final, finalChanges, proto, row, budget: part(0.12), normAnoints, anointTaken: repairs.anoint });
+  const kit = probeKitLayers({ ctx, file, final, finalChanges, proto, row, budget: partAfter(0.12), normAnoints, anointTaken: repairs.anoint });
   ({ final, finalChanges } = kit);
   layers.push(...kit.layers);
   // WP11 item 4: keystones named by confirmed lab principles; the prior prunes or lets through, PoB decides.
   const pctx = priorContext(proto, final);
   const plan = keystonePlan(priors, pctx, { allocated: (finalChanges.tree?.allocate ?? []).map(id => t.nodes.get(Number(id))?.name).filter(Boolean) });
   if (plan.length) {
-    const pk = probePriorKeystones({ ctx, file, row, request, t, gems, budget: part(0.06, 3), state: { final, finalChanges, proto }, plan });
+    const pk = probePriorKeystones({ ctx, file, row, request, t, gems, budget: partAfter(0.06, 3), state: { final, finalChanges, proto }, plan });
     ({ final, finalChanges } = pk.state);
     layers.push(...pk.layers);
   }
@@ -781,6 +787,7 @@ export function groupRoles(groups, gems) {
 // reported as such instead of letting the job die half-way with "budget exhausted".
 export const SCREEN_SHARE = 0.35;                       // F5: screening share of the architecture budget
 export const SCRATCH_TAIL_CALCS = 5;
+export const REPAIR_SHARE = 0.25;                       // scratch share kept for mana/attribute repairs
 export const SEED_TAIL_CALCS = 4;                        // after supports: final run, group rewrite, tree trim, a repair
 export const SEED_FINISH_CALCS = 4;                      // finishPrototype: saved run, export replay, boss + rare
 export const SEED_MIN_CALCS = 1 + SEED_TAIL_CALCS + SEED_FINISH_CALCS + 2; // config run + repairs tail + finish + two support probes

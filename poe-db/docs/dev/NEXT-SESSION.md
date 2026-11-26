@@ -1,4 +1,4 @@
-# Точка входа мастер-сессии — 26.11.2026 (после пакета 25)
+# Точка входа мастер-сессии — 26.11.2026 (после пакета 26)
 
 Разработка продолжается по поручению пользователя. Работа закоммичена локально на ветке `wp2-wp9-corpus-generator` (без push; ветка опережает `main`). Незакоммиченные изменения других сессий не сбрасывать и не считать мусором.
 
@@ -21,7 +21,7 @@
 
 ## Незавершённое на момент передачи
 
-- Пакет 25 feasibility/budget внедрён: quotes/manifest v2, общий delivery gate, физические Links/colors, structural fail/unknown, copies/swaps и craft recovery. Legacy v1 не мигрировать переименованием schema/hash: нужны новые записанные наблюдения. Целевые проверки прошли; shared contracts/SHA и доказательства — `progress/audit-feasibility-budget-20261126.md`. Следующий integration owner — search-чат; его старый staged patch не применён, normaliseChanges с monetary constraints обязан сохранять physical sockets.
+- Пакет 25 feasibility/budget внедрён: quotes/manifest v2, общий delivery gate, физические Links/colors, structural fail/unknown, copies/swaps и craft recovery. Legacy v1 не мигрировать переименованием schema/hash: нужны новые записанные наблюдения. Целевые проверки прошли; shared contracts/SHA и доказательства — `progress/audit-feasibility-budget-20261126.md`. Search-пакет 26 внедрён поверх пакета 25; monetary normaliseChanges сохраняет physical sockets. Staging patches superseded, повторно не применять. Подробности и реальные omitted — progress/audit-search-synergies-20261126.md.
 
 - Обучение завершено 26.11, 02:29 МСК, freeze снят. Старый pipeline упал на настоящем overlap: 25/41 held-out карточек (6/10 validation) попали в training. XML/manifest не менялись. Исправлены общие reservations в импорте/обучении и полный preflight manifest до truths; данные и старые отчёты сохранены.
 - Один исправленный evaluation: кандидат `f462671f6d260767dc78dc43` (657 builds / 49 678 components) **rejected**. Validation 10 builds / 145 components, accuracy 0.689655 → 0.675862, macro-F1 0.528442 → 0.521832; регрессии items/supports/skills и генератора Elementalist/Deadeye. Quality control pass, fingerprint совпал. Active остался `b5b35fd34d122cc399252856`, checksum проверен. Прирост качества не доказан. Это reused validation, не независимый final test. Подробности — `progress/model-training.md`, evidence — `research/lab/mt/repair-20261126/` и `research/lab/learning/evaluations/f462671f6d260767dc78dc43.json`.
@@ -30,6 +30,8 @@
 - Automation учебного UI enabled.
 
 Фоновое ожидание и исправленный цикл закончены: `research/lab/mt/watch-status.json` и `result.md` содержат terminal rejected, source_freeze=false. Операционный lease и активные вычисления отсутствуют. Automation восстановлен enabled=true, pending 0, active runs 0 (`training-repair-after.json`). Локальный pipeline прекращает цикл при ненулевом rc и не перезаписывает старые результаты; watcher больше не привязан к PID и фиксированному active ID. S8 и чужие staged patches в этот цикл не включались; два чужих audit progress файла оставлены без изменений.
+
+Пакет 26: 34 уникальные целевые проверки, включая automatic local + joint search/delivery/XML smoke; нового обучения/benchmark нет. Следующий шаг — S8 и проверка сквозного ассистента; quality improvement поиска этим smoke не доказан.
 
 ## План
 

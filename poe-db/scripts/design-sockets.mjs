@@ -34,15 +34,18 @@ export function socketedItemText(text,sockets){
 
 // Seed groups that hold more gems than the slot item has sockets: PoB marks gems added by hand (not imported from the
 // game) as level 1 / quality 0 appended at the end (S1 F10 audit), so those trailing gems are dropped until the slot's
-// groups fit. Groups whose excess is not such a gem are left as they are (the physical check fails them honestly).
-// groups: [{slot, gems:[{name,level,quality}]}]; socketsOf(slot) -> socket count or null (unknown: untouched).
-export function trimHandAddedGems(groups,socketsOf){
- const out=groups.map(g=>({...g,gems:[...g.gems]})),dropped=[];
+// groups fit. Groups whose excess is not such a gem are left as they are (the physical check fails them honestly),
+// unless dropGroups: then whole author groups of the slot are dropped, last first, until it fits (the author's
+// arrangement cannot exist physically; reported as dropped_groups). A group with main:true is counted, never cut.
+// groups: [{slot, main?, gems:[{name,level,quality}]}]; socketsOf(slot) -> socket count or null (unknown: untouched).
+export function trimHandAddedGems(groups,socketsOf,{dropGroups=false}={}){
+ const out=groups.map(g=>({...g,gems:[...g.gems]})),dropped=[],droppedGroups=new Set();
  for(const slot of new Set(out.map(g=>g.slot).filter(Boolean))){
   const cap=socketsOf(slot);if(!Number.isFinite(cap))continue;
-  const inSlot=out.filter(g=>g.slot===slot);
+  const inSlot=out.filter(g=>g.slot===slot),cut=[...inSlot].reverse().filter(g=>!g.main);
   let excess=inSlot.reduce((n,g)=>n+g.gems.length,0)-cap;
-  for(const g of [...inSlot].reverse())while(excess>0&&g.gems.length>1&&(g.gems.at(-1).level??1)<=1&&!(g.gems.at(-1).quality>0)){dropped.push({slot,gem:g.gems.pop().name});excess--;}
+  for(const g of cut)while(excess>0&&g.gems.length>1&&(g.gems.at(-1).level??1)<=1&&!(g.gems.at(-1).quality>0)){dropped.push({slot,gem:g.gems.pop().name});excess--;}
+  if(dropGroups)for(const g of cut)if(excess>0){droppedGroups.add(g);excess-=g.gems.length;}
  }
- return {groups:out,dropped};
+ return {groups:out.filter(g=>!droppedGroups.has(g)),dropped,dropped_groups:[...droppedGroups].map(g=>({slot:g.slot,label:g.label??null,gems:g.gems.map(x=>x.name)}))};
 }

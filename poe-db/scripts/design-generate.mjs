@@ -825,18 +825,21 @@ function evaluateSeeded({ dir, row, request, gems, budget, concurrency, links, s
   const keptAll = build.groups.filter(x => x.enabled && x.index !== idx && !x.source).map(x => ({ ...(asciiLabel(x.label) ? { label: asciiLabel(x.label) } : {}), slot: x.slot, gems: x.gems.filter(y => y.enabled).map(y => ({ name: y.name,level:y.level,quality:y.quality })) }))
     // An author group whose gems are all disabled is an empty button, not a group (fix2 necro: "gems must list 1-12 gems").
     .filter(x => x.gems.length);
-  // Hand-added level 1 / quality 0 gems beyond the slot item's sockets are dropped (fix2: guardian/jugg seeds failed
-  // physical_socket_capacity on 5 gems in 4-socket gloves). The main group is not part of keptAll.
-  const trim = trimHandAddedGems(keptAll, slot => { const p = parsePhysicalSockets(build.slots?.get(slot)); return p.status === 'pass' ? p.links.flat().length : null; });
-  const kept = trim.groups;
-  let groups=[...finalChanges.skills.add_groups,...kept],packed=packAuraGroups(groups,gems);
-  if(packed.length<groups.length&&budget.left()>0){
-    finalChanges={...finalChanges,skills:{remove_groups:build.groups.filter(x=>!x.source).map(x=>x.index),add_groups:packed}};
-    final=runPob({input:fs.readFileSync(file),scenario:'sustained',changes:finalChanges});budget.take(1);groups=packed;
-  }
+  // Groups that do not fit the slot item's physical sockets: hand-added level 1 / quality 0 gems go first, then whole
+  // author groups of that slot, last first (S1: guardian/hiero seeds "too many gems in your Helmet/Weapon 2 slot"). The
+  // new main group counts toward its slot but is never cut. All non-item groups are rewritten so the XML holds exactly
+  // these groups (disabled gems inside enabled author groups still took sockets); author group flags are not carried.
+  const socketsOf = slot => { const p = parsePhysicalSockets(build.slots?.get(slot)); return p.status === 'pass' ? p.links.flat().length : null; };
+  const trim = trimHandAddedGems([finalChanges.skills.add_groups[0], ...keptAll], socketsOf, { dropGroups: true });
+  const kept = trim.groups.slice(1);
+  let groups = packAuraGroups(trim.groups, gems);
+  if (budget.left() > 0) {
+    finalChanges = { ...finalChanges, skills: { remove_groups: build.groups.filter(x => !x.source).map(x => x.index), add_groups: groups } };
+    final = runPob({ input: fs.readFileSync(file), scenario: 'sustained', changes: finalChanges }); budget.take(1);
+  } else groups = [finalChanges.skills.add_groups[0], ...keptAll];
   // Seed repairs, one PoB run each from the job's share. Tree: the author's tree can exceed the points of the request
   // level; leaf nodes are trimmed (design-seed trimTreeLeaves; socketed jewel sockets are kept).
-  const seedRepairs = trim.dropped.length ? [{ code: 'seed_hand_added_gems', dropped: trim.dropped }] : [];
+  const seedRepairs = [...(trim.dropped.length ? [{ code: 'seed_hand_added_gems', dropped: trim.dropped }] : []), ...(trim.dropped_groups?.length ? [{ code: 'seed_socket_overflow_groups', dropped: trim.dropped_groups }] : [])];
   const excess = (final.budget?.passive_used ?? 0) - (final.budget?.passive_available ?? Infinity);
   if (excess > 0 && budget.left() > 0) {
     const t = loadTree(), start = t.classes.find(c => c.name === build.class || t.nodes.get(c.start)?.class_start === build.class)?.start ?? null;

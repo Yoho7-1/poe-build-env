@@ -4,12 +4,15 @@ import {dbRoot} from './workspace.mjs';
 import {loadCatalog} from '../experiments/craft-lab/v2/catalog.mjs';
 import {emptyItem} from '../experiments/craft-lab/v2/item.mjs';
 import {maxSockets} from '../experiments/craft-lab/v2/sockets.mjs';
-let colours;
+let colours,supports;
 let catalog;
 export function socketCapacity(text){
  try{
   const cat=catalog??=loadCatalog(),lines=String(text).split(/\r?\n/).map(l=>l.trim());
-  const base=[...cat.bases.values()].find(b=>lines.slice(1,4).includes(b.name));
+  // Magic items carry the base inside one name line ("Smouldering Goat's Horn of Ease"): longest base name contained wins.
+  // PoB text may drop diacritics ("Maelstrom Staff" vs base "Maelström Staff").
+  const plain=t=>t.normalize('NFD').replace(/[\u0300-\u036f]/g,''),magic=/^Rarity:\s*MAGIC/i.test(lines[0]),head=lines.slice(1,4).map(plain);
+  const base=[...cat.bases.values()].filter(b=>head.some(l=>l===plain(b.name)||magic&&l.includes(plain(b.name)))).sort((a,b)=>b.name.length-a.name.length)[0];
   if(!base)return {status:'unknown',reason:'socket_base_unknown'};
   const item=emptyItem(base,100);
   item.implicits=(base.implicits??[]).map(id=>({id,kind:'implicit',fractured:false,values:cat.mods.get(id).stats.map(s=>s.min)}));
@@ -18,14 +21,15 @@ export function socketCapacity(text){
 }
 export function gemColours(){
  if(colours)return colours;
- const db=new DatabaseSync(path.join(dbRoot,'data/knowledge-3.30.sqlite'),{readOnly:true}),out=new Map();
+ const db=new DatabaseSync(path.join(dbRoot,'data/knowledge-3.30.sqlite'),{readOnly:true}),out=new Map(),sup=new Set();
  try{for(const row of db.prepare("SELECT id,name,payload_json FROM records WHERE category='gems'").all()){
   const g=JSON.parse(row.payload_json),colour=String(g.color??'').toUpperCase();
   if(!['R','G','B','W'].includes(colour))continue;
-  for(const key of [row.id,row.name,g.display_name,g.display_name?.replace(/ Support$/,'')].filter(Boolean))out.set(key,colour);
+  for(const key of [row.id,row.name,g.display_name,g.display_name?.replace(/ Support$/,'')].filter(Boolean)){out.set(key,colour);if(g.is_support)sup.add(key);}
  }}finally{db.close();}
- return colours=out;
+ supports=sup;return colours=out;
 }
+export function gemSupports(){gemColours();return supports;}
 export function parsePhysicalSockets(text){
  const raw=/^Sockets:\s*(.*)$/im.exec(text??'')?.[1]?.trim();
  if(raw==null)return {status:'unknown',reason:'socket_layout_missing',links:[]};
@@ -41,9 +45,14 @@ function fits(gems,sockets){
 }
 // Bounded matching: <=6 physical sockets per item. A support and its active
 // gems must occupy the same linked component; separate declared groups use
-// separate components. Ambiguous/unsupported arrangements remain unknown.
-export function physicalSocketCheck(build,{colours:provided=null,capacityOf=socketCapacity}={}){
- const issues=[],assignments=[],bySlot=new Map();let lookup=provided;
+// separate components. A group without supports needs no links: its gems may
+// sit in any socket of the components no linked group uses. Ambiguous/unsupported
+// arrangements remain unknown. A mismatch on an item whose sockets can still be
+// recoloured/relinked (not corrupted/mirrored) is unknown (crafting cost not
+// modelled), not fail; a socket count above the item's sockets stays fail.
+const locked=text=>/^\s*(Corrupted|Mirrored)\s*$/im.test(text)||/sockets cannot be modified/i.test(text);
+export function physicalSocketCheck(build,{colours:provided=null,supports:providedSupports=null,capacityOf=socketCapacity}={}){
+ const issues=[],assignments=[],bySlot=new Map();let lookup=provided,supportKeys=providedSupports??(provided?null:undefined);
  for(const group of build.groups.filter(g=>g.enabled)){
   if(group.source){if(group.slot&&!build.slots.has(group.slot))issues.push({status:'fail',code:'granted_skill_item_missing',group:group.index,slot:group.slot});continue;}
   if(!group.gems.length)continue;
@@ -64,16 +73,22 @@ export function physicalSocketCheck(build,{colours:provided=null,capacityOf=sock
   if(capacity.status!=='pass'){issues.push({status:'unknown',code:capacity.reason,slot});continue;}
   if(components.flat().length>capacity.max){issues.push({status:/^Rarity:\s*(UNIQUE|RELIC)/im.test(text)?'unknown':'fail',code:'socket_class_capacity',slot});continue;}
   if(!lookup)try{lookup=gemColours();}catch{issues.push({status:'unknown',code:'gem_colour_data_unavailable',slot});continue;}
-  const needs=groups.map(g=>({group:g.index,colours:g.gems.map(x=>lookup.get(x.gem_id)??lookup.get(x.skill_id)??lookup.get(x.name)??lookup.get(x.name+' Support'))}));
+  if(supportKeys===undefined)try{supportKeys=gemSupports();}catch{supportKeys=null;}
+  const keyOf=x=>[x.gem_id,x.skill_id,x.name,x.name+' Support'].find(k=>k&&lookup.has(k));
+  // Unknown support data -> every group is treated as linked (the stricter reading).
+  const needs=groups.map(g=>{const keys=g.gems.map(keyOf);return {group:g.index,colours:keys.map(k=>k&&lookup.get(k)),free:!!supportKeys&&keys.every(k=>k&&!supportKeys.has(k))};});
   if(needs.some(n=>n.colours.some(c=>!c))){issues.push({status:'unknown',code:'gem_colour_unknown',slot});continue;}
   if(needs.reduce((n,g)=>n+g.colours.length,0)>components.flat().length){issues.push({status:'fail',code:'physical_socket_capacity',slot});continue;}
-  const choices=[];
-  const match=(i,used)=>{if(i===needs.length)return true;for(let j=0;j<components.length;j++)if(!used.has(j)&&fits(needs[i].colours,components[j])){choices[i]=j;if(match(i+1,new Set([...used,j])))return true;}return false;};
-  if(!match(0,new Set())){
+  const linked=needs.filter(n=>!n.free),free=needs.filter(n=>n.free).flatMap(n=>n.colours);
+  const solve=comps=>{const choices=[];const match=(i,used)=>{if(i===linked.length)return fits(free,comps.filter((_,j)=>!used.has(j)).flat());for(let j=0;j<comps.length;j++)if(!used.has(j)&&fits(linked[i].colours,comps[j])){choices[i]=j;if(match(i+1,new Set([...used,j])))return true;}return false;};return match(0,new Set())?choices:null;};
+  const choices=solve(components);
+  if(!choices){
+   const white=solve(components.map(c=>c.map(()=>'W')));
    // Multiple PoB groups can model toggled/conditional skills in one real link.
    // Do not certify this without a dependency/activation model.
-   issues.push({status:groups.length===1?'fail':'unknown',code:groups.length===1?'links_or_colours_mismatch':'group_link_partition_unverified',slot});
-  }else assignments.push(...needs.map((n,i)=>({slot:physicalSlot,group:n.group,link:choices[i],colours:n.colours})));
+   if(locked(text))issues.push({status:groups.length===1||white?'fail':'unknown',code:groups.length===1||white?'links_or_colours_mismatch':'group_link_partition_unverified',slot});
+   else issues.push({status:'unknown',code:white?'socket_recolour_required':linked.length>1?'group_link_partition_unverified':'socket_relink_required',slot});
+  }else assignments.push(...linked.map((n,i)=>({slot:physicalSlot,group:n.group,link:choices[i],colours:n.colours})),...needs.filter(n=>n.free).map(n=>({slot:physicalSlot,group:n.group,link:null,colours:n.colours})));
  }
  return {status:issues.some(i=>i.status==='fail')?'fail':issues.length?'unknown':'pass',issues,assignments,basis:'physical Item sockets and pinned gem colour data; whole groups require linked sockets'};
 }

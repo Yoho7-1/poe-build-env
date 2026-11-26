@@ -68,3 +68,13 @@ test('seed: hand-added level 1 / quality 0 gems beyond the slot sockets are drop
   assert.equal(groups[0].gems.length, 5);   // input not mutated
   assert.equal(trimHandAddedGems(groups, () => null).dropped.length, 0);
 });
+
+test('seed: the main group counts toward the slot but is never cut; dropGroups removes whole author groups last first', () => {
+  const g = (name, level = 20, quality = 20) => ({ name, level, quality });
+  const groups = [{ slot: 'Weapon 2', main: true, gems: [g('Main'), g('Sup', 1, 0)] }, { slot: 'Weapon 2', label: 'cwdt', gems: [g('A'), g('B')] }, { slot: 'Weapon 2', gems: [g('C'), g('D', 4, 0)] }];
+  const keep = trimHandAddedGems(groups, () => 3);
+  assert.equal(keep.groups.length, 3); assert.deepEqual(keep.dropped, []); assert.deepEqual(keep.dropped_groups, []);
+  const r = trimHandAddedGems(groups, () => 3, { dropGroups: true });
+  assert.deepEqual(r.dropped_groups.map(x => x.gems), [['C', 'D'], ['A', 'B']]);
+  assert.deepEqual(r.groups.map(x => x.gems.length), [2]); // main untouched, its level-1 gem kept
+});

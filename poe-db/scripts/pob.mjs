@@ -124,9 +124,15 @@ export const scenarios = {
   unbuffed: { label: 'Reduced temporary buffs audit', config: { conditionKilledRecently: false, multiplierKilledRecently: 0, buffOnslaught: false, usePowerCharges: false, useFrenzyCharges: false, useEnduranceCharges: false },
     note: 'A partial stress scenario, not a guarantee that all temporary buffs are removed.' }
 };
-const selectedStats = ['FullDPS','CombinedDPS','CombinedAvg','TotalDPS','TotalDot','TotalDotDPS','IgniteDPS','TotalIgniteDPS','PoisonDPS','TotalPoisonDPS','BleedDPS','DecayDPS','AverageDamage','Speed','HitChance','CritChance','Life','LifeUnreserved','EnergyShield','Mana','ManaUnreserved',
+// Every output field resourceModel/pobUseRate (analysis-core.mjs) reads must be here: the generator runs without full
+// output, and a missing TotemPlacementSpeed/MineLayingSpeed/Repeats made its mana repair see a surplus that the full
+// replay turned into a deficit (S1: hiero +42.4 vs -47.7/s, progress/s1-mana-after-repair.md). Test: pob-output-fields.
+export const selectedStats = ['FullDPS','CombinedDPS','CombinedAvg','TotalDPS','TotalDot','TotalDotDPS','IgniteDPS','TotalIgniteDPS','PoisonDPS','TotalPoisonDPS','BleedDPS','DecayDPS','AverageDamage','Speed','HitChance','CritChance','Life','LifeUnreserved','EnergyShield','Mana','ManaUnreserved',
   'ManaCost','ManaPerSecondCost','ManaRegen','ManaRegenRecovery','ManaLeechGainRate','LifeRegen','LifeRegenRecovery','LifeLeechGainRate','Armour','Evasion','EffectiveMovementSpeedMod','FireResist','ColdResist','LightningResist','ChaosResist',
-  'BlockChance','SpellBlockChance','SpellSuppressionChance','PhysicalMaximumHitTaken','FireMaximumHitTaken','ColdMaximumHitTaken','LightningMaximumHitTaken','ChaosMaximumHitTaken','TotalEHP'];
+  'BlockChance','SpellBlockChance','SpellSuppressionChance','PhysicalMaximumHitTaken','FireMaximumHitTaken','ColdMaximumHitTaken','LightningMaximumHitTaken','ChaosMaximumHitTaken','TotalEHP',
+  'TotemPlacementSpeed','TrapThrowingSpeed','MineLayingSpeed','Repeats','ManaOnHitRate','MaxManaLeechRate','ManaRecoup','ManaOnKill',
+  'LifePerSecondCost','LifeOnHitRate','MaxLifeLeechRate','LifeRecoup','LifeOnKill','ESPerSecondCost','EnergyShieldRegenRecovery',
+  'EnergyShieldLeechGainRate','EnergyShieldOnHitRate','MaxEnergyShieldLeechRate','EnergyShieldRecoup','EnergyShieldOnKill'];
 
 // variants / node_power: PoB comparison calculations (misc calculator) in one process; see pob-worker.lua.
 const nodeRefOk = r => r && typeof r === 'object' && Number.isInteger(r.node) && r.node > 0 && Object.keys(r).every(k => ['node','with_dependents'].includes(k)) && (r.with_dependents == null || typeof r.with_dependents === 'boolean');

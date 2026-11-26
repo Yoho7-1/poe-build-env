@@ -26,6 +26,9 @@ test('pinned engine roll changes bind identity; real physical links are checked 
   assert(a.calculation_contract_sha256&&b.applied_supports);
   const broken=readBuild(null,xml.replace('Sockets: B-B-B-B-B-B','Sockets: B B B B B B'));
   broken.groups[0].slot='Body Armour';broken.groups[0].gems.push({name:'Enlighten',skill_id:'SupportEnlighten',gem_id:'Metadata/Items/Gems/SupportGemEnlighten',level:3,quality:0,enabled:true});
+  // Unlinked sockets on a modifiable item: relinking is possible, its cost unmodelled -> unknown, never pass.
+  assert.deepEqual(physicalSocketCheck(broken).issues.map(i=>i.status+':'+i.code),['unknown:socket_relink_required']);
+  broken.slots.set('Body Armour',broken.slots.get('Body Armour')+String.fromCharCode(10)+'Corrupted');
   assert.equal(physicalSocketCheck(broken).status,'fail');
   fs.writeFileSync(path.join(dir,'diagnostics.json'),JSON.stringify({warnings:[a.engine_warnings,b.engine_warnings],applied_supports:b.applied_supports,config:b.config}));
  }finally{if(path.dirname(dir)!==path.resolve(root))throw Error('Invalid fixture directory');fs.rmSync(dir,{recursive:true,force:true});}

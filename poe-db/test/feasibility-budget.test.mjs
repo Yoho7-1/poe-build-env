@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {deliveredItem,deliveredGem,requiredEquipment,IDENTITY_SCHEMA} from '../scripts/delivered-identity.mjs';
 import {marketContext} from '../scripts/market-context.mjs';
-import {physicalSocketCheck} from '../scripts/physical-sockets.mjs';
+import {physicalSocketCheck,socketCapacity} from '../scripts/physical-sockets.mjs';
 import {quoteKit} from '../scripts/price-ledger.mjs';
 import {quoteDraft,quoteRequests} from '../scripts/price-finalize.mjs';
 import {deliveryGate,REQUIRED_DELIVERY_CHECKS} from '../scripts/build-feasibility.mjs';
@@ -42,10 +42,26 @@ const capacityOf=()=>({status:'pass',max:6});
 function socketBuild(sockets,gems=['Fireball','Enlighten']){return {groups:[{index:1,slot:'Body Armour',enabled:true,gems:gems.map(name=>({name,enabled:true}))}],slots:new Map([['Body Armour','Rarity: NORMAL\nSimple Robe\nSockets: '+sockets]])};}
 test('physical link, colour and Enlighten dependencies require actual sockets',()=>{
  assert.equal(physicalSocketCheck(socketBuild('B-B'),{colours,capacityOf}).status,'pass');
- assert.equal(physicalSocketCheck(socketBuild('B B'),{colours,capacityOf}).status,'fail');
- assert.equal(physicalSocketCheck(socketBuild('R-R'),{colours,capacityOf}).status,'fail');
+ // Corrupted: links and colours are fixed, a mismatch is a real failure.
+ const corrupt=b=>{b.slots.set('Body Armour',b.slots.get('Body Armour')+'\nCorrupted');return b;};
+ assert.equal(physicalSocketCheck(corrupt(socketBuild('B B')),{colours,capacityOf}).status,'fail');
+ assert.equal(physicalSocketCheck(corrupt(socketBuild('R-R')),{colours,capacityOf}).status,'fail');
+ // Not corrupted: recolouring/relinking is possible, its cost is not modelled -> unknown with the reason.
+ const code=b=>physicalSocketCheck(b,{colours,capacityOf}).issues.map(i=>i.status+':'+i.code).join();
+ assert.equal(code(socketBuild('R-R')),'unknown:socket_recolour_required');
+ assert.equal(code(socketBuild('B B')),'unknown:socket_relink_required');
+ assert.equal(code(socketBuild('B',['Fireball','Enlighten'])),'fail:physical_socket_capacity');
  assert.equal(physicalSocketCheck(socketBuild('W-B'),{colours,capacityOf}).status,'pass');
  assert.equal(physicalSocketCheck(socketBuild('B-B',['Unmodelled Gem']),{colours,capacityOf}).status,'unknown');
+ // A group without supports needs no links; unknown support data keeps the stricter linked reading.
+ const supports=new Set(['Enlighten']);
+ assert.equal(physicalSocketCheck(socketBuild('R G',['Determination','Grace']),{colours,supports,capacityOf}).status,'pass');
+ assert.equal(physicalSocketCheck(socketBuild('R G',['Determination','Grace']),{colours,capacityOf}).status,'unknown');
+ assert.equal(physicalSocketCheck(corrupt(socketBuild('R G',['Determination','Grace'])),{colours,capacityOf}).status,'fail');
+ assert.equal(physicalSocketCheck(corrupt(socketBuild('R G',['Determination','Grace'])),{colours,supports,capacityOf}).status,'pass');
+ // Socket capacity base lookup: a magic item's base sits inside its name line; PoB may drop diacritics.
+ assert.equal(socketCapacity('Rarity: MAGIC'+String.fromCharCode(10)+"Smouldering Goat's Horn of Ease").max,3);
+ assert.equal(socketCapacity('Rarity: RARE'+String.fromCharCode(10)+'Glyph Mast'+String.fromCharCode(10)+'Maelstrom Staff').max,6);
  const noSlot=socketBuild('B-B');noSlot.groups[0].slot=null;
  assert.equal(physicalSocketCheck(noSlot,{colours,capacityOf}).status,'unknown');
 });

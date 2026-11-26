@@ -33,7 +33,8 @@ import { validatePrototype, specFromInspect, supportProbeVeto, externalSourceNee
 import { foundationReport, chooseNormGroup, sustainComponents, corpusNorms } from './corpus-norms.mjs';
 import { loadTree, rootsFor, distances, connectOne, allocationRoutes, treeSpecFields } from './tree-graph.mjs';
 import { itemKit, KIT_TIER, ELDRITCH_SLOTS, ordinaryJewelTexts } from './design-kit.mjs';
-import {packAuraGroups,socketGroupIssues,physicalSocketPlans,socketedItemText} from './design-sockets.mjs';
+import {packAuraGroups,socketGroupIssues,physicalSocketPlans,socketedItemText,trimHandAddedGems} from './design-sockets.mjs';
+import {parsePhysicalSockets} from './physical-sockets.mjs';
 import {searchBuild,searchCommand} from './design-search.mjs';
 import { clusterCandidates, clusterText, outerClusterSockets, innerClusterSockets, nestedCandidates } from './design-cluster.mjs';
 import { pobGems, supportCompatible, readBuild, anointOptions, withAnoint, currentAnoint } from './analysis-candidates.mjs';
@@ -506,18 +507,19 @@ function repairPrototype({ file, row, request, t, gems, budget, concurrency, sta
 // each support and keep the best variant (most DPS among sustained, else best balance), then try again.
 // The share is everything but 8 calculations, and never less than 8 while they are left (fix2: a share of left-8 gave
 // the fallback 0 calculations whenever 8 or fewer were left, so the deficit stayed a condition).
-function manaFallback({ file, gems, budget, concurrency, state, steps, after = null }) {
+// auras:false (seeds): only the support drop; an extra aura group would need sockets the author's items may not have.
+function manaFallback({ file, gems, budget, concurrency, state, steps, after = null, auras: withAuras = true }) {
   let { final, finalChanges, sup, util } = state;
   if (!(sustainOf(final) < 0) || budget.left() <= 0) return { final, finalChanges };
   const manaFallbackBudget = budget.sub(Math.max(Math.min(8, budget.left()), budget.left() - 8));
   // An aura the build already runs (e.g. Clarity from the corpus repair) is not probed again: the share goes to the support drop.
   const has = new Set(finalChanges.skills.add_groups.flatMap(g => g.gems.map(x => x.name)));
-  const auras = utilityPools(gems).auras.filter(a => !has.has(a.name)).sort((a, b) => (b.name === 'Clarity') - (a.name === 'Clarity'));
+  const auras = !withAuras ? [] : utilityPools(gems).auras.filter(a => !has.has(a.name)).sort((a, b) => (b.name === 'Clarity') - (a.name === 'Clarity'));
   let main = finalChanges.skills.add_groups[0];
   for (let round_ = 0; round_ < 4 && sustainOf(final) < 0 && manaFallbackBudget.left() > 0; round_++) {
     const before = round(sustainOf(final), 1);
     const cands = ['Aura 2', 'Aura'].flatMap(label => { const others = finalChanges.skills.add_groups.filter(g => g.label !== label);
-      return auras.map(a => ({ a, slot: label, c: { ...finalChanges, skills: { add_groups: [...others, { label, slot: label === 'Aura' ? 'Gloves' : 'Boots', gems: [gemSpec(a)] }] } } })); });
+      return auras.map(a => ({ a, slot: label, c: { ...finalChanges, skills: { ...finalChanges.skills, add_groups: [...others, { label, slot: label === 'Aura' ? 'Gloves' : 'Boots', gems: [gemSpec(a)] }] } } })); });
     const res = batch(file, cands.map(x => x.c), manaFallbackBudget, concurrency);
     const best = cands.map(x => ({ ...x, r: res.get?.(x.c) })).filter(x => x.r && !x.r.error && sustainOf(x.r) >= 0 && !cannotPay(x.r)).sort((p, q) => bestDps(q.r) - bestDps(p.r))[0];
     if (best) {
@@ -529,7 +531,7 @@ function manaFallback({ file, gems, budget, concurrency, state, steps, after = n
     }
     if (main.gems.length <= 2 || manaFallbackBudget.left() <= 0) break;
     const variants = main.gems.slice(1).map((gem, i) => ({ removed: gem.name, main: { ...main, gems: main.gems.filter((_, j) => j !== i + 1) } }))
-      .map(v => ({ ...v, c: { ...finalChanges, skills: { add_groups: [v.main, ...finalChanges.skills.add_groups.slice(1)] } } }));
+      .map(v => ({ ...v, c: { ...finalChanges, skills: { ...finalChanges.skills, add_groups: [v.main, ...finalChanges.skills.add_groups.slice(1)] } } }));
     const rr = batch(file, variants.map(v => v.c), manaFallbackBudget, concurrency);
     const rows = variants.map(v => ({ ...v, r: rr.get?.(v.c) })).filter(v => v.r && !v.r.error);
     if (!rows.length) break;
@@ -817,9 +819,13 @@ function evaluateSeeded({ dir, row, request, gems, budget, concurrency, links, s
   let final = runPob({ input: fs.readFileSync(file), scenario: 'sustained', changes: finalChanges });
   budget.take(1);
   // Buttons: every enabled group of the seed except its replaced main group, plus the new main group.
-  const kept = build.groups.filter(x => x.enabled && x.index !== idx && !x.source).map(x => ({ ...(asciiLabel(x.label) ? { label: asciiLabel(x.label) } : {}), slot: x.slot, gems: x.gems.filter(y => y.enabled).map(y => ({ name: y.name,level:y.level,quality:y.quality })) }))
+  const keptAll = build.groups.filter(x => x.enabled && x.index !== idx && !x.source).map(x => ({ ...(asciiLabel(x.label) ? { label: asciiLabel(x.label) } : {}), slot: x.slot, gems: x.gems.filter(y => y.enabled).map(y => ({ name: y.name,level:y.level,quality:y.quality })) }))
     // An author group whose gems are all disabled is an empty button, not a group (fix2 necro: "gems must list 1-12 gems").
     .filter(x => x.gems.length);
+  // Hand-added level 1 / quality 0 gems beyond the slot item's sockets are dropped (fix2: guardian/jugg seeds failed
+  // physical_socket_capacity on 5 gems in 4-socket gloves). The main group is not part of keptAll.
+  const trim = trimHandAddedGems(keptAll, slot => { const p = parsePhysicalSockets(build.slots?.get(slot)); return p.status === 'pass' ? p.links.flat().length : null; });
+  const kept = trim.groups;
   let groups=[...finalChanges.skills.add_groups,...kept],packed=packAuraGroups(groups,gems);
   if(packed.length<groups.length&&budget.left()>0){
     finalChanges={...finalChanges,skills:{remove_groups:build.groups.filter(x=>!x.source).map(x=>x.index),add_groups:packed}};
@@ -827,7 +833,7 @@ function evaluateSeeded({ dir, row, request, gems, budget, concurrency, links, s
   }
   // Seed repairs, one PoB run each from the job's share. Tree: the author's tree can exceed the points of the request
   // level; leaf nodes are trimmed (design-seed trimTreeLeaves; socketed jewel sockets are kept).
-  const seedRepairs = [];
+  const seedRepairs = trim.dropped.length ? [{ code: 'seed_hand_added_gems', dropped: trim.dropped }] : [];
   const excess = (final.budget?.passive_used ?? 0) - (final.budget?.passive_available ?? Infinity);
   if (excess > 0 && budget.left() > 0) {
     const t = loadTree(), start = t.classes.find(c => c.name === build.class || t.nodes.get(c.start)?.class_start === build.class)?.start ?? null;
@@ -849,6 +855,11 @@ function evaluateSeeded({ dir, row, request, gems, budget, concurrency, links, s
     final = runPob({ input: fs.readFileSync(file), scenario: 'sustained', changes: finalChanges }); budget.take(1);
   }
   if (dropped.length) seedRepairs.push({ code: 'seed_reservation_drop', dropped, mana_unreserved: final.output?.ManaUnreserved ?? null, mana_cost: final.output?.ManaCost ?? null, still_short: manaShort(final) });
+  // Mana deficit at the assumed use rate (fix2: hiero seed -91/s, saboteur seed -18.8/s): drop the costliest supports.
+  { const ms = [];
+    ({ final, finalChanges } = manaFallback({ file, gems, budget, concurrency, state: { final, finalChanges, sup, util: {} }, steps: ms, auras: false }));
+    // Only the main group changes; add_groups may hold just the main group while the author's groups stay in the XML.
+    if (ms.length) { groups = [finalChanges.skills.add_groups[0], ...groups.slice(1)]; seedRepairs.push(...ms.map(({ step, ...x }) => ({ code: 'seed_mana_' + step, ...x }))); } }
   const finalGroups = groups.map(gr => typedGroup(gr, gems));
   const proto = { gem: g,supportState:sup };
   const done = finishPrototype({ id, dir, file, final, finalChanges, request, row, budget:tailBudget, concurrency, proto, finalGroups, authorItems: authorRun.unparsed_item_modifiers ?? true });
@@ -1393,7 +1404,7 @@ export const designHelp = {
   ...reverseHelp,
   'design request [--profile <build.json> | --request req.json] [--ascendancy A,B] [--themes t1,t2] [--level N] [--map-tier N]': 'Build Request Mode: structured request from the profile (unknown = null, defaults listed in assumptions), blueprint schema id and success criteria',
   'design candidates [same request options] [--limit 30]': 'Main-skill candidates from the knowledge DB x requested ascendancies: theme/axis/ascendancy-synergy score and excluded skills with reasons (no engine)',
-  'design generate --request request.json (local_base_xml, local_prices, budget chaos; optional local_plans, preferences.priority, robustness {budget_calcs, mandatory_scenarios}; local_base_xml may list 2..4 XMLs with local_scope_allocation equal|adaptive and local_scope_reserve 0.1..0.6) [--budget-calcs N] [--out dir]': 'Local path: bounded search or plan bundles on one base XML (or equal/adaptive shares over 2..4 bases; adaptive spends the reserve on a second round from the leading kit, opt-in, not proven better), complete-kit ledger, quote-requests.json, optional robustness stage on the selected XML with its own limit',
+  'design generate --request request.json (local_base_xml, local_prices, budget chaos; optional local_plans, preferences.priority, robustness {budget_calcs, mandatory_scenarios}; local_base_xml may list 2..4 XMLs, searched with equal shares) [--budget-calcs N] [--out dir]': 'Local path: bounded search or plan bundles on one base XML (or equal shares over 2..4 bases), complete-kit ledger, quote-requests.json, optional robustness stage on the selected XML with its own limit',
   'design generate [same request options] [--no-joint-search] [--limit 6] [--screen 24] [--budget-calcs 1000] [--links 6] [--gems id,id] [--seed both|only|none] [--no-novelty] [--no-lab] [--out dir]': 'Candidates -> (scratch: greedy axis tree + generic rare kit; corpus seed: tree/items/jewels/flasks/masteries of the closest corpus build of the ascendancy with only the main group replaced; --seed both by default) -> structural novelty vs the corpus as an extra Pareto axis (--no-novelty off) -> PoB screen -> PoB-probed supports/auras/curse enabler -> joint tree/item refinement (default since the S7 comparison; --no-joint-search off) -> T-tier boss/rare encounters -> hard filters -> Pareto front; Blueprints, XML and report in research/lab/designs/<run>/, rejected prototypes as lab failures',
   'design verify --example <id> [--prototype] [--limit N] [--screen N] [--budget-calcs N]': 'Generator check: synthetic request from a reference example (class + main-skill structure, name withheld); reports the rank of the reference skill and, with --prototype, whether it reaches the prototype stage',
   'design show <run-dir>': 'Stored report of a design run'
@@ -1430,19 +1441,12 @@ function robustnessBrief(xml,request,out,options,stopFile){
 // S4 entry: several local base XMLs (different main skills or architectures) searched with an
 // identical calculation share each, then one Pareto/priority selection over all verified kits.
 // Plans are bound to one base hash and are rejected here. A finished scope is reused on rerun.
-// request.local_scope_allocation 'adaptive' (opt-in; default 'equal') keeps local_scope_reserve of the
-// limit (default 0.4) out of the equal first round and spends it, plus any unspent first-round share,
-// on a second round that searches again from the leading scope's selected kit. The total stays within
-// budgetCalcs; whether this beats 'equal' is decided only by an equal-limit comparison, not assumed.
+// The former opt-in 'adaptive' allocation (a reserve for a second round from the leading kit) was removed in E0
+// (26.11.2026): two equal-limit checks showed no gain (progress/e0-optin-inventory.md). Scopes get equal shares.
 export function scopeAllocation(request,budgetCalcs,n){
- const mode=request.local_scope_allocation??'equal';
- if(!['equal','adaptive'].includes(mode))throw Error("local_scope_allocation must be 'equal' or 'adaptive'");
- if(mode==='equal'){const share=Math.floor(budgetCalcs/n);if(share<8)throw Error('budget-calcs too small: each scope needs at least 8 calculations');return {mode,share,reserve:0};}
- const fraction=request.local_scope_reserve??0.4;
- if(typeof fraction!=='number'||!(fraction>=0.1&&fraction<=0.6))throw Error('local_scope_reserve must be a number in 0.1..0.6');
- const share=Math.floor(budgetCalcs*(1-fraction)/n),reserve=budgetCalcs-share*n;
- if(share<8||reserve<8)throw Error('budget-calcs too small: adaptive allocation needs at least 8 calculations per scope and 8 for the second round');
- return {mode,share,reserve,fraction};
+ if(request.local_scope_allocation!=null&&request.local_scope_allocation!=='equal')throw Error("local_scope_allocation 'adaptive' was removed (E0: no gain shown); scopes get equal shares");
+ const share=Math.floor(budgetCalcs/n);if(share<8)throw Error('budget-calcs too small: each scope needs at least 8 calculations');
+ return {mode:'equal',share,reserve:0};
 }
 export function generateLocalScopes({request,localPrices,out,budgetCalcs,checkpoint,runScope=generateLocalPackages}){
  const bases=request.local_base_xml;
@@ -1451,7 +1455,7 @@ export function generateLocalScopes({request,localPrices,out,budgetCalcs,checkpo
  const alloc=scopeAllocation(request,budgetCalcs,bases.length),share=alloc.share;
  const dir=path.resolve(out??path.join(projectRoot,'research/lab/designs','local-scopes-'+Date.now()));fs.mkdirSync(dir,{recursive:true});
  const scopes=[],rows=[];let reason=null;
- const scopeRequest=base=>({...request,local_base_xml:base,local_scope_allocation:undefined,local_scope_reserve:undefined,robustness:undefined});
+ const scopeRequest=base=>({...request,local_base_xml:base,local_scope_allocation:undefined,robustness:undefined});
  const runOne=(sub,base,budget)=>{const done=path.join(sub,'report.json');let r=fs.existsSync(done)?readJson(done):null;if(r?.status!=='done')r=runScope({request:scopeRequest(base),localPrices,out:sub,budgetCalcs:budget,checkpoint});if(r.status!=='done'&&/stop|wall/i.test(r.reason??''))reason=r.reason;return r;};
  for(const [i,base] of bases.entries()){
   if(reason){scopes.push({scope:i,base,round:1,status:'omitted',reason});continue;}
@@ -1460,28 +1464,13 @@ export function generateLocalScopes({request,localPrices,out,budgetCalcs,checkpo
   for(const row of r.packages?.alternatives??[])rows.push({...row,scope:i,round:1,local_index:row.index,index:i*1000+row.index});
  }
  const policy=request.preferences?.priority??'cost';
- let second=null;
- if(alloc.mode==='adaptive'){
-  const usedFirst=scopes.every(s=>Number.isFinite(s.used))?scopes.reduce((n,s)=>n+s.used,0):null,budget=usedFirst==null?null:budgetCalcs-usedFirst,lead=rankPackages(rows,policy).selected,leader=rows.find(r=>r.index===lead);
-  const leaderXml=leader?.xml?path.resolve(projectRoot,leader.xml):null;
-  if(budget==null)second={status:'omitted',reason:'first round calculation usage unknown'};
-  else if(reason)second={status:'omitted',reason:'first round stopped: '+reason};
-  else if(!leader)second={status:'omitted',reason:'no selected kit after the first round'};
-  else if(!leaderXml||!fs.existsSync(leaderXml))second={status:'omitted',reason:'leading kit has no saved XML'};
-  else if(budget<8)second={status:'omitted',reason:`only ${budget} calculations left for the second round`};
-  else{
-   const r=runOne(path.join(dir,'round-2'),leaderXml,budget),idx=bases.length;
-   second={status:r.status,reason:r.reason??null,leader_scope:leader.scope,from:leader.xml,budget,used:r.calculations?.used??null,selected:r.selected};
-   scopes.push({scope:leader.scope,base:leader.xml,round:2,status:r.status,reason:r.reason??null,budget,used:r.calculations?.used??null,selected:r.selected,front:r.front});
-   for(const row of r.packages?.alternatives??[])rows.push({...row,scope:leader.scope,round:2,local_index:row.index,index:idx*1000+row.index});
-  }
- }
+ const second=null;
  const ranked=rankPackages(rows.filter(r=>r.gate?.eligible),policy);
  const prototypes=rows.map(r=>({...r,id:`local-s${r.scope}${r.round===2?'-r2':''}-${r.local_index}`,status:r.eligible&&r.gate?.eligible?'passed':'rejected',certified:r.gate?.certified===true,export_verification:{valid:r.export_valid,key:r.state_key,state_file:r.state_file,differences:[]}}));
  const selected=prototypes.find(r=>r.index===ranked.selected);
  const report={analysis:'design_generate',mode:'local_scopes',status:scopes.every(s=>s.status==='done')&&second?.status!=='partial'?'done':'partial',reason,request,scopes,allocation:{...alloc,second_round:second},equal_budget_per_scope:alloc.mode==='equal'?share:null,first_round_share:share,
   prototypes,front:ranked.pareto.map(i=>prototypes.find(p=>p.index===i).id),selected:selected?.id??null,best_verified:selected?[selected]:[],selection_policy:policy,tradeoffs:tradeoffReport(rows.map(r=>({...r,index:r.index})),ranked.pareto),
-  calculations:{used:scopes.filter(s=>s.status!=='omitted').every(s=>Number.isFinite(s.used))?scopes.reduce((n,s)=>n+(s.used??0),0):null,budget:budgetCalcs},omitted:['main skill changes inside one base',...(alloc.mode==='equal'?['adaptive budget between scopes (opt-in local_scope_allocation: adaptive)']:[])]};
+  calculations:{used:scopes.filter(s=>s.status!=='omitted').every(s=>Number.isFinite(s.used))?scopes.reduce((n,s)=>n+(s.used??0),0):null,budget:budgetCalcs},omitted:request.skill?['main skill changes inside one base (the request names the skill)']:[]};
  report.certified=report.status==='done'&&selected?.gate?.certified===true;
  if(report.status==='partial')for(const p of prototypes)p.certified=false;
  const rb=robustnessOptions(request);

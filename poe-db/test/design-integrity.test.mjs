@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {packAuraGroups,socketGroupIssues,physicalSocketPlans,socketedItemText} from '../scripts/design-sockets.mjs';
+import {packAuraGroups,socketGroupIssues,physicalSocketPlans,socketedItemText,trimHandAddedGems} from '../scripts/design-sockets.mjs';
 import {growTree,masteryCandidates,masteryReserveFor,clusterReserveFor} from '../scripts/design-generate.mjs';
 import {ordinaryJewelTexts,KIT_TIER,itemKit} from '../scripts/design-kit.mjs';
 import {regrowWith} from '../scripts/design-layers.mjs';
@@ -55,4 +55,16 @@ test('class socket table applies to scratch only; seeds use physical sockets',()
  assert.ok(socketGroupIssues(groups).some(x=>x.code==='socket_capacity'));
  assert.deepEqual(socketGroupIssues(groups,{physical:true}),[]);
  assert.ok(socketGroupIssues([{slot:'Helmet',gems:[{name:'Enlighten'},{name:'Enlighten'}]}],{physical:true}).some(x=>x.code==='duplicate_enlighten'));
+});
+
+test('seed: hand-added level 1 / quality 0 gems beyond the slot sockets are dropped, real gems are kept', () => {
+  const g = (name, level = 20, quality = 20) => ({ name, level, quality });
+  const groups = [{ slot: 'Gloves', gems: [g('Herald of Ash'), g('Enlighten', 3, 0), g('Herald of Ice'), g('Arrogance'), g('Added Fire Damage', 1, 0)] },
+    { slot: 'Helmet', gems: [g('A'), g('B'), g('C'), g('D'), g('E')] }];
+  const r = trimHandAddedGems(groups, slot => ({ Gloves: 4, Helmet: 4 })[slot]);
+  assert.deepEqual(r.dropped, [{ slot: 'Gloves', gem: 'Added Fire Damage' }]);
+  assert.equal(r.groups[0].gems.length, 4);
+  assert.equal(r.groups[1].gems.length, 5); // excess is a real gem: left for the physical check
+  assert.equal(groups[0].gems.length, 5);   // input not mutated
+  assert.equal(trimHandAddedGems(groups, () => null).dropped.length, 0);
 });

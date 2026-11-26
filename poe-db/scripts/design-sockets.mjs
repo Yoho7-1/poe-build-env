@@ -31,3 +31,18 @@ export function socketedItemText(text,sockets){
  if(/^Implicits:/m.test(text))return text.replace(/^Implicits:/m,`Sockets: ${sockets}\nImplicits:`);
  const lines=text.split('\n');lines.splice(3,0,`Sockets: ${sockets}`);return lines.join('\n');
 }
+
+// Seed groups that hold more gems than the slot item has sockets: PoB marks gems added by hand (not imported from the
+// game) as level 1 / quality 0 appended at the end (S1 F10 audit), so those trailing gems are dropped until the slot's
+// groups fit. Groups whose excess is not such a gem are left as they are (the physical check fails them honestly).
+// groups: [{slot, gems:[{name,level,quality}]}]; socketsOf(slot) -> socket count or null (unknown: untouched).
+export function trimHandAddedGems(groups,socketsOf){
+ const out=groups.map(g=>({...g,gems:[...g.gems]})),dropped=[];
+ for(const slot of new Set(out.map(g=>g.slot).filter(Boolean))){
+  const cap=socketsOf(slot);if(!Number.isFinite(cap))continue;
+  const inSlot=out.filter(g=>g.slot===slot);
+  let excess=inSlot.reduce((n,g)=>n+g.gems.length,0)-cap;
+  for(const g of [...inSlot].reverse())while(excess>0&&g.gems.length>1&&(g.gems.at(-1).level??1)<=1&&!(g.gems.at(-1).quality>0)){dropped.push({slot,gem:g.gems.pop().name});excess--;}
+ }
+ return {groups:out,dropped};
+}

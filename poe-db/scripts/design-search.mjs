@@ -92,7 +92,10 @@ export function familyQuota(moves,limit,round=0){
  for(const [,bucket] of cycle)if(bucket.length>3&&round%2){const i=2+round%(bucket.length-2);[bucket[0],bucket[i]]=[bucket[i],bucket[0]];}
  while(out.length<limit&&cycle.some(([,b])=>b.length))for(const [,b] of cycle)if(b.length&&out.length<limit)out.push(b.shift());return out;
 }
-export function dependentPackages(moves,{round=0,coverage={}}={}){
+// E0 (26.11.2026): route + jewel/cluster + item triples are off until E4 tests them against ordinary refinement with
+// equal resources (no measurement, one observed DPS loss: progress/e0-optin-inventory.md #5). 12 = the former quota.
+export const JOINT_CONSTRUCTION_LIMIT = 0;
+export function dependentPackages(moves,{round=0,coverage={},jointLimit=JOINT_CONSTRUCTION_LIMIT}={}){
  const families=new Map();for(const m of moves){const key=moveFamily(m);if(!families.has(key))families.set(key,[]);families.get(key).push(m);}
  const representatives=[...new Set([...families.values()].flatMap(b=>[...b.slice(0,2),...b.filter(m=>m.resource_solution).slice(0,2),...(b.length>2?[b[2+round%(b.length-2)]]:[])]))],out=[],seen=new Set();
  coverage.merged=0;coverage.conflict=[];
@@ -108,11 +111,11 @@ export function dependentPackages(moves,{round=0,coverage={}}={}){
  // Joint construction: route, socket payload and enabling equipment are one PoB edit.
  // Existing merger rejects conflicting node/item allocations; no nested cluster replay claim.
  const routes=representatives.filter(m=>m.kind==='tree'),payloads=representatives.filter(m=>['jewel','cluster'].includes(m.kind)),equipment=representatives.filter(m=>m.kind==='item');
- const jointLimit=12;let jointAttempted=0;
+ let jointAttempted=0;
  for(const route of routes)for(const payload of payloads)for(const item of equipment){
   if(jointAttempted>=jointLimit)continue;jointAttempted++;add([route,payload,item]);
  }
- coverage.joint_construction={attempted:jointAttempted,quota:jointLimit,pool:routes.length*payloads.length*equipment.length,omitted:Math.max(0,routes.length*payloads.length*equipment.length-jointAttempted),scope:'existing legal route + ordinary jewel or unoccupied cluster + equipment; full PoB evaluation required'};
+ coverage.joint_construction={attempted:jointAttempted,quota:jointLimit,pool:routes.length*payloads.length*equipment.length,omitted:Math.max(0,routes.length*payloads.length*equipment.length-jointAttempted),scope:'existing legal route + ordinary jewel or unoccupied cluster + equipment; full PoB evaluation required',...(jointLimit?{}:{disabled:'E0: off until E4 measures it'})};
  coverage.omitted??=[];for(const [family,b] of families)if(b.length>3)coverage.omitted.push({pool:'package_members:'+family,reason:'representative_quota',count:b.length-3});
  return out;
 }

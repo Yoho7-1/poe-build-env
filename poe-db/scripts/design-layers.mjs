@@ -148,7 +148,7 @@ export function probeCap(left, roundsLeft) { return Math.max(1, Math.floor(Math.
 export function manaCondition(sustain, rounds = 0) {
   if (sustain == null || !(sustain < 0)) return null;
   const how = rounds > 0 ? `after ${rounds} repair round(s)` : 'no generator repair was run';
-  return { code: 'mana_deficit_unresolved', detail: `mana deficit ${round(sustain, 1)}/s (${how}): the reported DPS is not sustained by mana (PoB sustained scenario, no mana flask); it holds in bursts only, or with a mana flask` };
+  return { code: 'mana_deficit_unresolved', detail: `mana deficit ${round(sustain, 1)}/s (${how}): the reported DPS is not sustained by mana (PoB sustained scenario, no mana flask); gameplay upkeep and utility costs require separate evidence` };
 }
 
 // The tree regrown on the same point budget with `force` nodes (cluster socket and reachable masteries kept): the
@@ -216,7 +216,7 @@ const manaSourceRank = v => { const t = (v.key + ' ' + v.label).toLowerCase();
 export function repairManaFromCorpus({ ctx, file, row, request, t, gems, budget, state, cards = null, rounds = 3 }) {
   const { batch, prototypeChanges, gemSpec, withGroup } = ctx;
   let { final, finalChanges, proto } = state;
-  const steps = [], applied = new Set();
+  const steps = [], applied = new Set(), attempted = new Set();
   let anoint = null;
   const family = manaFamily(proto.gem);
   let comps, manaNorm = null;
@@ -283,11 +283,12 @@ export function repairManaFromCorpus({ ctx, file, row, request, t, gems, budget,
   let roundsRun = 0;
   for (let i = 0; i < rounds && (sustainOf(final) ?? 0) < 0 && budget.left() > 0; i++) {
     const s0 = sustainOf(final), v0 = valueOf(final);
-    const vars = variantsFor();
+    const vars = variantsFor().filter(v => !attempted.has(JSON.stringify(v.c)));
     if (!vars.length) break;
     // The round probes only as many of the best candidates (by corpus lift) as its slice of the share allows.
     const cap = probeCap(budget.left(), rounds - i);
     const take = vars.slice(0, cap);
+    for (const v of take) attempted.add(JSON.stringify(v.c));
     roundsRun = i + 1;
     const res = batch(file, take.map(v => v.c), budget);
     const rows = take.map(v => ({ ...v, r: res.get?.(v.c) })).filter(v => v.r && !v.r.error && (!v.check || (v.r.applied_supports ?? []).some(a => a.name === v.check)))
@@ -296,7 +297,7 @@ export function repairManaFromCorpus({ ctx, file, row, request, t, gems, budget,
     const score = v => (v.s - s0) / Math.abs(s0) * 100 + v.gain.total;
     const pick = fixed[0] ?? rows.filter(v => v.s > s0 + 1 && !cannotPay(v.r)).sort((a, b) => score(b) - score(a))[0];
     const spend = { probes: rows.length, probed: take.length, probe_cap: cap, candidates: vars.length };
-    if (!pick) { steps.push({ step: 'mana_corpus', round: i + 1, ...spend, result: 'no candidate improved mana sustain', sustain: round(s0, 1) }); break; }
+    if (!pick) { steps.push({ step: 'mana_corpus', round: i + 1, ...spend, result: 'no candidate improved mana sustain', sustain: round(s0, 1) }); continue; }
     finalChanges = pick.c; final = pick.r; applied.add(pick.key); pick.after?.();
     if (anoint && pick.key.startsWith('anoint:') && !anoint.gain) anoint.gain = pick.gain;
     steps.push({ step: 'mana_corpus', round: i + 1, candidate: pick.key, change: pick.label, corpus_lift: pick.lift, ...spend, sustain_before: round(s0, 1), sustain_after: round(pick.s, 1), gain_pct: pick.gain });

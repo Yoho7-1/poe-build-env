@@ -84,3 +84,16 @@ test('unknown sustain cannot teach a recovery component; repair preserves damage
   const repaired = repairManaFromCorpus({ ctx: { batch: () => assert.fail('support-only recovery candidates must not be probed') }, row: { class: 'Witch' }, request: {}, t: { classes: [{ name: 'Witch' }] }, gems: new Map(), budget: { left: () => 10 }, state, cards });
   assert.deepEqual(repaired.state.finalChanges, finalChanges);
 });
+
+test('recovery uses remaining rounds for untested variants after a failed batch', () => {
+  const cards = Array.from({length:13}, (_,i) => ({signature:`coverage${i}`,identity:{file:`coverage${i}.xml`,level:95},features:{ascendancy:'Occultist'},skills:{main:{name:'Essence Drain',tags:['spell'],supports:[]},active:i<12?[{name:`Utility ${Math.floor(i/2)}`}]:[]},damage:{primary_form:'skill_dot'},foundation:f({sustain:i<12?10:-10,leech:0})}));
+  const gems = new Map(Array.from({length:6},(_,i)=>[i,{name:`Utility ${i}`,is_support:false,pob_known:true}]));
+  let left=9; const tested=[];
+  const final={output:{ManaRegenRecovery:1,ManaPerSecondCost:10}};
+  const finalChanges={skills:{add_groups:[{label:'Main',gems:[{name:'Essence Drain'},{name:'Void Manipulation'}]}]}};
+  const result=repairManaFromCorpus({ctx:{gemSpec:g=>({name:g.name}),withGroup:(c,g)=>({...c,skills:{add_groups:[...c.skills.add_groups,g]}}),batch:(_file,changes)=>{left-=changes.length;tested.push(...changes.map(c=>JSON.stringify(c)));return new Map(changes.map(c=>[c,final]));}},row:{class:'Witch'},request:{},t:{classes:[{name:'Witch'}]},gems,budget:{left:()=>left},state:{final,finalChanges,proto:{gem:{types:['Spell'],minion_types:[]}}},cards});
+  assert.equal(tested.length,6);
+  assert.equal(new Set(tested).size,6);
+  assert.equal(result.rounds_run,2);
+  assert.deepEqual(result.state.finalChanges,finalChanges);
+});

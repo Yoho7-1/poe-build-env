@@ -549,8 +549,8 @@ function repairPrototype({ file, row, request, t, gems, budget, concurrency, sta
 
 // Flask-free mana deficit fallback (after the corpus repair, again after the attribute kit and after the kit layers):
 // probe a mana aura in either aura slot (Clarity first). Supports of the main skill are never removed for mana (user,
-// 26.11.2026: an endgame main skill keeps at least 5 supports; docs/BUILDING.md); a support swapped for a mana-saving
-// one is the corpus repair's move (design-layers repairManaFromCorpus), not this one.
+// 26.11.2026: an endgame main skill keeps at least 5 supports; docs/BUILDING.md).
+// Corpus resource repair also preserves the chosen damage link.
 // The share is everything but 8 calculations, and never less than 8 while they are left (fix2: a share of left-8 gave
 // the fallback 0 calculations whenever 8 or fewer were left, so the deficit stayed a condition).
 function manaFallback({ file, gems, budget, concurrency, state, steps, after = null }) {

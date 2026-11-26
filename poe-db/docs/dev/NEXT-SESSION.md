@@ -22,17 +22,17 @@ E0: 64958e5, cccb267 (ложные расхождения replay; keystones в �
 - scoreboard-baseline-20261126: 5/10 валидных (independent 1/6). Fireball baseline на самом деле невалиден (Sacrifice, жизнь ~2%).
 - scoreboard-e2-20261126: 3/10 — регрессия Fireball/Deadeye/Cyclone из-за изменения траектории поиска (прототипы baseline Deadeye/Cyclone под новыми проверками валидны).
 - scoreboard-fix1-20261126 (8f7b890+344a419): 4/10; впервые прошёл guardian-skeletons.
-- scoreboard-fix2-20261126 (060a957): запущен в конце серии — проверить `scoreboard show` и `compare` с baseline и fix1.
+- scoreboard-fix2-20261126 (060a957): 4/10, тот же набор, что fix1 (jugg, necro, slayer, guardian). compare baseline→fix2: regression (elem, deadeye — нет прототипа; slayer — EHP/max hit ниже), improved guardian; fix1→fix2: без изменений. Ремонты seed (F2/F6/ASCII), гайд, камни у вендора и флакон метрик табло не изменили.
 
 ## Следующее
 
-1. Прочитать fix2; `scoreboard compare` baseline→fix2 и fix1→fix2. Зафиксировать результат в SYSTEM-PROGRESS.
+1. Почему seed-прототипы всё ещё не проходят после F2/F6: по каждой задаче fix2 выписать коды отказа seed (generation/report.json) и проверить, срабатывает ли урезка дерева.
 2. Fireball/Deadeye scratch: мана не доходит до ≥0 после repairManaFromCorpus — ремонт маны должен добирать leech/регенерацию/снижение стоимости до нуля (сейчас condition вместо решения).
 3. Остальные пункты diag-task-failures: F5 (резерв расчётов scratch при error seed), F7 (бюджетная задача: rares без котировок), F8 (champion open skill: requirements/skill source), F9–F11 после аудита. Пункт F3 отклонён (мана-флаконы не используются).
 4. diag-unparsed-mods: A/B/D для авторских нераспознанных модов seed.
 5. E0-инвентаризация: удалить `local_scope_allocation: adaptive`; выключить triples до E4; проверить mainSkills help.
 6. E3: пользователь может начать игровые проверки по progress/e3-observe-protocol.md.
-7. Не проверено: ремонты seed (F2/F6) и новый гайд на реальном прогоне — покажет fix2.
+7. Не проверено: качество нового гайда глазами (тексты в tasks/*/guide-RU.md fix2).
 
 ## Ограничения
 

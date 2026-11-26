@@ -280,6 +280,22 @@ export const rules = {
     return n <= 8 ? result('ascendancy_budget', 'ascendancy-budget', null, 'pass', `${n} of 8 ascendancy points${spec.ascendancy_points == null ? ' (counted as nodes; small nodes and paths may cost more)' : ''}.`)
       : result('ascendancy_budget', 'ascendancy-budget', null, 'fail', `${n} ascendancy points exceed 8 (Bloodline included in the same budget).`);
   },
+  // Sacrifice support (3.30): each use sacrifices 20% of current life; PoB adds chaos damage from full unreserved life
+  // and never deducts the life (CalcOffence sacrificeLifePercent). At use rate c and life recovery R the current life
+  // settles near R / (0.2 c): below ~95% of unreserved life the PoB damage and defence numbers are not reached.
+  sacrifice_life_cost(spec) {
+    const id = 'sacrifice_life_cost', card = 'resource-sustain';
+    const inMain = Array.isArray(spec.main_gems) ? spec.main_gems.includes('Sacrifice') : null;
+    const anywhere = enabledGroups(spec).some(g => (g.gems ?? []).includes('Sacrifice'));
+    if (!anywhere && inMain !== true) return result(id, card, null, spec.skills ? 'not_applicable' : 'unknown', spec.skills ? 'No Sacrifice support.' : 'No skills in the prototype.');
+    if (inMain !== true) return result(id, card, null, 'unknown', 'Sacrifice outside the main group: its use rate is not calculated.');
+    const c = spec.main_use_rate, L = spec.life_unreserved, R = (spec.life_regen_per_s ?? 0) + (spec.life_leech_per_s ?? 0);
+    if (![c, L].every(Number.isFinite) || L <= 0) return result(id, card, null, 'unknown', 'Use rate or unreserved life not calculated.');
+    const settled = Math.min(1, R / (0.2 * c * L));
+    const evidence = `Sacrifice at ${c.toFixed(2)} uses/s sacrifices ~${Math.round(0.2 * c * L)} life/s at full life; life recovery ${Math.round(R)}/s; current life settles near ${Math.round(settled * 100)}% of ${Math.round(L)} (PoB assumes 100%, recoup and repeats not modelled).`;
+    // Below half of unreserved life the PoB damage and life numbers are overstated more than twofold: not deliverable.
+    return result(id, card, null, settled >= 0.95 ? 'pass' : settled >= 0.5 ? 'unknown' : 'fail', evidence);
+  },
   // Config charges at maximum need a generator (card charges/uptime).
   config_charge_sources(spec) {
     const c = spec.config ?? null;
@@ -294,6 +310,16 @@ export const rules = {
   }
 };
 
+// Supports whose value PoB reports without a cost the rules can judge from one probe run (main group = probe group).
+const SUPPORT_RULES = { Sacrifice: 'sacrifice_life_cost' };
+export function supportProbeVeto(name, run) {
+  const id = SUPPORT_RULES[name], o = run?.output;
+  if (!id || !o) return null;
+  const spec = { skills: [{ gems: [name] }], main_gems: [name] };
+  for (const [k, v] of [['main_use_rate', o.Speed], ['life_unreserved', o.LifeUnreserved], ['life_regen_per_s', o.LifeRegenRecovery], ['life_leech_per_s', o.LifeLeechGainRate]]) if (Number.isFinite(v)) spec[k] = v;
+  const check = rules[id](spec);
+  return check.status === 'fail' ? check : null;
+}
 export function validatePrototype(spec, { only = null } = {}) {
   const ids = only ?? Object.keys(rules);
   const checks = ids.map(id => { if (!rules[id]) throw new Error(`Unknown validator rule: ${id}. Known: ${Object.keys(rules).join(', ')}`); return rules[id](spec ?? {}); });
@@ -316,6 +342,10 @@ export function specFromInspect(inspect, run = null) {
   if (Array.isArray(run.equipped_items)) spec.items = run.equipped_items.map(i => [i.name, i.base].filter(Boolean).join(' '));
   if (Number.isFinite(run.budget?.ascendancy_used)) spec.ascendancy_points = run.budget.ascendancy_used;
   if (Number.isFinite(o.EnemyCurseLimit)) spec.curse_limit = o.EnemyCurseLimit;
+  // Main group and its use rate/life numbers (Sacrifice-type life costs that PoB does not deduct).
+  const main = (inspect.skills ?? [])[Number(inspect.main_socket_group ?? 1) - 1];
+  if (main) spec.main_gems = (main.gems ?? []).filter(g => g.enabled !== 'false' && g.name).map(g => g.name);
+  for (const [k, v] of [['main_use_rate', o.Speed], ['life_unreserved', o.LifeUnreserved], ['life_regen_per_s', o.LifeRegenRecovery], ['life_leech_per_s', o.LifeLeechGainRate]]) if (Number.isFinite(v)) spec[k] = v;
   spec.recovery = [['life_recoup', o.LifeRecoup], ['life_leech', o.LifeLeechGainRate], ['life_regen', o.LifeRegenRecovery], ['es_recoup', o.EnergyShieldRecoup]]
     .filter(([, v]) => v > 0).map(([k]) => k);
   return spec;

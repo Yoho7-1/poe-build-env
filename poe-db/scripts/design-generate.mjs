@@ -29,7 +29,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { dbRoot, projectRoot, flags, readJson, atomicJson } from './workspace.mjs';
 import { runPob, newPob, inspectBuild, scenarios } from './pob.mjs';
-import { validatePrototype, specFromInspect } from './mechanic-validate.mjs';
+import { validatePrototype, specFromInspect, supportProbeVeto } from './mechanic-validate.mjs';
 import { foundationReport, chooseNormGroup, sustainComponents, corpusNorms } from './corpus-norms.mjs';
 import { loadTree, rootsFor, distances, connectOne, allocationRoutes, treeSpecFields } from './tree-graph.mjs';
 import { itemKit, KIT_TIER, ELDRITCH_SLOTS, ordinaryJewelTexts } from './design-kit.mjs';
@@ -355,10 +355,11 @@ function probeSupports({ file, base, g, request, gems, budget, concurrency, link
   const res = batch(file, [base, ...pool.map(mk)], budget, concurrency);
   if (!res.get) return { chosen: [], probes: [], excluded, truncated: res.truncated };
   const b0 = bestDps(res.get(base));
-  const probes = pool.map(s => { const r = res.get(mk(s)); return { name: s.name, applied: !!r && !r.error && (r.applied_supports ?? []).some(a => a.name === s.name), dps: bestDps(r), error: r?.error ?? null }; })
+  // E2: a support whose PoB gain ignores a cost the rules can judge (Sacrifice life) is vetoed, with the reason kept.
+  const probes = pool.map(s => { const r = res.get(mk(s)), veto = r && !r.error ? supportProbeVeto(s.name, r) : null; return { name: s.name, applied: !!r && !r.error && (r.applied_supports ?? []).some(a => a.name === s.name), dps: bestDps(r), error: r?.error ?? null, ...(veto ? { vetoed: veto.id, veto_evidence: veto.evidence } : {}) }; })
     .filter(p => p.applied).map(p => ({ ...p, gain_pct: b0 > 0 ? round((p.dps / b0 - 1) * 100, 1) : null })).sort((a, b) => b.dps - a.dps);
   const chosen = [];
-  for (const p of probes) { if (chosen.length >= links - 1) break; if (p.dps > b0) chosen.push(p.name); }
+  for (const p of probes) { if (chosen.length >= links - 1) break; if (p.dps > b0 && !p.vetoed) chosen.push(p.name); }
   return { base_dps: round(b0), chosen, probes: probes.slice(0, 12), excluded, candidates: pool.length, truncated: res.truncated };
 }
 

@@ -30,7 +30,14 @@ export const DEFAULT_BOSS_TIERS = ['map_boss', 'pinnacle', 'uber'];
 // Request minimums are defined on the same encounters design-generate checks: the map boss and rare
 // of request.map_tier. Other scenarios are stress tests: judged and reported, but they decide the
 // overall verdict only when the caller makes them mandatory explicitly.
-export const DEFAULT_MANDATORY_SCENARIOS = ['boss:map_boss', 'rare'];
+// E2 (26.11.2026): mandatory scenarios use only flasks of established uptime (PoB tooltip / Mageblood). When the
+// twin is omitted because it would equal the clean scenario (no flasks, all established), the clean one decides.
+export const DEFAULT_MANDATORY_SCENARIOS = ['boss:map_boss:partial_flasks', 'rare:partial_flasks'];
+const EQUIVALENT_TWIN = new Set(['no_flasks_in_build', 'all_active_flasks_established_uptime']);
+export function resolveMandatory(list, omitted) {
+  if (list === 'all') return list;
+  return list.map(id => id.endsWith(':partial_flasks') && omitted.some(o => o.id === id && EQUIVALENT_TWIN.has(o.reason)) ? id.slice(0, -':partial_flasks'.length) : id);
+}
 export const NOT_CHECKED = [
   { aspect: 'on_kill_absent', reason: 'sustained scenario already disables Killed Recently and Onslaught; other on-kill sources are not enumerated' },
   { aspect: 'flask_uptime', reason: 'flask uptime comes from the PoB item tooltip (passive charge generation only): charges from kills, crits and hits and "Used when" enchant automation are not modelled; partial_flasks keeps only flasks with established uptime (PoB numbers), the time-weighted DPS range is an approximation' },
@@ -152,12 +159,14 @@ export function planScenarios({ request, mapMods = DEFAULT_MAP_MODS, bossTiers =
     list.push({ id: `boss:${b}`, kind: 'boss', scenario: 'sustained', spec: b === 'map_boss' ? { enemy: 'map_boss', tier, mods: [] } : { enemy: b, mods: [] }, cost: 1, playerChanged: false });
   }
   list.push({ id: 'rare', kind: 'rare', scenario: 'sustained', spec: { enemy: 'rare', tier, mods: [] }, cost: 1, playerChanged: false });
+  // Flasks without established uptime (PoB tooltip lower bound or unknown) switched off; established ones stay on.
+  if (partialFlasks) list.push({ id: 'boss:map_boss:partial_flasks', kind: 'boss', scenario: 'sustained', spec: { enemy: 'map_boss', tier, mods: [] }, cost: 1, playerChanged: true, flasksPartial: true },
+    { id: 'rare:partial_flasks', kind: 'rare', scenario: 'sustained', spec: { enemy: 'rare', tier, mods: [] }, cost: 1, playerChanged: true, flasksPartial: true });
   if (unbuffed) list.push({ id: 'boss:map_boss:unbuffed', kind: 'boss', scenario: 'unbuffed', spec: { enemy: 'map_boss', tier, mods: [] }, cost: 1, playerChanged: true });
   // Imported peak configuration (PoB burst) and the sustained boss fight with every flask slot inactive.
   if (burst) list.push({ id: 'boss:map_boss:burst', kind: 'boss', scenario: 'burst', spec: { enemy: 'map_boss', tier, mods: [] }, cost: 1, playerChanged: true });
   if (noFlasks) list.push({ id: 'boss:map_boss:no_flasks', kind: 'boss', scenario: 'sustained', spec: { enemy: 'map_boss', tier, mods: [] }, cost: 1, playerChanged: true, flasksOff: true });
-  // Flasks without established uptime (PoB tooltip lower bound or unknown) switched off; established ones stay on.
-  if (partialFlasks) list.push({ id: 'boss:map_boss:partial_flasks', kind: 'boss', scenario: 'sustained', spec: { enemy: 'map_boss', tier, mods: [] }, cost: 1, playerChanged: true, flasksPartial: true });
+
   const db = loadEnemyDb(), band = bandOfTier(tier);
   for (const id of mapMods) {
     const mod = db.map_mods[id];
@@ -172,7 +181,8 @@ export function planScenarios({ request, mapMods = DEFAULT_MAP_MODS, bossTiers =
 
 export function robustnessReport({ xml, request, out = null, budgetCalcs = 40, mapMods = DEFAULT_MAP_MODS, bossTiers = DEFAULT_BOSS_TIERS, unbuffed = true, progression = true,
   concurrency = defaultConcurrency, stopFile = null, wallTimeMs = null, gems = null, mandatoryScenarios = DEFAULT_MANDATORY_SCENARIOS, burst = true, noFlasks = true, partialFlasks = true } = {}) {
-  const isMandatory = id => mandatoryScenarios === 'all' || mandatoryScenarios.includes(id);
+  let mandatoryResolved = mandatoryScenarios;
+  const isMandatory = id => mandatoryResolved === 'all' || mandatoryResolved.includes(id);
   if (!xml || !fs.existsSync(xml)) throw Error('robustness: --xml file not found');
   if (!Number.isInteger(budgetCalcs) || budgetCalcs < 3) throw Error('robustness: budget-calcs must be an integer >= 3 (baseline, export replay, one scenario)');
   const req = B.validateRequest(structuredClone(request));
@@ -231,6 +241,7 @@ export function robustnessReport({ xml, request, out = null, budgetCalcs = 40, m
       try { rows.set(s.id, analyzeEncounter({ file, scenario: s.scenario, spec: s.spec, concurrency, ...(s.flasksOff ? { base: flaskOff() } : s.flasksPartial ? { base: partial } : {}) })); }
       catch (e) { if (e?.stopped) { onHalt(e); omitted.push({ id: s.id, reason: haltReason }); } else errors.push({ id: s.id, error: String(e.message ?? e).slice(0, 500) }); }
     }
+    mandatoryResolved = resolveMandatory(mandatoryScenarios, omitted);
     // Baseline summary uses the clean map boss and rare as design-generate does; missing ones stay null.
     const base = summarise(final, rows.get('boss:map_boss') ?? null, rows.get('rare') ?? null, gem ?? { types: [], minion_types: [] }, groups);
     if (!gem) base.clear_score = null;
@@ -275,14 +286,14 @@ export function robustnessReport({ xml, request, out = null, budgetCalcs = 40, m
   const criteria = aggregate(mandatory), stressCriteria = aggregate(stress);
   const scenarioStatuses = mandatory.map(s => s.status);
   // A mandatory scenario that was not calculated leaves its criteria unknown.
-  const missingMandatory = mandatoryScenarios === 'all' ? [] : mandatoryScenarios.filter(id => !scenarios.some(s => s.id === id));
+  const missingMandatory = mandatoryResolved === 'all' ? [] : mandatoryResolved.filter(id => !scenarios.some(s => s.id === id));
   report.budget.used = control.used;
   report.stop_reason = haltReason ?? (omitted.some(o => o.reason === 'calculation_limit') ? 'calculation_limit' : null);
   report.status = !report.baseline ? 'partial' : haltReason || omitted.some(o => o.reason === 'calculation_limit') || errors.length ? 'partial' : 'done';
   // A requested criterion that no calculated scenario covered is unknown for the whole report.
   const overallStatuses = [...scenarioStatuses.filter(s => s !== 'no_request_criteria'), ...Object.values(criteria).map(c => (c.status === 'not_checked' ? 'unknown' : c.status)), ...(missingMandatory.length ? ['unknown'] : [])];
   report.summary = { overall: report.baseline?.export?.valid === false ? 'fail' : worst(overallStatuses),
-    export_valid: report.baseline?.export?.valid ?? null, criteria, missing_mandatory: missingMandatory,
+    export_valid: report.baseline?.export?.valid ?? null, criteria, missing_mandatory: missingMandatory, mandatory_scenarios: mandatoryResolved,
     stress: { criteria: stressCriteria, failed: stress.filter(s => s.status === 'fail').map(s => s.id), unknown: stress.filter(s => s.status === 'unknown').map(s => s.id), note: 'Stress scenarios do not decide overall unless made mandatory' },
     scenarios: Object.fromEntries(scenarios.map(s => [s.id, s.status])),
     map_mods_to_avoid: scenarios.filter(s => s.verdict === 'avoid').map(s => s.id), map_mods_caution: scenarios.filter(s => s.verdict === 'caution').map(s => s.id) };

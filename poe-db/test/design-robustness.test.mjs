@@ -133,7 +133,7 @@ test('partial flask scenario: only uncertain active flasks are switched off; pla
   const plan = R.planScenarios({ request: request({}), mapMods: [], bossTiers: ['map_boss'], unbuffed: false, burst: false, noFlasks: false, partialFlasks: true });
   const s = plan.scenarios.find(x => x.id === 'boss:map_boss:partial_flasks');
   assert.ok(s && s.flasksPartial && s.playerChanged);
-  assert.ok(!R.DEFAULT_MANDATORY_SCENARIOS.includes(s.id));
+  assert.ok(R.DEFAULT_MANDATORY_SCENARIOS.includes(s.id)); // E2: mandatory scenarios use guaranteed flasks
   assert.ok(!R.planScenarios({ request: request({}), mapMods: [], bossTiers: ['map_boss'], partialFlasks: false }).scenarios.some(x => x.id === 'boss:map_boss:partial_flasks'));
 });
 
@@ -148,7 +148,7 @@ test('partial flask approximation: time-weighted only for one uncertain flask wi
   assert.equal(R.partialUptimeApprox({ fullDps: null, partialDps: 600, flasks: one }).average_dps_range, null);
 });
 
-test('partial flask scenario on a real XML: PoB numbers, uptime per flask, stress role', { todo: uptimeReady }, async () => {
+test('partial flask scenario on a real XML: PoB numbers, uptime per flask, mandatory role (E2)', { todo: uptimeReady }, async () => {
   const { runPob } = await import('../scripts/pob.mjs');
   fs.mkdirSync(path.join(projectRoot, 'research/lab/designs'), { recursive: true });
   const dir = fs.mkdtempSync(path.join(projectRoot, 'research/lab/designs/s6-flask-uptime-'));
@@ -166,7 +166,7 @@ test('partial flask scenario on a real XML: PoB numbers, uptime per flask, stres
     assert.deepEqual([f.find(x => x.slot === 'Flask 1').status, f.find(x => x.slot === 'Flask 1').lower_bound], ['lower_bound', 0.2]);
     assert.equal(f.find(x => x.slot === 'Flask 2').uptime, null);
     const s = r.scenarios.find(x => x.id === 'boss:map_boss:partial_flasks');
-    assert.equal(s.role, 'stress');
+    assert.equal(s.role, 'mandatory'); // E2: the map boss is judged with guaranteed flasks only
     assert.deepEqual([...s.flasks_off].sort(), ['Flask 1', 'Flask 2']);
     assert.ok(Number.isFinite(s.metrics.boss_dps));
     assert.equal(s.approximation.basis, 'approximation');

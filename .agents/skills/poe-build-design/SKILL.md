@@ -20,3 +20,9 @@ Before presenting a finished design run `design robustness --xml <selected.xml> 
 Use the pinned PoB adapter for numerical comparisons. Preserve engine warnings, unsupported modifiers, conditions and scenario differences. Synthetic controls and old references are teaching evidence, not ready player builds.
 
 Persist accepted decisions with evidence and update `builds/<id>/build.json` through the CLI revision guard. Store calculations with `build calculate`. Read the current revision immediately before mutation. Keep the handoff compact: decisions, open questions and next concrete test.
+
+## S8 workflow
+
+Use `design workflow --request request.json --out new-directory --generation-calcs 40 --refinement-calcs 12` for a bounded request-to-artifact run. Start from scratch or pass `local_base_xml` to refine an existing neutral prototype. Keep the original request constraints; provide `local_prices` only from recorded evidence. A null budget and absent quotes are supported; no market context is invented. Set `robustness.budget_calcs` explicitly; a partial/unknown robustness result never certifies delivery.
+
+Read the durable report and stage statuses first. `prototype.xml` is a separate exact-state handoff, not `selected.xml`: hard failures exclude it, unknown checks remain visible, budget/acquisition may remain unconfirmed. `prototype-state.json` preserves scenario, engine warnings, unparsed modifiers and applied supports. Read `guide-RU.md`, `quote-requests.json` (including feasibility_actions), and the empty `quote-draft.json`. Import newly recorded v2 prices via the request and rerun with `local_base_xml` in a new output directory. Only the existing delivery gate plus completed passing robustness can emit a certified selected XML. Stage errors are recorded without assuming a report exists; completed handoffs survive refinement errors. This workflow does not prove campaign progression or a global optimum.

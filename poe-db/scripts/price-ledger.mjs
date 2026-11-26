@@ -28,7 +28,7 @@ export function kitManifest(xml,{requiredWeaponSets=[]}={}){
 }
 export function importLocalQuotes(file){
  const data=typeof file==='string'?readJson(file):structuredClone(file);
- if(!['poe-local-prices/1','poe-local-prices/2'].includes(data.schema)||!data.league||!data.platform||!Array.isArray(data.quotes))throw Error('Expected poe-local-prices/1 or /2 with league, platform and quotes');
+ if(!['poe-local-prices/1','poe-local-prices/2'].includes(data.schema)||!Array.isArray(data.quotes)||(data.quotes.length>0&&(!data.league||!data.platform)))throw Error('Expected poe-local-prices/1 or /2 with league, platform and quotes');
  const seen=new Set();
  for(const q of data.quotes){
   if(!q.id||!/^[a-f0-9]{64}$/.test(q.variant??'')||!q.source||!Number.isFinite(Date.parse(q.date))||!['exact','estimated'].includes(q.cost_class)||!['chaos','divine'].includes(q.currency)||!Number.isFinite(q.low)||!Number.isFinite(q.high)||q.low<0||q.high<q.low)throw Error('Invalid dated variant quote: '+q.id);

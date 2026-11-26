@@ -48,3 +48,9 @@ Special socket arrangements, legacy effective equivalence, acquisition и доп
 Предыдущие рабочие чаты завершены. Новая мастер-сессия — единственный integration owner. Параллельные исполнители допустимы только с непересекающимися файлами; shared callers, automation и commit принадлежат мастеру. Нельзя коммитить чужие незавершённые правки.
 
 UI только для управления обучением владельцем; запросы билдов через ChatGPT/Claude Desktop с локальным доступом. Без новых API/ключей/REST/MCP-серверов. Не менять личные билды и глобальные настройки. Прогресс после пакета писать компактно в SYSTEM-PROGRESS и соответствующий progress отчёт; в tracked файлах без личных данных/абсолютных путей.
+
+## Обновление пакета27 — продолжать отсюда
+
+Штатный `design workflow --request file --out new-dir` реализован; CLI help и design skill обновлены. Local smoke и артефакты: research/lab/designs/s8-workflow-smoke/final (unconfirmed, prototype + state + quote requests/draft + RU guide). Robustness limit3 дал partial/unknown, items unknown; это ожидаемо не certified. 8 целевых tests pass. Не повторять local smoke без новой причины. Старый run2.mjs не использовать.
+
+Продолжить S8 с короткого реального scratch→handoff→refinement smoke и проверки сохранения partial/error отчётов, затем ревью корректности финального гида. Цены пользователя отсутствуют: не подменять их synthetic и не требовать confirmed бюджет для выдачи условного prototype. Состояние automation перед пакетом27 сохранено в research/lab/ui/checks/s8-development-before.json; при завершении восстановлено enabled/pending0, проверить свежий state перед новыми правками. Полный S8 не объявлен закрытым.

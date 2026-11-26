@@ -19,3 +19,11 @@
 ## Статус
 
 Реализация не начата: обучение держит freeze. Полный S8 не доказан. Подробности текущего обучения — `model-training.md`.
+
+## 27 — S8 workflow, 26.11.2026
+
+Добавлен `design workflow`: ограниченные generation/refinement, handoff по точному сохранённому XML/state, отдельный условный prototype, quote requests/draft и русский гайд. Ошибки этапов сохраняются; отсутствующий report не читается как успешный; завершённый prototype сохраняется при сбое refinement. Unknown budget/acquisition/checks не сертифицируются. Null budget и пустые quotes без выдуманного market context поддержаны local-путём. Preferences принимаются обоими путями, cost unknown не ранжируется как ноль. Обязательный delivery gate не менялся.
+
+Проверки: syntax изменённых модулей; local-packages 6/6 и design-workflow 2/2. Короткий реальный local smoke: refinement 9, robustness 3; neutral Boneshatter/Juggernaut fixture. Итог unconfirmed, prototype/state/quote-requests/quote-draft/guide-RU сохранены. Robustness partial/unknown (missing mandatory rare), items unknown, цены отсутствуют; selected null, certified false. Артефакты: локальный research/lab/designs/s8-workflow-smoke/final. Это не готовый игровой билд и не подтверждение бюджета. После добавления фактических Gems в гайд smoke повторён из кэша.
+
+S8 полностью не закрыт: scratch→handoff→refinement реализован, но не проверен реальным scratch smoke; успешный импорт настоящих цен без пользовательских evidence не проверен. Нет доказательства полной progression и глобального оптимума. Следующий шаг — точечная проверка scratch handoff и loss-of-report/partial recovery, без массового поиска или новых цен. Старый run2 0xC0000142 — причина не установлена; больше не используется как штатный workflow.

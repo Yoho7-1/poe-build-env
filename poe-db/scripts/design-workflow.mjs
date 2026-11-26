@@ -1,0 +1,70 @@
+import {readBuild} from './analysis-candidates.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import {deliveryGate} from './build-feasibility.mjs';
+import {atomicJson,projectRoot,readJson} from './workspace.mjs';
+import {quoteRequests,quoteDraft} from './price-finalize.mjs';
+
+// A prototype is a separate handoff, never an affordable selection. Exact saved
+// state and caller hard filters are mandatory; only named monetary rejections
+// may be deferred. Unknown checks remain visible and cannot certify delivery.
+export function prototypeHandoff(rows,request){
+ const monetary=new Set(['complete_budget_unconfirmed','delivery_gate_unconfirmed','local_packages_unconfirmed']);
+ const pool=[];
+ for(const row of rows??[]){
+  const verification=row.export_verification;
+  const stateFile=row.state_file??verification?.state_file;
+  if(!(row.export_valid??verification?.valid)||!stateFile||!row.xml)continue;
+  try{
+   const state=readJson(path.resolve(projectRoot,stateFile));
+   if(state.xml!==fs.readFileSync(path.resolve(projectRoot,row.xml),'utf8')||state.key!==(row.state_key??verification?.key))continue;
+   const failures=(row.failures??[]).filter(f=>!monetary.has(f.code));
+   const gate=deliveryGate({state,request,ledger:row.ledger??row.budget?.complete_kit,failures});
+   if(!gate.admissible)continue;
+   pool.push({...row,prototype_gate:gate,certified:false});
+  }catch{continue;}
+ }
+ const priority=request.preferences?.priority??'boss_dps';
+ const cost=r=>r.ledger?.status==='within_budget'||r.ledger?.status==='priced'?r.ledger.exact_chaos?.high:null;
+ const value=r=>priority==='cost'?cost(r):r.metrics?.[priority];
+ pool.sort((a,b)=>{const x=value(a),y=value(b);return x==null?y==null?0:1:y==null?-1:(priority==='cost'?1:-1)*(x-y);});
+ return pool[0]??null;
+}
+
+export function workflow({request,out,generationCalcs=40,refinementCalcs=12,run,localPrices=null}){
+ for(const n of [generationCalcs,refinementCalcs])if(!Number.isInteger(n)||n<4)throw Error('Workflow stage limits must be integers >= 4');
+ const dir=path.resolve(out);if(fs.existsSync(path.join(dir,'report.json')))throw Error('Workflow output already exists; use a new directory');
+ fs.mkdirSync(dir,{recursive:true});
+ const report={analysis:'design_workflow',status:'running',request,stages:[],selected:null,prototype:null,certified:false};
+ const save=()=>atomicJson(path.join(dir,'report.json'),report);
+ atomicJson(path.join(dir,'request.json'),request);save();
+ const stage=(name,req,cap)=>{
+  const entry={name,status:'running',budget_calcs:cap};report.stages.push(entry);save();
+  try{const r=run({request:req,out:path.join(dir,name),budgetCalcs:cap,localPrices,lab:false,limit:1,screen:2});if(!r||!['done','partial'].includes(r.status)||!Array.isArray(r.prototypes))throw Error('Stage returned a missing or invalid report');entry.status=r.status;entry.reason=r.reason??null;entry.report=path.relative(projectRoot,path.join(dir,name,'report.json'));save();return r;}
+  catch(e){entry.status='failed';entry.error={name:e.name,message:e.message,code:e.code??null};save();return null;}
+ };
+ let result=stage(request.local_base_xml?'refinement':'generation',request,request.local_base_xml?refinementCalcs:generationCalcs);
+ let candidate=prototypeHandoff(result?.prototypes,request);
+ if(candidate&&!request.local_base_xml&&result?.status==='done'){
+  const next={...request,local_base_xml:candidate.xml};
+  atomicJson(path.join(dir,'refinement-request.json'),next);
+  const previous=candidate;result=stage('refinement',next,refinementCalcs);candidate=prototypeHandoff(result?.prototypes,request)??previous;
+ }
+ if(candidate){
+  fs.copyFileSync(path.resolve(projectRoot,candidate.xml),path.join(dir,'prototype.xml'));
+  const state=readJson(path.resolve(projectRoot,candidate.state_file??candidate.export_verification.state_file));
+  atomicJson(path.join(dir,'prototype-state.json'),state);
+  report.prototype='prototype.xml';report.prototype_gate=candidate.prototype_gate;report.metrics=candidate.metrics;
+  report.budget=candidate.ledger??candidate.budget?.complete_kit??null;
+  report.robustness=result?.robustness??{status:'omitted',reason:'not_requested'};
+  if(request.robustness){try{const r=robustnessReport({xml:path.join(dir,'prototype.xml'),request,out:path.join(dir,'robustness'),budgetCalcs:request.robustness.budget_calcs,...(request.robustness.mandatory_scenarios?{mandatoryScenarios:request.robustness.mandatory_scenarios}:{})});report.robustness={status:r.status,overall:r.summary.overall,summary:r.summary,budget:r.budget};}catch(e){report.robustness={status:'failed',reason:e.message};}}
+  const qr=quoteRequests([{...candidate,index:0,ledger:report.budget}]);atomicJson(path.join(dir,'quote-requests.json'),qr);atomicJson(path.join(dir,'quote-draft.json'),quoteDraft(qr,{league:request.league??null,platform:request.platform??null}));
+  report.status=report.stages.some(s=>s.status==='failed'||s.status==='partial')?'partial':'unconfirmed';
+  if(result?.status==='done'&&result?.certified===true&&result?.selected===candidate.id&&report.robustness?.status==='done'&&report.robustness?.overall==='pass'){report.selected='selected.xml';fs.copyFileSync(path.join(dir,'prototype.xml'),path.join(dir,'selected.xml'));report.certified=true;report.status='certified';}
+  const build=readBuild(path.join(dir,'prototype.xml'));const main=build.groups.find(g=>g.index===build.main_socket_group);
+  report.build={ascendancy:build.ascendancy,level:build.level,main_gems:main?.gems.filter(g=>g.enabled).map(g=>({name:g.name,level:g.level,quality:g.quality}))??[]};
+  fs.writeFileSync(path.join(dir,'guide-RU.md'),`# Условный прототип\n\nСтатус: ${report.status}. Это расчёт PoB, не игровой тест.\n\nAscendancy: ${build.ascendancy}; level: ${build.level}. Main group: ${report.build.main_gems.map(g=>g.name+' '+g.level+'/'+g.quality).join(' + ')}.\n\nТребования запроса: ${JSON.stringify(request.minimum_requirements??null)}; mandatory: ${JSON.stringify(request.mandatory??null)}. Campaign и промежуточные этапы здесь не проверены.\n\nXML: prototype.xml. Метрики относятся к сохранённому XML и сценарию в prototype-state.json.\n\n\`\`\`json\n${JSON.stringify({metrics:report.metrics,checks:state.checks,scenario:state.scenario,diagnostics:state.validation,robustness:report.robustness},null,2)}\n\`\`\`\n\nСтоимость и доступность: ${report.budget?.status??'unknown'}. Неизвестные цены не равны нулю. Заполните quote-draft.json по quote-requests.json: dated delivered-variant evidence, quantity, league/platform, acquisition и required operations. Не копируйте оценки в exact quotes. Затем повторите design workflow с исходным request, local_base_xml и local_prices в новом каталоге.\n\nПорядок доводки: устранить failed/unknown checks и feasibility_actions, подтвердить цены и acquisition, выполнить mandatory robustness scenarios; после любого изменения XML пересчитать метрики и запросы цен. До этого готовность и бюджет не подтверждены.\n`,'utf8');
+ }else report.status=report.stages.some(s=>s.status==='failed')?'failed':'unconfirmed';
+ save();return report;
+}
+import {robustnessReport} from './design-robustness.mjs';

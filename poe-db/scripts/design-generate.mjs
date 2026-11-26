@@ -1,3 +1,4 @@
+import {workflow} from './design-workflow.mjs';
 import {deliveryGate} from './build-feasibility.mjs';
 import {identityHash} from './delivered-identity.mjs';
 import {marketContext} from './market-context.mjs';
@@ -834,7 +835,7 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
   localPrices ??= request.local_prices ? importLocalQuotes(request.local_prices) : null;
   B.assertSupportedCriteria(request);
   marketContext({request,data:localPrices});
-  if(request.preferences?.priority && !request.local_plans&&!request.local_base_xml)throw Error('Preference priority currently requires local_plans');
+
   const robustness=robustnessOptions(request);
   if(request.local_base_xml)return generateLocalPackages({request,localPrices,out,budgetCalcs,checkpoint});
   if (!Number.isSafeInteger(noProgressLimit) || noProgressLimit < 1) throw Error('noProgressLimit must be a positive integer');
@@ -1083,6 +1084,8 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
   const passed = results.filter(r => r.status === 'passed').map(r => ({ id: r.id, ...r.metrics }));
   const objectives = novelty ? [...B.DEFAULT_OBJECTIVES, { key: 'novelty', dir: 'max' }] : B.DEFAULT_OBJECTIVES;
   const front = B.paretoFront(passed, objectives);
+  const priority=request.preferences?.priority;
+  if(priority)front.front.sort((a,b)=>{const value=r=>{if(priority!=='cost')return r[priority]??null;const ledger=results.find(x=>x.id===r.id)?.budget?.complete_kit;return ['priced','within_budget'].includes(ledger?.status)?ledger.exact_chaos?.high??null:null;};const x=value(a),y=value(b);return x==null?y==null?0:1:y==null?-1:(priority==='cost'?1:-1)*(x-y);});
   // 5. lab: rejected prototypes become failure records
   const labRecords = [];
   if (lab) for (const r of results.filter(x => x.status === 'rejected')) {
@@ -1249,6 +1252,7 @@ export function verifyExample({ id, limit = 6, screen = 24, budgetCalcs = 200, c
 // ---------- CLI ----------
 export function designCommand(rest) {
   const [op = 'help', ...args] = rest;
+  if(op==='workflow'){const {options}=flags(args,['request','out','generation-calcs','refinement-calcs'],[]);if(!options.request||!options.out)throw Error('design workflow requires --request and --out');const request=B.validateRequest(readJson(path.resolve(options.request)));B.assertSupportedCriteria(request);const result=workflow({request,out:options.out,generationCalcs:Number(options['generation-calcs']??40),refinementCalcs:Number(options['refinement-calcs']??12),localPrices:request.local_prices?importLocalQuotes(request.local_prices):null,run:generate});return {status:result.status,selected:result.selected,prototype:result.prototype,certified:result.certified,stages:result.stages,report:path.join(options.out,'report.json'),guide:result.prototype?path.join(options.out,'guide-RU.md'):null};}
   if (op === 'job') return jobCommand(args, (stage, job, out) => stage === 'candidates' ? (() => { if(job.request.local_base_xml)return {total:1,top:[{source:'local_base_xml'}],excluded:[]};const c=candidates(job.request); return {total:c.rows.length,top:c.rows.slice(0,job.limits.screen),excluded:c.excluded}; })() : (() => {
     const report=generate({request:job.request,budgetCalcs:job.limits.budget_calcs,limit:job.limits.limit,screen:job.limits.screen,out,lab:false,checkpoint:{stopped:()=>fs.existsSync(path.join(out,'..','stop')),stopFile:path.join(out,'..','stop'),wallTimeMs:job.limits.wall_time_ms??null}});
     for(const row of report.prototypes??[])if(row.xml){
@@ -1303,6 +1307,7 @@ export function designCommand(rest) {
 }
 
 export const designHelp = {
+ 'design workflow --request file --out new-dir [--generation-calcs 40] [--refinement-calcs 12]': 'Bounded generation, exact-state prototype handoff, refinement, quote requests and RU guide; unknown prices never certify delivery',
   'design job create --request file [--budget-calcs 100] [--limit 1] [--screen 4]': 'Durable request with ID, generation checkpoints and optional --wall-time-ms at work-unit boundaries',
   'design job run|resume|status|stop|retry|result <id>': 'Resume completed work; stop at next unit boundary; retry clears stop/error, interrupted units remain omitted',
   'design search <xml> [--budget-calcs 64] [--width 4] [--rounds 4] [--mode beam|greedy] [--out dir] [--max-chaos N]':'Bounded whole-build PoB beam search: connected tree routes, masteries, support/item/jewel/cluster/flask/aura moves, compatible packages, Pareto candidates and flask-off validation; max-chaos omits paid edits without a complete price ledger',
@@ -1407,18 +1412,18 @@ export function generateLocalScopes({request,localPrices,out,budgetCalcs,checkpo
 }
 export function generateLocalPackages({request,localPrices,out,budgetCalcs,checkpoint}){
  request=B.validateRequest(structuredClone(request));B.assertSupportedCriteria(request);
- localPrices=importLocalQuotes(localPrices);marketContext({request,data:localPrices});
+ localPrices=importLocalQuotes(localPrices??{schema:'poe-local-prices/2',league:null,platform:null,quotes:[]});marketContext({request,data:localPrices});
  robustnessOptions(request);
  if(Array.isArray(request.local_base_xml))return generateLocalScopes({request,localPrices,out,budgetCalcs,checkpoint});
  const dir=path.resolve(out??path.join(projectRoot,'research/lab/designs','local-'+Date.now()));fs.mkdirSync(dir,{recursive:true});
- if(!localPrices||request.budget?.currency!=='chaos'||!Number.isFinite(request.budget.amount))throw Error('Local generation requires local_base_xml, local_plans, local_prices and chaos budget');
+ if(request.budget!=null&&(request.budget.currency!=='chaos'||!Number.isFinite(request.budget.amount)))throw Error('Local generation requires a chaos budget or null');
  const progressFile=path.join(dir,'checkpoint.json');
  const previous=fs.existsSync(progressFile)?readJson(progressFile):{};
  const inputBinding=identityHash({request,localPrices,plans:typeof request.local_plans==='string'?readJson(request.local_plans):request.local_plans,base:fs.readFileSync(request.local_base_xml,'utf8')});
  if(Object.keys(previous).length&&previous.input_binding!==inputBinding)throw Error('Local checkpoint inputs changed; choose a new output directory');
  const control=calculationControl({limit:budgetCalcs,used:previous.engine_used??0,stopped:checkpoint?.stopped,stopFile:checkpoint?.stopFile,wallTimeMs:checkpoint?.wallTimeMs,save:used=>atomicJson(progressFile,{input_binding:inputBinding,engine_used:used,steps:{},best_verified:[],progress:null})});
  let result,reason=null;
- try{result=withCalculationControl(control,()=>request.local_plans?finalizeKits({xml:request.local_base_xml,plans:request.local_plans,quotes:localPrices,request,budgetChaos:request.budget.amount,out:path.join(dir,'packages')}):automaticLocalSearch({request,quotes:localPrices,dir,budgetCalcs,gems:loadGems()}));}
+ try{result=withCalculationControl(control,()=>request.local_plans?finalizeKits({xml:request.local_base_xml,plans:request.local_plans,quotes:localPrices,request,budgetChaos:request.budget?.amount??null,out:path.join(dir,'packages')}):automaticLocalSearch({request,quotes:localPrices,dir,budgetCalcs,gems:loadGems()}));}
  catch(e){if(!e.stopped)throw e;reason=e.message;const f=path.join(dir,'packages','report.json');result=fs.existsSync(f)?readJson(f):{alternatives:[],selected:null,pareto:[]};}
  const prototypes=result.alternatives.map(r=>({...r,id:'local-'+r.index,status:r.eligible&&r.gate?.eligible?'passed':'rejected',certified:r.gate?.certified===true,export_verification:{valid:r.export_valid,key:r.state_key,state_file:r.state_file,differences:[]}}));
  const selected=prototypes.find(r=>r.index===result.selected&&r.gate?.eligible);

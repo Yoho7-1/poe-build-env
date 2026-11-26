@@ -41,7 +41,7 @@ export function allocateMoves(pool,{pressure='explore',cursor=0,limit=1,tried=ne
 // publish affordability; heuristic item proposals carry no acquisition claim.
 export function automaticLocalSearch({request,quotes,dir,budgetCalcs,gems}) {
  const out=path.join(dir,'packages'),searchDir=path.join(dir,'search');fs.mkdirSync(searchDir,{recursive:true});
- const args={xml:request.local_base_xml,quotes,request,budgetChaos:request.budget.amount,out};
+ const args={xml:request.local_base_xml,quotes,request,budgetChaos:request.budget?.amount??null,out};
  let report=finalizeKits(args); // durable baseline before spending exploration budget
  const coverage={considered:[],rares:[],rejected_before_finalize:[],omitted:['probabilistic craftsim routes and route costs','independent availability verification','NestedClusters replay','alternate main skill architectures'],errors:[]};
  const save=()=>atomicJson(path.join(dir,'automatic-search.json'),coverage);

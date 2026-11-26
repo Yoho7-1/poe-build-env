@@ -9,11 +9,11 @@
 // budget verdict. Costs stay in craftsim's own currency counts; a Chaos figure appears only
 // when every spent currency has an exact dated quote in the local price snapshot.
 import {createHash} from 'node:crypto';
-import {loadCatalog,currencyName} from '../experiments/craft-lab/v2/catalog.mjs';
+import {loadCatalog} from '../experiments/craft-lab/v2/catalog.mjs';
 import {createSession,step,meets,validateCondition,model} from '../experiments/craft-lab/v2/session.mjs';
 import {normalizeAction} from '../experiments/craft-lab/v2/actions.mjs';
 import {rules} from '../experiments/craft-lab/v2/rules.mjs';
-import {craftRoutes} from '../experiments/craft-lab/v2/routes.mjs';
+import {benchFinish,withBenchFinish,craftRoutes} from '../experiments/craft-lab/v2/routes.mjs';
 
 let cached=null;const catalog=()=>cached??=loadCatalog();
 export const POLICIES=Object.freeze({
@@ -22,7 +22,7 @@ export const POLICIES=Object.freeze({
 });
 export const LIMITS=Object.freeze({episodes:[1,2000],max_steps:[1,500],total_steps:20000});
 const SCHEMA='poe-craft-estimate/1';
-const INTERPRETATION='Conditional Monte Carlo under the declared craft-lab-v2 model with the stated policy; not a game test. Natural affixes only (target min_tier by type); bench crafts are added at their recipe cost. Market availability of the finished item is not considered.';
+const INTERPRETATION='Conditional Monte Carlo under the declared craft-lab-v2 model; not a game test. Natural targets use min_tier by type, not exact rolls. Required bench crafts are simulated with affix compatibility/capacity rules; no arithmetic bench surcharge. Market availability and a complete delivered-item price are not established.';
 
 const quantile=(sorted,q)=>sorted.length?sorted[Math.min(sorted.length-1,Math.ceil(sorted.length*q)-1)]:null;
 function spread(rows,names){
@@ -36,31 +36,20 @@ function resolvePolicy(policy){
  if(Array.isArray(policy))return {id:'custom',rules:structuredClone(policy)};
  throw Error('policy must be a known id or an array of craftsim policy rules');
 }
-// Bench crafts listed in the acquisition: deterministic recipe cost per craft.
-function benchCosts(cat,acq){
- const cls=acq.operations.find(o=>o.op==='base')?.item_class,rows=[],total={};
- for(const o of acq.operations.filter(o=>o.op==='bench_craft')){
-  const recipe=[...cat.recipes.values()].find(r=>r.actions?.add_explicit_mod===o.mod&&(!cls||r.item_classes.includes(cls)));
-  if(!recipe){rows.push({mod:o.mod,recipe:null,cost:null});continue;}
-  const cost=Object.fromEntries(Object.entries(recipe.cost).map(([id,n])=>[currencyName(cat,id),n]));
-  for(const [k,n] of Object.entries(cost))total[k]=(total[k]??0)+n;
-  rows.push({mod:o.mod,recipe:recipe.id,cost});
- }
- return {rows,total,complete:rows.every(r=>r.cost),note:rows.length>1?'More than one crafted modifier also needs the multimod bench craft, not included':null};
-}
 // Chaos value only from exact dated Currency quotes; anything else keeps the counts alone.
 function toChaos(counts,prices){
  if(!prices)return {chaos:null,reason:'no_price_context'};
  if(prices.inconsistent_categories?.has?.('Currency'))return {chaos:null,reason:'inconsistent_currency_conversion'};
- let chaos=0;const basis=[],missing=[];
+ let chaos=0;const basis=[],missing=[],unavailable=[],now=prices.now??Date.now();
  for(const [name,n] of Object.entries(counts)){
   if(!n)continue;
   if(name==='Chaos Orb'){chaos+=n;continue;}
   const q=prices.quote({kind:'currency',name});
-  if(q?.cost_class!=='exact'||!Number.isFinite(q.chaos)){missing.push(name);continue;}
+  const fresh=Number.isFinite(Date.parse(q?.date))&&Date.parse(q.date)<=now&&now-Date.parse(q.date)<=7*86400000&&!(q.warnings??[]).some(w=>w.code==='stale_snapshot');
+  if(q?.cost_class!=='exact'||!Number.isFinite(q.chaos)||!fresh){missing.push(name);unavailable.push({currency:name,reason:q?.cost_class==='exact'&&!fresh?'currency_quote_date_unconfirmed':'currency_price_unknown',date:q?.date??null});continue;}
   chaos+=n*q.chaos;basis.push({currency:name,chaos_each:q.chaos,date:q.date,source:q.source,confidence:q.confidence});
  }
- if(missing.length)return {chaos:null,reason:'currency_price_unknown',missing,basis};
+ if(missing.length)return {chaos:null,reason:'currency_price_unknown',missing,unavailable,basis};
  return {chaos:Math.round(chaos*100)/100,basis,dates:[...new Set(basis.map(b=>b.date))]};
 }
 
@@ -69,7 +58,7 @@ function toChaos(counts,prices){
 // a local priceContext; see priceAdapter().
 // target: optional craftsim target override (route bench finish); then bench crafts are simulated, not added at recipe cost.
 export function craftEstimate(acquisition,{episodes=40,seed=1,policy=null,max_steps=50,prices=null,target=null}={}){
- const pol=resolvePolicy(policy);
+ let pol=resolvePolicy(policy);
  const head={schema:SCHEMA,slot:acquisition?.slot??null,base:acquisition?.base??null,model:{...model},contract:null,policy:pol.id,policy_rules:pol.rules,seed,episodes,max_steps,game_validated:false};
  const bad=reason=>({...head,status:'not_estimable',reason,success_rate:null,cost:{class:'unknown',reason}});
  if(!acquisition?.craftsim_scenario)return bad('no_craftsim_scenario');
@@ -81,6 +70,16 @@ export function craftEstimate(acquisition,{episodes=40,seed=1,policy=null,max_st
  if(episodes*max_steps>LIMITS.total_steps)throw Error(`episodes*max_steps must be <= ${LIMITS.total_steps}`);
  const cat=catalog();head.contract=cat.contract;
  for(const r of pol.rules){if(r.when!==undefined)validateCondition(cat,r.when);if(r.action!==undefined)normalizeAction(r.action);}
+ const benchIds=(acquisition.operations??[]).filter(o=>o.op==='bench_craft').map(o=>o.mod);
+ let finish=null;
+ if(!target&&benchIds.length){
+  const multimod=id=>cat.mods.get(id)?.stats?.some(s=>s.id==='item_generation_can_have_multiple_crafted_mods');
+  finish=benchFinish(cat,sc,benchIds.filter(id=>!multimod(id)));
+  if(finish.status!=='ok')return bad('bench_completion_unmodelled:'+finish.reason);
+  const finished=withBenchFinish({id:pol.id,policy:pol.rules,rule_ids:[]},finish);
+  pol={id:finished.id,rules:finished.policy};target=finish.target;
+  head.policy=pol.id;head.policy_rules=pol.rules;
+ }
  const {seed:_s,...start0}=sc,start=target?{...start0,target}:start0;
  if(target)validateCondition(catalog(),target);
  const outcomes={success:0,step_limit:0,policy_stopped:0,no_rule:0,action_rejected:0,budget_exhausted:0,destroyed:0,unique_outcome:0};
@@ -107,7 +106,7 @@ export function craftEstimate(acquisition,{episodes=40,seed=1,policy=null,max_st
  const wins=episodesOut.filter(e=>e.outcome==='success');
  const ruleRows=[...used].sort().map(id=>({id,confidence:rules[id]?.conf??'unregistered',patch:rules[id]?.patch??null}));
  const byConf={};for(const r of ruleRows)byConf[r.confidence]=(byConf[r.confidence]??0)+1;
- const bench=target?{rows:[],total:{},complete:true,note:'bench crafts simulated by the route'}:benchCosts(cat,acquisition);
+ const bench={rows:[],total:{},complete:true,note:benchIds.length?'bench crafts simulated by the route':'no bench crafts required'};
  const simulation={outcomes,success_rate:outcomes.success/episodes,wilson_95:wilson(outcomes.success,episodes),
   steps:spread(episodesOut.map(e=>({steps:e.steps})),['steps']).steps,
   spent_all_attempts:spread(episodesOut.map(e=>e.spent),names),total_spent:total,
@@ -119,7 +118,7 @@ export function craftEstimate(acquisition,{episodes=40,seed=1,policy=null,max_st
   // Renewal estimate: all spending (failed and censored attempts included) over successes.
   const perSuccess=Object.fromEntries(names.map(n=>[n,total[n]/wins.length]));
   const withBench={...perSuccess};for(const [k,n] of Object.entries(bench.total))withBench[k]=(withBench[k]??0)+n;
-  cost={class:'estimated',units:'craftsim_currency_counts',method:'renewal_ratio: total spend over all episodes / successes, plus bench recipe cost',
+  cost={class:'estimated',units:'craftsim_currency_counts',method:'renewal_ratio: total simulated spend over all episodes / completed successes',
    per_success:perSuccess,bench:bench.total,per_success_with_bench:withBench,bench_complete:bench.complete,
    successful_episode_spend:spread(wins.map(e=>e.spent),names),low_sample:wins.length<5,
    chaos:toChaos(withBench,prices)};
@@ -127,7 +126,7 @@ export function craftEstimate(acquisition,{episodes=40,seed=1,policy=null,max_st
  return {...head,status:wins.length?'estimated':'unknown',success_rate:simulation.success_rate,wilson_95:simulation.wilson_95,
   simulation,bench_crafts:bench.rows,cost,rules:ruleRows,rules_by_confidence:byConf,
   approximations:ruleRows.filter(r=>!['data','official'].includes(r.confidence)).map(r=>r.id),
-  interpretation:INTERPRETATION,never:['exact','within_budget']};
+  coverage:{target:'natural affix types/tiers; exact roll thresholds omitted',bench:benchIds.length?'simulated':'not_required',base_cost:start.start_cost==null?'omitted':'included',finished_item_price:false},interpretation:INTERPRETATION,never:['exact','within_budget']};
 }
 
 // Local price adapter (read-only snapshot; no network). Returns null when no snapshot is available.
@@ -196,8 +195,8 @@ export function compareCraftPolicies(acquisition,{episodes=40,seed=1,max_steps=5
  const rows=candidates.map(c=>{let est;try{est=craftEstimate(acquisition,{episodes,seed,max_steps,prices,policy:c.rules??'alch_chaos',target:c.target??null});}catch(e){est={status:'not_estimable',reason:'error: '+e.message,cost:{class:'unknown'}};}
   return {policy:c.id,family:c.family??null,route_confidence:c.route_confidence??null,assumptions:c.assumptions??[],guarantees:c.guarantees??null,status:est.status,success_rate:est.success_rate??null,chaos:est.cost?.chaos?.chaos??null,per_success:est.cost?.per_success_with_bench??null,low_sample:est.cost?.low_sample??null,estimate:est};});
  const priced=rows.filter(r=>r.status==='estimated'&&Number.isFinite(r.chaos));
- const comparable=priced.length===rows.filter(r=>r.status==='estimated').length&&priced.length>0;
+ const comparable=priced.length===rows.length&&priced.length>0;
  const best=comparable?priced.sort((a,b)=>a.chaos-b.chaos)[0].policy:null;
  return {schema:'poe-craft-policy-comparison/1',episodes,seed,max_steps,best,reason:best?null:'units_not_comparable_or_no_success',
-  note:'Same scenario, seed and episodes per route; estimated class only, never a quote',routes:rows,omitted:extra.omitted};
+  compared:priced.map(r=>r.policy),unresolved:rows.filter(r=>!Number.isFinite(r.chaos)).map(r=>r.policy),note:'Same scenario, seed and episodes; best requires all proposed routes to have successful, fresh, comparable estimates; not a finished-item quote',routes:rows,omitted:extra.omitted};
 }

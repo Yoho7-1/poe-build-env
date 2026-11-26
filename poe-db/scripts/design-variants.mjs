@@ -28,7 +28,14 @@ export function componentsFromItem(slot, text) {
   if (!l.length) return [];
   const rarity = /^Rarity:\s*(\w+)/i.exec(l[0])?.[1]?.toUpperCase() ?? null;
   const name = rarity ? l[1] : l[0];
-  if (rarity === 'UNIQUE') return [{ kind: 'unique', name, slot }];
+  if (rarity === 'UNIQUE') {
+    const sockets=/^Sockets: (.+)$/m.exec(text)?.[1];
+    const links=sockets?Math.max(...sockets.split(' ').map(g=>g.split('-').length)):null;
+    const variants=l.filter(x=>/^Variant: /.test(x)).map(x=>x.slice(9));
+    const chosen=Number(l.find(x=>/^Selected Variant: /.test(x))?.slice(18));
+    return [{kind:'unique',name,slot,base_type:l[2]??null,links,corrupted:l.includes('Corrupted'),variant:variants[chosen-1]??null,delivered_rolls_unverified:true}];
+  }
+
   const base = rarity === 'RARE' ? l[2] : rarity === 'MAGIC' || rarity === 'NORMAL' ? null : l[1];
   const iImpl = l.findIndex(x => /^Implicits:\s*\d+/.test(x));
   const nImpl = iImpl >= 0 ? Number(/\d+/.exec(l[iImpl])[0]) : 0;
@@ -245,9 +252,9 @@ export function optimizeVariants(steps = []) {
 }
 
 // One price context per command; null when the reference db is missing (every quote then says so).
-export function withPriceContext(fn, { platform = DEFAULT_PLATFORM } = {}) {
+export function withPriceContext(fn, { platform = DEFAULT_PLATFORM, league = undefined } = {}) {
   let db = null, ctx = null;
-  try { db = openPriceDb(); ctx = priceContext({ db, platform }); } catch { ctx = null; }
+  try { db = openPriceDb(); ctx = priceContext({ db, platform, ...(league?{league}:{}) }); } catch { ctx = null; }
   try { return fn(ctx); } finally { db?.close(); }
 }
 export function priceSummary(selection) {

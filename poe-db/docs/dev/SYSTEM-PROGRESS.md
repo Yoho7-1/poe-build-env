@@ -1,6 +1,6 @@
 # Прогресс SYSTEM-ROADMAP
 
-Обновлено 26.11.2026, после пакета 24 (последний коммит пакетов см. `git log`). План этапов — [SYSTEM-ROADMAP.md](SYSTEM-ROADMAP.md); точка входа и следующий план — [NEXT-SESSION.md](NEXT-SESSION.md). Полный журнал пакетов 1–19 с числами и доказательствами — [archive/SYSTEM-PROGRESS-journal-20261125.md](archive/SYSTEM-PROGRESS-journal-20261125.md); отчёты параллельных сессий — [progress/](progress/).
+Обновлено 26.11.2026, после пакета 25 (последний коммит пакетов см. `git log`). План этапов — [SYSTEM-ROADMAP.md](SYSTEM-ROADMAP.md); точка входа и следующий план — [NEXT-SESSION.md](NEXT-SESSION.md). Полный журнал пакетов 1–19 с числами и доказательствами — [archive/SYSTEM-PROGRESS-journal-20261125.md](archive/SYSTEM-PROGRESS-journal-20261125.md); отчёты параллельных сессий — [progress/](progress/).
 
 Субъективные проценты готовности не используются. Числа PoB — условный расчёт, не игровой тест; цены в демонстрациях — SYNTHETIC.
 
@@ -10,8 +10,8 @@
 |---|---|---|
 | S0 | Частично | Эталонный прогон 8/8 с совпавшим fingerprint. Нет полной матрицы (DoT, Trigger, бюджеты, кнопки) и повторного воспроизведения; большой benchmark автоматически не повторять. |
 | S1 | Частично | Durable design jobs: ID, этапы, лимиты, checkpoint, лучший проверенный результат, общая блокировка CLI/UI, stop/deadline, no-progress. Нет resume внутри шага поиска. |
-| S2 | По фактам | Все 11 checks состояния получают статус с основанием (tree, ascendancy, masteries, items, requirements, sockets, resources, configuration, scenarios, engine, export); certified требует отсутствия unknown и fail. Вложенные Clusters — items unknown (в корпусе нет примера для проверки replay). |
-| S3 | Частично | Полная ведомость по локальным датированным ценам; операции получения rare (`item acquire`), соседи rare (аффикс, тир, bench), пакеты двух rare, quote-requests.json; оценка крафта craftsim только estimated/unknown, сравнение chaos/essence/fossil маршрутов. Нет harvest, пар fossil, multimod, независимой availability. |
+| S2 | По фактам | Общий delivery gate требует всех 11 checks без fail/unknown для certified и подтверждённой цены/availability. Физические Links/colors/Gem groups проверяются отдельно от предупреждений PoB; structural rare failure блокирует выдачу. Вложенные Clusters и непроверенные альтернативные weapon scenarios остаются unknown. |
+| S3 | Частично | Identity/evidence v2 (Item XML ModRange/selectors, Gems, copies), полный активный/required/omitted комплект, единый market/budget context, quotes и recovery actions. Reference/draft не подтверждают delivered price; v1 требует новых наблюдений. Bench completion симулируется, fracture/freshness/coverage явные. Independent listings, special acquisition и полная legacy effective-эквивалентность не доказаны. |
 | S4 | Частично | Локальный поиск по 1 или 2–4 base XML с равной долей расчётов и общим Pareto; распределение квоты по категориям с учётом цены; смена main skill внутри базы (opt-in). Адаптивное распределение (opt-in `local_scope_allocation: adaptive`, резерв 0.4 на второй круг от лидирующего комплекта) реализовано; парная проверка на двух базах S14 при лимите 80 (SYNTHETIC цены, `research/lab/designs/s4-adaptive-20261125`) дала тот же выбор и метрики, что equal (66 против 70 расчётов) — улучшение не показано, по умолчанию остаётся equal. |
 | S5 | Частично | Упрощения (одна или несколько групп, уровень гема, аффиксы rare), отчёт `tradeoffs` (Chaos за единицу DPS/EHP/max hit). |
 | S6 | Встроен | `design robustness`: обязательные сценарии (map boss и rare тира запроса) и stress (pinnacle, uber, unbuffed, burst, без фласок, моды карт с учётом восстановления); mana по сценарию; этап `request.robustness` в локальном и обычном generate/job. Частичный uptime фласок: opt-in `flask_report` в PoB worker (uptime из tooltip PoB — нижняя граница по пассивной генерации зарядов; Mageblood constant; иначе unknown) и stress-сценарий `partial_flasks` (сессия s6-flask-uptime). |
@@ -51,3 +51,5 @@
 ## Как вести журнал
 
 После каждого крупного пакета добавлять сюда строку в «Пакеты» и обновлять таблицу; подробности (числа, артефакты, проверки) писать в журнал пакета в archive или в отчёт progress/. Старые результаты не выдавать за актуальные.
+
+25. Feasibility/budget: live-интеграция F1–F9, identity/evidence v2, физические sockets и structural fail/unknown, единый gate direct/local/generate/job, copies/swaps и craft recovery. 43 уникальные целевые проверки прошли в отдельных прогонах; финальные новые unit/PoB tests 11/11, syntax 23/23. Два коротких PoB fixtures подтверждают ModRange и positive/negative delivery parity; цены SYNTHETIC. Детали, ограничения и shared contracts/SHA — `progress/audit-feasibility-budget-20261126.md`. Старый staged search patch не применён; сводить поверх этого пакета.

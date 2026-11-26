@@ -330,7 +330,8 @@ export function countButtons(groups) {
 // metrics: output of design-generate summarise(). Returns failures [{code, detail}] (empty = passes).
 const MINIMUM_METRICS = ['boss_dps', 'rare_dps', 'ehp', 'weakest_max_hit', 'life', 'mana_sustain'];
 export function assertSupportedCriteria(request) {
-  if (request.league != null) throw Error('League availability is not yet verified by the generator');
+  // A named league constrains the quote market; it does not establish acquisition.
+  // Final delivery requires the shared feasibility/ledger gate.
   if(request.preferences) for(const [key,value] of Object.entries(request.preferences)) if(value!=null && (key!=='priority' || !['cost','boss_dps','weakest_max_hit','ehp'].includes(value))) throw Error('Supported preferences: priority cost|boss_dps|weakest_max_hit|ehp');
   for (const [key, value] of Object.entries(request.minimum_requirements ?? {})) {
     if (value == null) continue;

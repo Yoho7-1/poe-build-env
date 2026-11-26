@@ -25,7 +25,7 @@ export function rareAcquisition(text,{slot=null}={}){return remember('a|'+slot+'
 function acquisitionOf(text,slot){
  if(!isRareText(text))return null;
  let a;try{a=appraiseItem(text,catalog());}catch(e){return {schema:'poe-rare-acquisition/1',slot,complete:false,reasons:['appraise_failed: '+e.message],operations:[],craftsim_scenario:null,probability:null,cost:null,omitted:OMITTED};}
- const reasons=[];
+ const reasons=[],structuralFailures=[];
  if(a.unmatched_mods.length)reasons.push('unmatched_explicit_lines');
  // PoB writes anoints as implicit lines; they are an operation, not an unknown implicit.
  if(a.unmatched_implicits.some(l=>!/^Allocates /.test(l)))reasons.push('unmatched_implicit_lines');
@@ -33,9 +33,29 @@ function acquisitionOf(text,slot){
  if(a.item.influences.length)reasons.push('influenced_base');
  for(const f of ['Corrupted','Fractured Item','Synthesised Item','Mirrored'])if(a.item.flags.includes(f))reasons.push('flag:'+f);
  const natural=a.mods.filter(m=>m.kind==='natural'),crafted=a.mods.filter(m=>m.kind==='crafted');
+ const ambiguous=a.warnings.some(w=>['ambiguous_mod_grouping','merged_lines_possible'].includes(w.code));
+ if(!ambiguous){
+  const modifiedCapacity=a.implicits.some(m=>catalog().mods.get(m.id)?.stats?.some(s=>['local_maximum_prefixes_allowed_+','local_maximum_suffixes_allowed_+'].includes(s.id)));
+  for(const w of a.warnings)if(w.code==='mod_above_item_level'||(!modifiedCapacity&&['too_many_prefixes','too_many_suffixes'].includes(w.code)))structuralFailures.push(w.code);
+  if(modifiedCapacity)reasons.push('modified_affix_capacity_unverified');
+  const groups=new Set();for(const m of a.mods)for(const g of m.groups??[]){if(groups.has(g))structuralFailures.push('affix_group_conflict:'+g);groups.add(g);}
+  const multimod=crafted.some(m=>catalog().mods.get(m.id)?.stats?.some(s=>s.id==='item_generation_can_have_multiple_crafted_mods'));
+  if(crafted.length>(multimod?3:1))structuralFailures.push('crafted_modifier_limit');
+ }
+ if(a.mods.some(m=>m.fractured)){reasons.push('fractured_mod_acquisition_unmodelled');if(a.item.influences.length)structuralFailures.push('fracture_influence_conflict');}
+ const sourceFlags=new Map(text.split(/\r?\n/).map(l=>{const side=/\{(exarch|eater)\}/.exec(l)?.[1];return [strip(l.trim()),side];}));
+ const eldritch=a.implicits.map(m=>({mod:m,side:m.lines.map(l=>sourceFlags.get(l)).find(Boolean)??({searing_exarch_implicit:'exarch',eater_of_worlds_implicit:'eater'}[m.generation_type])})).filter(m=>m.side);
+ for(const side of ['exarch','eater'])if(eldritch.filter(m=>m.side===side).length>1)structuralFailures.push('duplicate_eldritch_side:'+side);
+ const flaggedEldritch=/\{(?:exarch|eater)\}/.test(text);
+ if(flaggedEldritch&&(a.item.influences.length||a.item.flags.includes('Synthesised Item')))structuralFailures.push('eldritch_influence_synthesis_conflict');
+ if(eldritch.length&&(a.item.influences.length||a.item.flags.includes('Synthesised Item')))structuralFailures.push('eldritch_influence_synthesis_conflict');
+ if(a.item.flags.includes('Synthesised Item')&&a.item.influences.length)structuralFailures.push('synthesis_influence_conflict');
+ if(a.item.item_level==null)reasons.push('item_level_unknown');
+ if(ambiguous)reasons.push('structural_grouping_unknown');
+ reasons.push(...structuralFailures);
  const minLevel=Math.max(1,...natural.map(m=>m.required_level??1));
  const ops=[{op:'base',base:a.item.base,item_class:a.item.item_class,item_level_min:minLevel,item_level_text:a.item.item_level}];
- for(const m of natural)ops.push({op:'natural_affix',mod:m.id,type:m.type,side:m.side,tier:m.tier,tier_count:m.tier_count,tier_scope:m.tier_scope,required_level:m.required_level,spawn_weight:m.spawn_weight,in_base_pool:m.in_base_pool,essence_only:m.essence_only});
+ for(const m of natural)ops.push({op:'natural_affix',mod:m.id,type:m.type,side:m.side,tier:m.tier,tier_count:m.tier_count,tier_scope:m.tier_scope,required_level:m.required_level,spawn_weight:m.spawn_weight,in_base_pool:m.in_base_pool,essence_only:m.essence_only,fractured:!!m.fractured});
  for(const m of crafted)ops.push({op:'bench_craft',mod:m.id,type:m.type,side:m.side});
  // The PoB line flag ({exarch}/{eater}) names the eldritch source even when the
  // same text also matches another implicit family.
@@ -47,7 +67,11 @@ function acquisitionOf(text,slot){
  if(a.item.quality)ops.push({op:'quality',value:a.item.quality});
  const scenario=a.item.base&&natural.length?{item:{base:a.item.base,item_level:Math.max(minLevel,a.item.item_level??minLevel),rarity:'normal'},seed:1,budget:null,unlocked_recipes:'all_assumed',start_cost:null,
   target:{all:natural.filter(m=>m.tier!=null&&m.tier_scope==='base_ilvl').map(m=>({min_tier:[{type:m.type,tier:m.tier}]}))}}:null;
- return {schema:'poe-rare-acquisition/1',slot,base:a.item.base,complete:!reasons.length,reasons,operations:ops,craftsim_scenario:scenario,probability:null,cost:null,
+ // Route coverage is not structural legality. For example, a fractured item
+ // with legal affixes can be purchased with recorded evidence even though our
+ // normal-base craft simulation cannot acquire its fracture.
+ const structuralUnknown=reasons.filter(r=>/^(unmatched_|not_in_base_pool|ambiguous_|merged_|implicit_source_unverified|item_level_unknown|modified_affix_capacity|structural_grouping)/.test(r));
+ return {schema:'poe-rare-acquisition/1',slot,base:a.item.base,complete:!reasons.length,reasons,acquisition:{status:'unknown',reason:'independent delivered acquisition evidence required'},structural:{status:structuralFailures.length?'fail':structuralUnknown.length?'unknown':'pass',reasons:[...new Set([...structuralFailures,...structuralUnknown])],failures:[...new Set(structuralFailures)]},operations:ops,craftsim_scenario:scenario,probability:null,cost:null,
   cost_rule:'Only a dated local quote of this exact delivered variant prices it; the base price is not the item cost',omitted:OMITTED};
 }
 

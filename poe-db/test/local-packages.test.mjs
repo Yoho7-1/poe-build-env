@@ -36,7 +36,7 @@ test('real local bundle applies gem change, verifies export and enforces request
  const alt=result.alternatives[1];assert.equal(alt.export_valid,true);assert(alt.failures.some(f=>f.code==='minimum_boss_dps'));assert(alt.encounters.boss);
  assert.equal(readBuild(path.resolve(projectRoot,alt.xml)).groups.find(g=>g.index===main.index).gems[0].level,19);
 });
-test('local generate runs the robustness stage on the selected XML only',async()=>{
+test('local generate cannot reuse legacy evidence as a selected v2 kit',async()=>{
  const {generateLocalPackages}=await import('../scripts/design-generate.mjs');
  const base=path.join(projectRoot,'research/lab/designs/s7-smoke/prototypes/boneshatter--juggernaut.xml'),quotes=path.join(projectRoot,'research/lab/designs/s8-final/quotes.json');
  if(!fs.existsSync(base)||!fs.existsSync(quotes))return;
@@ -45,11 +45,8 @@ test('local generate runs the robustness stage on the selected XML only',async()
  const request={schema:'poe-design-request/1',classes:[{ascendancy:'Juggernaut'}],themes:[],avoid_themes:[],level:95,map_tier:16,budget:{amount:25,currency:'chaos'},minimum_requirements:{boss_dps:500000},local_base_xml:base,local_plans:plans,robustness:{budget_calcs:4}};
  assert.throws(()=>generateLocalPackages({request:{...request,robustness:{budget_calcs:1}},localPrices:quotes,out:tmpDir('rob-bad-'),budgetCalcs:20}),/budget_calcs/);
  const r=generateLocalPackages({request,localPrices:quotes,out:tmpDir('rob-'),budgetCalcs:20});
- assert.equal(r.selected,'local-1');
- // Four calculations: baseline + replay + map boss; rare does not fit, so the mandatory rare scenario is missing.
- assert.equal(r.robustness.status,'partial');assert(r.robustness.budget.used<=4);
- assert.equal(r.robustness.criteria.minimum_boss_dps.status,'pass');assert.notEqual(r.robustness.overall,'fail');
- assert(fs.existsSync(path.resolve(projectRoot,r.robustness.report)));
+ assert.equal(r.selected,null);assert.equal(r.robustness.status,'omitted');assert.equal(r.robustness.reason,'no_selected_xml');
+ assert(r.prototypes.every(p=>p.certified!==true));
 });
 test('local scopes validate bases, reject plans and require an equal useful share',async()=>{
  const {generateLocalScopes}=await import('../scripts/design-generate.mjs');
@@ -75,7 +72,7 @@ test('adaptive scope allocation spends the reserve on a second round from the le
  assert.throws(()=>scopeAllocation(req({local_scope_allocation:'adaptive'}),20,2),/at least 8/);
  assert.throws(()=>scopeAllocation(req({local_scope_allocation:'greedy'}),40,2),/equal' or 'adaptive/);
  // Stub scope runner: scope 1 leads; each run uses budget-2 calculations, so round 2 gets the reserve plus 2+2 unspent.
- const calls=[];const kit=(i,dps,xml)=>({index:i,eligible:true,xml,ledger:{status:'within_budget',exact_chaos:{high:10}},metrics:{boss_dps:dps,weakest_max_hit:1,ehp:1}});
+ const calls=[];const kit=(i,dps,xml)=>({index:i,eligible:true,gate:{eligible:true,certified:false},xml,ledger:{status:'within_budget',exact_chaos:{high:10}},metrics:{boss_dps:dps,weakest_max_hit:1,ehp:1}});
  const runScope=({request,budgetCalcs,out:sub})=>{calls.push({base:request.local_base_xml,budget:budgetCalcs,alloc:request.local_scope_allocation});
   const dps=request.local_base_xml===other?200:request.local_base_xml===base?100:300;const xml=path.relative(projectRoot,request.local_base_xml);
   return {status:'done',selected:'local-0',front:['local-0'],calculations:{used:budgetCalcs-2},packages:{alternatives:[kit(0,dps,xml)]}};};

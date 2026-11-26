@@ -1,3 +1,4 @@
+import {marketContext} from './market-context.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -25,8 +26,10 @@ export function createJob(request, {root=projectRoot, budgetCalcs=100, limit=1, 
   for(const key of ['local_prices','local_plans'])if(typeof request[key]==='string')request[key]=readJson(path.resolve(request[key]));
   for (const value of [budgetCalcs,limit,screen]) if(!Number.isSafeInteger(value)||value<1) throw Error('Job limits must be positive integers');
   if(wallTimeMs!=null&&(!Number.isSafeInteger(wallTimeMs)||wallTimeMs<1))throw Error('Wall time must be a positive integer or null');
+  marketContext({request,data:request.local_prices??null});
+  const inputBindings=(Array.isArray(request.local_base_xml)?request.local_base_xml:request.local_base_xml?[request.local_base_xml]:[]).map(file=>({file,sha256:createHash('sha256').update(fs.readFileSync(file)).digest('hex')}));
   const id=randomUUID();
-  const job={schema:'poe-design-job/1',id,request,limits:{budget_calcs:budgetCalcs,limit,screen,wall_time_ms:wallTimeMs},provenance:provenance(),status:'created',stage:'candidates',stages:{},result:null,created_at:new Date().toISOString(),limitations:['Generation checkpoints completed screening groups and architectures; interrupted units are omitted with reserved calculations retained.','Shared logical PoB evaluation reservations include cache lookups, auxiliary calls and explicit variants; interrupted batch reservations are retained. Unbounded node_power is omitted. Stop/deadline prevent new dispatch; active calls settle cooperatively.']};
+  const job={schema:'poe-design-job/1',id,request,input_bindings:inputBindings,limits:{budget_calcs:budgetCalcs,limit,screen,wall_time_ms:wallTimeMs},provenance:provenance(),status:'created',stage:'candidates',stages:{},result:null,created_at:new Date().toISOString(),limitations:['Generation checkpoints completed screening groups and architectures; interrupted units are omitted with reserved calculations retained.','Shared logical PoB evaluation reservations include cache lookups, auxiliary calls and explicit variants; interrupted batch reservations are retained. Unbounded node_power is omitted. Stop/deadline prevent new dispatch; active calls settle cooperatively.']};
   atomicJson(fileFor(root,id),job);return job;
 }
 export function readJob(id,root=projectRoot){return readJson(fileFor(root,id));}
@@ -35,6 +38,8 @@ export function runJob(id,{root=projectRoot,execute}={}){
   try {
     const job=readJob(id,root),save=()=>atomicJson(fileFor(root,id),job);
     if(job.status==='done')return job;
+    if(job.request.local_base_xml&&!job.input_bindings)throw Error('Legacy local job has no input binding; create a new job');
+    for(const input of job.input_bindings??[])if(!fs.existsSync(input.file)||createHash('sha256').update(fs.readFileSync(input.file)).digest('hex')!==input.sha256)throw Error('Job input XML changed; create a new job');
     if(job.provenance!==provenance())throw Error('Job source/model fingerprint changed; create a new job');
     if(job.status==='running'||job.status==='failed')throw Error('Interrupted or failed stage: use retry to explicitly authorize repeating unfinished work');
     const dir=path.dirname(fileFor(root,id));

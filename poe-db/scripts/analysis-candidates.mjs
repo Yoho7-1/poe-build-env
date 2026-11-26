@@ -1,3 +1,4 @@
+import {deliveredItem} from './delivered-identity.mjs';
 // Automatic upgrade candidates for `analyze upgrades`: supports for one socket group, uniques for one slot,
 // amulet anointments. Output is the ordinary candidates-file format of analysis-upgrades.mjs.
 // Sources: PoB 2.68.1 data (gem names, unique item texts and variants: the engine parses exactly these),
@@ -187,6 +188,8 @@ export function readBuild(file, text = null) {
   const groups = asArray(active?.Skill ?? root.Skills?.Skill).map((s, i) => ({ index: i + 1, label: s.label ?? '', slot: s.slot ?? null, enabled: s.enabled !== 'false', source: s.source ?? null,
     gems: asArray(s.Gem).map((g, k) => ({ index: k + 1, name: g.nameSpec, skill_id: g.skillId, gem_id: g.gemId, level: Number(g.level), quality: Number(g.quality), enabled: g.enabled !== 'false' })) }));
   const items = new Map(asArray(root.Items?.Item).map(i => [String(i.id), typeof i === 'string' ? i : (i.text ?? '')]));
+  const itemRecords = new Map(asArray(root.Items?.Item).map(i=>[String(i.id),i]));
+  const itemIdentities = new Map([...itemRecords].map(([id,item])=>[id,deliveredItem(item)]));
   const itemSets = asArray(root.Items?.ItemSet);
   const itemSet = itemSets.find(s => String(s.id) === String(root.Items?.activeItemSet)) ?? itemSets[0];
   const slots = new Map();
@@ -197,6 +200,7 @@ export function readBuild(file, text = null) {
   // Chosen mastery effects of the active spec ({node,effect} pairs; only allocated mastery nodes count).
   const masteries = [...String(spec?.masteryEffects ?? '').matchAll(/\{(\d+),(\d+)\}/g)].map(m => ({ node: Number(m[1]), effect: Number(m[2]) })).filter(m => allocated.has(String(m.node)));
   return { level: Number(root.Build.level), class: root.Build.className, ascendancy: root.Build.ascendClassName, main_socket_group: Number(root.Build.mainSocketGroup ?? 1),
+    item_records:itemRecords, item_identities:itemIdentities, slot_item_ids:new Map(asArray(itemSet?.Slot??root.Items?.Slot).map(s=>[s.name,String(s.itemId)])), jewel_item_ids:new Map(asArray(spec?.Socket).map(s=>[Number(s.nodeId),String(s.itemId)])), use_second_weapon_set:(itemSet?.useSecondWeaponSet??root.Items?.useSecondWeaponSet)==='true',
     groups, slots, allocated, masteries, jewels:new Map(asArray(spec?.Socket).map(s=>[Number(s.nodeId),items.get(String(s.itemId))??null])) };
 }
 const itemName = text => { const l = (text ?? '').replace(/\r/g, '').split('\n').map(s => s.trim()).filter(Boolean); return l[0]?.startsWith('Rarity:') ? l[1] : l[0]; };

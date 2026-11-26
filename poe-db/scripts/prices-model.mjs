@@ -89,7 +89,7 @@ function unknown(component, reason, extra = {}) {
 
 function fromLine(component, line, snapshot, { platform, league, stale, method = 'snapshot_exact_variant', basis = [] }) {
   return quote({
-    component, cost_class: 'exact', chaos: round(line.chaos), divine: Number.isFinite(line.variant?.divineValue) ? round(line.variant.divineValue, 3) : null,
+    component, scope:'snapshot_variant', delivered_item:false, cost_class: 'exact', chaos: round(line.chaos), divine: Number.isFinite(line.variant?.divineValue) ? round(line.variant.divineValue, 3) : null,
     source: `poe.ninja economy ${snapshot.category} snapshot ${snapshot.id.slice(0, 12)}`, source_url: snapshot.source_url,
     date: snapshot.observed_at, platform, league, category: snapshot.category,
     confidence: lineConfidence(line, { stale }), method,

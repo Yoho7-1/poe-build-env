@@ -47,7 +47,7 @@ export function automaticLocalSearch({request,quotes,dir,budgetCalcs,gems}) {
    const changes=parent?normaliseChanges(input,move.changes,gems):{};
    const run=runPob({input:fs.readFileSync(input),changes,scenario:'sustained',saveXml:file});
    const snapshot=calculatedState({xml:fs.readFileSync(file,'utf8'),run,scenario:'sustained'});
-   const valid=snapshot.validation.valid,values=valuesOf(run.output,run.minion_output);
+   const valid=snapshot.validation.valid&&!Object.values(snapshot.checks).some(c=>c.status==='fail'),values=valuesOf(run.output,run.minion_output);
    // A state PoB cannot fully parse would fail the finalizer's hard filter anyway; skip its
    // encounter/ledger calculations and keep it out of the beam.
    const unparsed=kitUnparsed(run.unparsed_item_modifiers).length; // same rule as the finalizer hard filter

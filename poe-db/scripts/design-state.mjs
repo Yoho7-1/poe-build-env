@@ -1,3 +1,4 @@
+import {inspectFeasibility,feasibilityFailures,REQUIRED_DELIVERY_CHECKS} from './build-feasibility.mjs';
 // S2 foundation. Exact XML is authoritative: unrepresented PoB sections are never discarded.
 import {createHash} from 'node:crypto';
 import {inspectBuild,runPob,scenarios,decodeBuild} from './pob.mjs';
@@ -8,7 +9,7 @@ import {readBuild} from './analysis-candidates.mjs';
 // Unparsed lines that count against a kit; flask automation enchants are modelled by the slot's active flag.
 export const kitUnparsed=list=>(list??[]).filter(u=>!(/^Flask \d/.test(u.slot??'')&&/^Used when /.test(u.line??'')));
 const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
-export const STATE_CHECKS=['tree','ascendancy','masteries','items','requirements','sockets','resources','configuration','scenarios','engine','export'];
+export const STATE_CHECKS=REQUIRED_DELIVERY_CHECKS;
 export function buildState({xml,scenario,versions}){
  if(typeof xml!=='string'||!xml.trim())throw Error('State requires XML');
  if(!scenario||!versions)throw Error('State requires explicit scenario and versions');
@@ -74,9 +75,18 @@ export function calculatedState({xml,run,scenario,parent=null,accepted=true}) {
   else next.checks.sockets={status:'pass',basis:'pinned PoB socket warnings'};
  }
  Object.assign(next.checks,evidenceChecks({xml,run,scenario,context}));
+ let feasibility;
+ try{
+  feasibility=inspectFeasibility(xml);
+  next.checks.sockets=feasibility.sockets;
+  const itemFailures=feasibility.items.filter(i=>i.status==='fail'),itemUnknown=feasibility.items.filter(i=>i.status==='unknown');
+  if(itemFailures.length||next.checks.items?.status==='fail')next.checks.items={...next.checks.items,status:'fail',structural:itemFailures};
+  else if(itemUnknown.length||next.checks.items?.status==='unknown')next.checks.items={...next.checks.items,status:'unknown',structural:itemUnknown};
+  failures.push(...feasibilityFailures(feasibility).map(f=>f.code));
+ }catch(e){next.checks.sockets={status:'unknown',reason:'physical_validation_unavailable',detail:String(e.message).slice(0,180)};next.checks.items={...next.checks.items,status:next.checks.items?.status==='fail'?'fail':'unknown',reason:'structural_validation_unavailable'};}
  const mechanics=validatePrototype(specFromInspect(next.inspection,run));
  failures.push(...mechanics.checks.filter(x=>x.status==='fail').map(x=>'mechanic_'+x.id));
- const validation={valid:accepted&&failures.length===0,failures,mechanics,engine_warnings:warnings??null,
+ const validation={valid:accepted&&failures.length===0,failures,mechanics,feasibility:feasibility??null,engine_warnings:warnings??null,
   unparsed_item_modifiers:run.unparsed_item_modifiers??null,unparsed_custom_mods:run.unparsed_custom_mods??null,applied_supports:run.applied_supports??null};
  if(parent&&validation.valid){
   const checks=next.checks;

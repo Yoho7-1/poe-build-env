@@ -1,4 +1,4 @@
-# Точка входа мастер-сессии — 26.11.2026 (после пакета 24)
+# Точка входа мастер-сессии — 26.11.2026 (после пакета 25)
 
 Разработка продолжается по поручению пользователя. Работа закоммичена локально на ветке `wp2-wp9-corpus-generator` (без push; ветка опережает `main`). Незакоммиченные изменения других сессий не сбрасывать и не считать мусором.
 
@@ -21,10 +21,12 @@
 
 ## Незавершённое на момент передачи
 
+- Пакет 25 feasibility/budget внедрён: quotes/manifest v2, общий delivery gate, физические Links/colors, structural fail/unknown, copies/swaps и craft recovery. Legacy v1 не мигрировать переименованием schema/hash: нужны новые записанные наблюдения. Целевые проверки прошли; shared contracts/SHA и доказательства — `progress/audit-feasibility-budget-20261126.md`. Следующий integration owner — search-чат; его старый staged patch не применён, normaliseChanges с monetary constraints обязан сохранять physical sockets.
+
 - Обучение завершено 26.11, 02:29 МСК, freeze снят. Старый pipeline упал на настоящем overlap: 25/41 held-out карточек (6/10 validation) попали в training. XML/manifest не менялись. Исправлены общие reservations в импорте/обучении и полный preflight manifest до truths; данные и старые отчёты сохранены.
 - Один исправленный evaluation: кандидат `f462671f6d260767dc78dc43` (657 builds / 49 678 components) **rejected**. Validation 10 builds / 145 components, accuracy 0.689655 → 0.675862, macro-F1 0.528442 → 0.521832; регрессии items/supports/skills и генератора Elementalist/Deadeye. Quality control pass, fingerprint совпал. Active остался `b5b35fd34d122cc399252856`, checksum проверен. Прирост качества не доказан. Это reused validation, не независимый final test. Подробности — `progress/model-training.md`, evidence — `research/lab/mt/repair-20261126/` и `research/lab/learning/evaluations/f462671f6d260767dc78dc43.json`.
 - S8 run2 завершился сбоем, не ждёт lock: stage1 exit 3221225794, пустые stdout/stderr, затем ENOENT stage1/report.json из-за слепого чтения. Причина завершения дочернего процесса не установлена. Новый долгий прогон не запущен. Диагноз и план пакета — `progress/s8-e2e.md`; артефакты — `research/lab/designs/s8-e2e-20261125/run2.log`, `stage1.stdout.json`, `stage1.stderr.log`.
-- Находки S8 (в навык `poe-build-design` ещё не внесены): `league` в запросе всегда отклоняется; `preferences.priority` только в локальном пути; с бюджетом и без цен rare все прототипы rejected `budget_not_verified` → фронт пуст, лидера брать из отклонённых только по бюджету; нет готового перехода «прототип → локальная доводка»; нужен авторасчёт лимита по числу прототипов и этапам.
+- Находки S8 (в навык `poe-build-design` ещё не внесены): `league` раньше отклонялась (исправлено пакетом 25: теперь это quote-market constraint, не доказательство availability); `preferences.priority` только в локальном пути; с бюджетом и без цен rare все прототипы rejected `budget_not_verified` → фронт пуст, лидера брать из отклонённых только по бюджету; нет готового перехода «прототип → локальная доводка»; нужен авторасчёт лимита по числу прототипов и этапам.
 - Automation учебного UI enabled.
 
 Фоновое ожидание и исправленный цикл закончены: `research/lab/mt/watch-status.json` и `result.md` содержат terminal rejected, source_freeze=false. Операционный lease и активные вычисления отсутствуют. Automation восстановлен enabled=true, pending 0, active runs 0 (`training-repair-after.json`). Локальный pipeline прекращает цикл при ненулевом rc и не перезаписывает старые результаты; watcher больше не привязан к PID и фиксированному active ID. S8 и чужие staged patches в этот цикл не включались; два чужих audit progress файла оставлены без изменений.
@@ -72,3 +74,5 @@
 ## Ограничения пользователя
 
 Без API моделей/ключей, новых внешних интеграций и серверов REST/MCP. Локальные CLI/файлы/PoB, ручной импорт цен. Внутренний HTTP учебного UI не удалять. UI только для владельца и управления обучением; запросы билдов — через ChatGPT/Claude Desktop с локальными инструментами; формы заказа билдов не строить. Личные билды и глобальные настройки не менять. В tracked файлах без личных данных и абсолютных путей.
+
+Пакет 25 завершён: UI listener/supervisor восстановлен, automation enabled=true, pending/active=0; обучение terminal rejected, active прежний. Следующий этап — согласованная интеграция search поверх live feasibility contracts; старые staged shared файлы целиком не копировать.

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {rareAcquisition} from '../scripts/design-acquisition.mjs';
 import {craftEstimate,attachCraftEstimates,POLICIES} from '../scripts/craft-estimate.mjs';
-import {loadCatalog} from '../experiments/craft-lab/v2/catalog.mjs';
+import {loadCatalog,currencyName} from '../experiments/craft-lab/v2/catalog.mjs';
 import {train} from '../experiments/craft-lab/v2/training.mjs';
 
 const helmet=['Rarity: RARE','Test Rare','Hubris Circlet','Item Level: 84','Quality: 0','Sockets: B-B-B-B','Implicits: 2',
@@ -40,11 +40,12 @@ test('impossible or missing targets give unknown, never a cost',()=>{
 });
 
 test('Chaos only from exact dated quotes; quote-request rows get craft_estimate',()=>{
- const quotes={'Orb of Alchemy':{cost_class:'exact',chaos:0.5,date:'2026-11-20T00:00:00Z',source:'local snapshot',confidence:'high'}};
+ const freshDate=new Date().toISOString();
+ const quotes={'Orb of Alchemy':{cost_class:'exact',chaos:0.5,date:freshDate,source:'local snapshot',confidence:'high'}};
  const prices={quote:c=>quotes[c.name]??{cost_class:'unknown',chaos:null},inconsistent_categories:new Set()};
  const a=craftEstimate(easy,{...opts,prices});
  const want=a.cost.per_success_with_bench['Chaos Orb']+0.5*a.cost.per_success_with_bench['Orb of Alchemy'];
- assert.equal(a.cost.chaos.chaos,Math.round(want*100)/100);assert.deepEqual(a.cost.chaos.dates,['2026-11-20T00:00:00Z']);
+ assert.equal(a.cost.chaos.chaos,Math.round(want*100)/100);assert.deepEqual(a.cost.chaos.dates,[freshDate]);
  delete quotes['Orb of Alchemy'];
  const b=craftEstimate(easy,{...opts,prices});assert.equal(b.cost.chaos.chaos,null);assert.deepEqual(b.cost.chaos.missing,['Orb of Alchemy']);
  const c=craftEstimate(easy,{...opts,prices:{...prices,inconsistent_categories:new Set(['Currency'])}});assert.equal(c.cost.chaos.reason,'inconsistent_currency_conversion');
@@ -78,4 +79,18 @@ test('craft-lab v2 routes (harvest, fossil pairs) run through craftEstimate as c
   assert.equal(e.policy,'custom');assert(['estimated','unknown'].includes(e.status));assert(['estimated','unknown'].includes(e.cost.class));
   assert.deepEqual(e.never,['exact','within_budget']);assert.equal(e.simulation.outcomes.action_rejected,0,r.id);
  }
+});
+
+test('bench finish is simulated once; stale Currency cannot become an estimate in Chaos',()=>{
+ const cat=loadCatalog();
+ const recipe=[...cat.recipes.values()].find(r=>r.item_classes.includes('Helmet')&&cat.mods.get(r.actions?.add_explicit_mod)?.stats.some(s=>s.id==='additional_strength'));
+ assert(recipe,'pinned Helmet Strength bench recipe');
+ const acquisition={...easy,operations:[...easy.operations,{op:'bench_craft',mod:recipe.actions.add_explicit_mod}],craftsim_scenario:{...easy.craftsim_scenario,target:{all:[{rarity:'rare'}]}}};
+ const prices={quote:()=>({cost_class:'exact',chaos:1,date:new Date().toISOString(),source:'SYNTHETIC'}),inconsistent_categories:new Set()};
+ const result=craftEstimate(acquisition,{episodes:5,max_steps:30,seed:11,prices});
+ assert(result.success_rate>0,JSON.stringify(result.simulation));assert(result.rules.some(r=>r.id==='bench.fixed_mod'));
+ assert.deepEqual(result.cost.bench,{});assert.equal(result.coverage.bench,'simulated');
+ for(const id of Object.keys(recipe.cost))assert(result.simulation.total_spent[currencyName(cat,id)]>0);
+ const stale=craftEstimate(easy,{...opts,prices:{...prices,quote:()=>({cost_class:'exact',chaos:1,date:'2000-01-01',source:'SYNTHETIC'})}});
+ assert.equal(stale.cost.chaos.chaos,null);assert(stale.cost.chaos.unavailable.some(c=>c.reason==='currency_quote_date_unconfirmed'));
 });

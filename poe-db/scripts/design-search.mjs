@@ -1,3 +1,4 @@
+import {physicalSocketCheck,parsePhysicalSockets} from './physical-sockets.mjs';
 // Bounded, deterministic joint search. Every score is a whole-build PoB calculation;
 // heuristics only propose moves. Intermediate states are never published as accepted builds.
 import fs from 'node:fs';
@@ -165,7 +166,7 @@ export function proposeBuildMoves({file,run,gems,axes=broadAxes,round=0,limit=16
  return diversifyMoves([...singles.slice(0,Math.ceil(limit/2)),...packages(singles,Math.ceil(limit/2)),...singles],limit);
 }
 
-export function normaliseChanges(file,changes,gems){
+export function normaliseChanges(file,changes,gems,{preservePhysicalSockets=false}={}){
  const build=readBuild(file),replace=new Map((changes.replace_items??[]).map(x=>[x.slot,{...x}]));
  const groups=build.groups.filter(g=>g.enabled&&!g.source&&!changes.skills?.remove_groups?.includes(g.index)).map(g=>({...g,main:g.index===build.main_socket_group,gems:g.gems.filter(x=>x.enabled).map(x=>({...x}))}));
  for(const edit of changes.skills?.groups??[]){const g=groups.find(g=>g.index===edit.group);if(!g)continue;for(const x of edit.replace_gems??[]){const index=g.gems.findIndex(y=>y.index===x.gem);if(index>=0)g.gems[index]={...g.gems[index],...x};}g.gems.push(...(edit.add_gems??[]));}
@@ -176,7 +177,15 @@ export function normaliseChanges(file,changes,gems){
  for(const plan of physicalSocketPlans(groups,gems)){
   const text=replace.get(plan.slot)?.text??build.slots.get(plan.slot);if(!text)throw Error('No socket item: '+plan.slot);
   if(/has no sockets/i.test(text))throw Error('Item forbids sockets: '+plan.slot);
+  if(preservePhysicalSockets){
+   if(replace.has(plan.slot)&&JSON.stringify(parsePhysicalSockets(text))!==JSON.stringify(parsePhysicalSockets(build.slots.get(plan.slot))))throw Error('Monetary search cannot change physical sockets without a delivered quote');
+   continue;
+  }
   const next=socketedItemText(text,plan.sockets);if(next!==text||replace.has(plan.slot))replace.set(plan.slot,{...replace.get(plan.slot),slot:plan.slot,text:next});
+ }
+ if(preservePhysicalSockets){
+  const check=physicalSocketCheck({...build,groups:groups.map((g,i)=>({...g,index:i+1,enabled:true})),slots:new Map([...build.slots,...[...replace].map(([slot,r])=>[slot,r.text])])});
+  if(check.status!=='pass')throw Error('Monetary search cannot establish physical sockets: '+check.issues.map(i=>i.code).join(','));
  }
  return {...changes,...(replace.size?{replace_items:[...replace.values()]}:{})};
 }
@@ -191,7 +200,7 @@ export function searchBuild({file,out,budgetCalcs=64,width=4,rounds=4,mode='beam
  const directory=path.resolve(out??path.join(projectRoot,'research/lab/design-search',Date.now().toString()));fs.mkdirSync(directory,{recursive:true});
  const history=[],runId=randomUUID();let firstRun;
  const evaluate=(parent,move,n)=>{
-  const input=parent?.file??path.resolve(move.file);let changes=parent?normaliseChanges(input,move.changes,gems):{};
+  const input=parent?.file??path.resolve(move.file);let changes=parent?normaliseChanges(input,move.changes,gems,{preservePhysicalSockets:maxChaos!=null}):{};
   if(!parent&&firstRun){const {root}=decodeBuild(fs.readFileSync(input)),inputs=root.Config?.Input??[];const author={};for(const x of Array.isArray(inputs)?inputs:[inputs])if(x.name)author[x.name]=x.boolean!=null?x.boolean==='true':x.number!=null?Number(x.number):x.string;changes={config:{...neutralConfig(author,firstRun.config??{}).config,customMods:firstRun.config?.customMods??''}};}
   const xml=path.join(directory,`${runId}-state-${n}.xml`),run=runPob({input:fs.readFileSync(input),scenario,changes,saveXml:xml});
   firstRun??=run;

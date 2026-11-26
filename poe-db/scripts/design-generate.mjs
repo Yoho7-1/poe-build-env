@@ -1,3 +1,6 @@
+import {deliveryGate} from './build-feasibility.mjs';
+import {identityHash} from './delivered-identity.mjs';
+import {marketContext} from './market-context.mjs';
 import {automaticLocalSearch} from './design-local-search.mjs';
 import {robustnessReport} from './design-robustness.mjs';
 import {summarise} from './design-metrics.mjs';
@@ -830,6 +833,7 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
   B.validateRequest(request);
   localPrices ??= request.local_prices ? importLocalQuotes(request.local_prices) : null;
   B.assertSupportedCriteria(request);
+  marketContext({request,data:localPrices});
   if(request.preferences?.priority && !request.local_plans&&!request.local_base_xml)throw Error('Preference priority currently requires local_plans');
   const robustness=robustnessOptions(request);
   if(request.local_base_xml)return generateLocalPackages({request,localPrices,out,budgetCalcs,checkpoint});
@@ -977,7 +981,18 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
   withPriceContext(pctx => {
     for (const r of results.filter(x => x.xml && x.metrics)) {
       const saved = journal?.state.steps['final:' + r.id];
-      if (saved?.status === 'done') { Object.assign(r, structuredClone(saved.value)); continue; }
+      if (saved?.status === 'done') {
+        Object.assign(r,structuredClone(saved.value));
+        const xmlFile=r.xml?path.resolve(projectRoot,r.xml):null,stateFile=r.export_verification?.state_file?path.resolve(projectRoot,r.export_verification.state_file):null;
+        const state=stateFile&&fs.existsSync(stateFile)?readJson(stateFile):null;
+        const bound=state&&xmlFile&&fs.existsSync(xmlFile)&&state.xml===fs.readFileSync(xmlFile,'utf8');
+        const ledger=bound?quoteKit(kitManifest(xmlFile,{requiredWeaponSets:request.acquisition?.required_weapon_sets??[]}),localPrices,{request,budgetChaos:request.budget?.currency==='chaos'?request.budget.amount:null}):null;
+        r.delivery_gate=deliveryGate({state:bound?state:null,ledger,request,failures:r.failures});r.certified=r.delivery_gate.certified;
+        if(ledger)r.budget={...r.budget,complete_kit:ledger};
+        if(!r.delivery_gate.eligible){r.status='rejected';r.failures.push({code:'cached_delivery_not_verified'});}
+        continue;
+      }
+
       if (saved) { r.status='rejected'; r.failures.push({code:'interrupted_final_verification',detail:'Reserved calculations retained; final XML not verified'}); continue; }
       const finalize = () => {
       try {
@@ -1038,12 +1053,19 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
         r.failures=chosen.failures;r.status='passed';r.encounters=chosen.encounters;bindFinalMetadata(r);
       }else r.failures.push({code:'local_packages_unconfirmed',detail:packages.status});
     }
-    const ledger=quoteKit(kitManifest(path.resolve(projectRoot,r.xml)),localPrices,{league:request.league??localPrices?.league,platform:request.platform??localPrices?.platform,budgetChaos:budgetReq&&/^chaos$/i.test(budgetReq.currency)?budgetReq.amount:null});
+    const ledger=quoteKit(kitManifest(path.resolve(projectRoot,r.xml),{requiredWeaponSets:request.acquisition?.required_weapon_sets??[]}),localPrices,{request,budgetChaos:budgetReq&&/^chaos$/i.test(budgetReq.currency)?budgetReq.amount:null});
     r.budget={...r.budget,complete_kit:ledger};
+    const statePath=r.export_verification?.state_file;
+    const savedDeliveryState=statePath&&fs.existsSync(path.resolve(projectRoot,statePath))?readJson(path.resolve(projectRoot,statePath)):null;
+    const deliveryState=savedDeliveryState?.xml===fs.readFileSync(path.resolve(projectRoot,r.xml),'utf8')?savedDeliveryState:null;
+    r.delivery_gate=deliveryGate({state:deliveryState,ledger,request,failures:r.failures});
+    r.certified=r.delivery_gate.certified;
+    if(!r.delivery_gate.eligible)r.failures.push({code:'delivery_gate_unconfirmed',detail:JSON.stringify(r.delivery_gate)});
     if(budgetReq&&ledger.status!=='within_budget'){r.status='rejected';r.failures.push({code:'complete_budget_unconfirmed',detail:ledger.status});}
   }
       control.boundary();
       for (const failure of B.hardFilters(r.metrics,request)) if (!r.failures.some(f=>f.code===failure.code)) r.failures.push(failure);
+      if(r.failures.length){r.certified=false;if(r.delivery_gate)r.delivery_gate={...r.delivery_gate,eligible:false,certified:false,within_budget:false};}
       r.status=r.failures.length?'rejected':'passed';
       return r;
       };
@@ -1055,7 +1077,7 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
       }
       journal?.flush();
     }
-  }, { platform: request.platform ?? undefined });
+  }, { platform: request.platform ?? undefined, league:request.league??undefined });
 
   // 4. front over passing prototypes
   const passed = results.filter(r => r.status === 'passed').map(r => ({ id: r.id, ...r.metrics }));
@@ -1085,7 +1107,7 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
       origin: r.seed ? 'corpus_seed' : 'scratch', novelty: r.novelty ?? null, seed: r.seed ? { file: r.seed.file, main_skill: r.seed.main_skill, score: r.seed.score, reasons: r.seed.reasons, source: r.seed.source } : undefined,
       foundation: r.foundation?.error ? r.foundation : r.foundation ? { status: r.foundation.status, counts: r.foundation.counts, warnings: r.foundation.warnings?.map(w => `${w.code}: ${w.detail}`),
         layer_decisions: r.foundation.layer_decisions?.map(d => `${d.code} (${d.detail}): ${d.decision}`) } : null,
-      supports: r.supports.chosen, auras: r.blueprint.resources.reservation, utility_groups: r.blueprint.resources.utility ?? [], layers: r.layers ?? [], flags: prototypeFlags(r.metrics), conditions: r.conditions?.length ? r.conditions : undefined, config_reset: r.config_reset ? { reset: r.config_reset.reset, kept: r.config_reset.kept } : undefined, budget_share: r.budget_share, budget: r.budget, ascendancy_nodes: r.tree.ascendancy, repairs: r.repairs, mechanics: r.mechanics, export_verification:r.export_verification, packages:r.packages,xml: r.xml,
+      supports: r.supports.chosen, auras: r.blueprint.resources.reservation, utility_groups: r.blueprint.resources.utility ?? [], layers: r.layers ?? [], flags: prototypeFlags(r.metrics), conditions: r.conditions?.length ? r.conditions : undefined, config_reset: r.config_reset ? { reset: r.config_reset.reset, kept: r.config_reset.kept } : undefined, budget_share: r.budget_share, budget: r.budget, ascendancy_nodes: r.tree.ascendancy, repairs: r.repairs, mechanics: r.mechanics, export_verification:r.export_verification, delivery_gate:r.delivery_gate,certified:r.certified===true, packages:r.packages,xml: r.xml,
       metrics: { boss_dps: r.metrics.boss_dps, rare_dps: r.metrics.rare_dps, dps_scope: r.metrics.dps_scope, boss_ttk_s: r.metrics.boss_ttk_s ?? r.metrics.boss_ttk_range_s, weakest_max_hit: r.metrics.weakest_max_hit, weakest_type: r.metrics.weakest_type, ehp: r.metrics.ehp, hits_to_die_rare: r.metrics.hits_to_die_rare,
         life: r.metrics.life, resists: r.metrics.resists, mana_sustain: r.metrics.mana_sustain, buttons: r.metrics.buttons, clear_score: r.metrics.clear_score, explosions: r.metrics.explosions.map(e => `${e.source} ${Math.round((e.chance ?? 0) * 100)}% x ${e.pct_life}% life ${e.type}`) } } : r),
     coverage: request.classes.map(c => ({ ascendancy: c.ascendancy, screened: screened.filter(r => r.ascendancy === c.ascendancy).length, viable: viable.filter(r => r.ascendancy === c.ascendancy).length,
@@ -1122,7 +1144,7 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
     const evaluated=results.filter(r=>r.metrics||r.status==='not_evaluated'||r.status==='error').map(r=>({id:r.id,status:r.status,reason:r.reason??r.error??null,failures:r.failures??[],metrics:r.metrics??null,xml:r.xml??null,budget_share:r.budget_share??null,joint_search:r.joint_search??null}));
     const passedPartial=evaluated.filter(r=>r.status==='passed'&&r.metrics).map(r=>({id:r.id,...r.metrics}));
     const frontPartial=passedPartial.length?B.paretoFront(passedPartial,B.DEFAULT_OBJECTIVES).front.map(r=>r.id):[];
-    const report={analysis:'design_generate',status:'partial',reason:error.message,run:runId,screen:[],request,prototypes:evaluated.length?evaluated:verified,verified_exports:verified,front_partial:frontPartial,best_verified:journal?.state.best_verified??[],front:[],omitted:['unfinished architecture','remaining search','final monetary selection'],calculations:{used:control.used,budget:budgetCalcs},...(robustness?{robustness:{status:'omitted',reason:'generation_stopped: '+error.message}}:{}),timing_s:round((Date.now()-started)/1000)};
+    const report={analysis:'design_generate',status:'partial',reason:error.message,run:runId,screen:[],request,prototypes:evaluated.length?evaluated:verified,verified_exports:verified,front_partial:frontPartial,certified:false,budget_status:'unconfirmed',best_verified:journal?.state.best_verified??[],front:[],omitted:['unfinished architecture','remaining search','final monetary selection'],calculations:{used:control.used,budget:budgetCalcs},...(robustness?{robustness:{status:'omitted',reason:'generation_stopped: '+error.message}}:{}),timing_s:round((Date.now()-started)/1000)};
     atomicJson(path.join(dir,'report.json'),report);
     const fmt=v=>v==null?'-':Math.round(v).toLocaleString('en-US');
     fs.writeFileSync(path.join(dir,'report.md'),'# Partial generation\n\nStopped: '+error.message+' ('+control.used+'/'+budgetCalcs+' calculations). Monetary budget, robustness and final checks were not run; numbers are conditional PoB calculations.\n\nVerified exports: '+verified.length+'. Front over passed prototypes (partial): '+(frontPartial.join(', ')||'none')+'\n\n| Prototype | Status | Boss DPS | EHP | Weakest max hit | Mana /s | Failures or reason |\n|---|---|---:|---:|---:|---:|---|\n'+evaluated.map(r=>`| ${r.id} | ${r.status} | ${fmt(r.metrics?.boss_dps)} | ${fmt(r.metrics?.ehp)} | ${fmt(r.metrics?.weakest_max_hit)} | ${r.metrics?.mana_sustain??'-'} | ${(r.failures.map(f=>f.code).join(', ')||r.reason||'').slice(0,120)} |`).join('\n')+'\n','utf8');
@@ -1370,38 +1392,47 @@ export function generateLocalScopes({request,localPrices,out,budgetCalcs,checkpo
    for(const row of r.packages?.alternatives??[])rows.push({...row,scope:leader.scope,round:2,local_index:row.index,index:idx*1000+row.index});
   }
  }
- const ranked=rankPackages(rows,policy);
- const prototypes=rows.map(r=>({...r,id:`local-s${r.scope}${r.round===2?'-r2':''}-${r.local_index}`,status:r.eligible?'passed':'rejected',export_verification:{valid:r.export_valid,key:r.state_key,state_file:r.state_file,differences:[]}}));
+ const ranked=rankPackages(rows.filter(r=>r.gate?.eligible),policy);
+ const prototypes=rows.map(r=>({...r,id:`local-s${r.scope}${r.round===2?'-r2':''}-${r.local_index}`,status:r.eligible&&r.gate?.eligible?'passed':'rejected',certified:r.gate?.certified===true,export_verification:{valid:r.export_valid,key:r.state_key,state_file:r.state_file,differences:[]}}));
  const selected=prototypes.find(r=>r.index===ranked.selected);
  const report={analysis:'design_generate',mode:'local_scopes',status:scopes.every(s=>s.status==='done')&&second?.status!=='partial'?'done':'partial',reason,request,scopes,allocation:{...alloc,second_round:second},equal_budget_per_scope:alloc.mode==='equal'?share:null,first_round_share:share,
   prototypes,front:ranked.pareto.map(i=>prototypes.find(p=>p.index===i).id),selected:selected?.id??null,best_verified:selected?[selected]:[],selection_policy:policy,tradeoffs:tradeoffReport(rows.map(r=>({...r,index:r.index})),ranked.pareto),
   calculations:{used:scopes.reduce((n,s)=>n+(s.used??0),0),budget:budgetCalcs},omitted:['main skill changes inside one base',...(alloc.mode==='equal'?['adaptive budget between scopes (opt-in local_scope_allocation: adaptive)']:[])]};
+ report.certified=report.status==='done'&&selected?.gate?.certified===true;
+ if(report.status==='partial')for(const p of prototypes)p.certified=false;
  const rb=robustnessOptions(request);
  if(rb)report.robustness=!selected?{status:'omitted',reason:'no_selected_xml'}:robustnessBrief(path.resolve(projectRoot,selected.xml),request,path.join(dir,'robustness'),rb,checkpoint?.stopFile??null);
  if(selected)fs.copyFileSync(path.resolve(projectRoot,selected.xml),path.join(dir,'selected.xml'));
  atomicJson(path.join(dir,'report.json'),report);return report;
 }
 export function generateLocalPackages({request,localPrices,out,budgetCalcs,checkpoint}){
+ request=B.validateRequest(structuredClone(request));B.assertSupportedCriteria(request);
+ localPrices=importLocalQuotes(localPrices);marketContext({request,data:localPrices});
  robustnessOptions(request);
  if(Array.isArray(request.local_base_xml))return generateLocalScopes({request,localPrices,out,budgetCalcs,checkpoint});
  const dir=path.resolve(out??path.join(projectRoot,'research/lab/designs','local-'+Date.now()));fs.mkdirSync(dir,{recursive:true});
  if(!localPrices||request.budget?.currency!=='chaos'||!Number.isFinite(request.budget.amount))throw Error('Local generation requires local_base_xml, local_plans, local_prices and chaos budget');
  const progressFile=path.join(dir,'checkpoint.json');
  const previous=fs.existsSync(progressFile)?readJson(progressFile):{};
- const control=calculationControl({limit:budgetCalcs,used:previous.engine_used??0,stopped:checkpoint?.stopped,stopFile:checkpoint?.stopFile,wallTimeMs:checkpoint?.wallTimeMs,save:used=>atomicJson(progressFile,{engine_used:used,steps:{},best_verified:[],progress:null})});
+ const inputBinding=identityHash({request,localPrices,plans:typeof request.local_plans==='string'?readJson(request.local_plans):request.local_plans,base:fs.readFileSync(request.local_base_xml,'utf8')});
+ if(Object.keys(previous).length&&previous.input_binding!==inputBinding)throw Error('Local checkpoint inputs changed; choose a new output directory');
+ const control=calculationControl({limit:budgetCalcs,used:previous.engine_used??0,stopped:checkpoint?.stopped,stopFile:checkpoint?.stopFile,wallTimeMs:checkpoint?.wallTimeMs,save:used=>atomicJson(progressFile,{input_binding:inputBinding,engine_used:used,steps:{},best_verified:[],progress:null})});
  let result,reason=null;
  try{result=withCalculationControl(control,()=>request.local_plans?finalizeKits({xml:request.local_base_xml,plans:request.local_plans,quotes:localPrices,request,budgetChaos:request.budget.amount,out:path.join(dir,'packages')}):automaticLocalSearch({request,quotes:localPrices,dir,budgetCalcs,gems:loadGems()}));}
  catch(e){if(!e.stopped)throw e;reason=e.message;const f=path.join(dir,'packages','report.json');result=fs.existsSync(f)?readJson(f):{alternatives:[],selected:null,pareto:[]};}
- const prototypes=result.alternatives.map(r=>({...r,id:'local-'+r.index,status:r.eligible?'passed':'rejected',export_verification:{valid:r.export_valid,key:r.state_key,state_file:r.state_file,differences:[]}}));
- const selected=prototypes.find(r=>r.index===result.selected);
+ const prototypes=result.alternatives.map(r=>({...r,id:'local-'+r.index,status:r.eligible&&r.gate?.eligible?'passed':'rejected',certified:r.gate?.certified===true,export_verification:{valid:r.export_valid,key:r.state_key,state_file:r.state_file,differences:[]}}));
+ const selected=prototypes.find(r=>r.index===result.selected&&r.gate?.eligible);
  const report={analysis:'design_generate',status:reason?'partial':'done',reason,request,prototypes,front:result.pareto.map(i=>'local-'+i),selected:selected?.id??null,best_verified:selected?[selected]:[],packages:result,calculations:{used:control.used,budget:budgetCalcs}};
+ if(reason){report.certified=false;result.certified=false;for(const p of prototypes)p.certified=false;}
  // Optional S6 stage on the selected XML only, with its own calculation limit (not taken from the search budget).
  // It never changes the selection: it reports whether the chosen kit holds on mandatory and stress scenarios.
+ report.certified=report.status==='done'&&selected?.gate?.certified===true;
+ if(report.status==='partial')for(const p of prototypes)p.certified=false;
  const rb=robustnessOptions(request);
  if(rb){
   if(!selected)report.robustness={status:'omitted',reason:'no_selected_xml'};
   else if(reason)report.robustness={status:'omitted',reason:'generation_stopped: '+reason};
   else report.robustness=robustnessBrief(path.resolve(projectRoot,selected.xml),request,path.join(dir,'robustness'),rb,checkpoint?.stopFile??null);
  }
- atomicJson(path.join(dir,'report.json'),report);atomicJson(progressFile,{engine_used:control.used,steps:{},best_verified:report.best_verified,progress:null});return report;
+ atomicJson(path.join(dir,'report.json'),report);atomicJson(progressFile,{input_binding:inputBinding,engine_used:control.used,steps:{},best_verified:report.best_verified,progress:null});return report;
 }

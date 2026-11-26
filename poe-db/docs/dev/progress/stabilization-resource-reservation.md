@@ -1,4 +1,46 @@
-# Stabilization: resource architecture and reservation
+# Stabilization acceptance — 26.11.2026
+
+Final code62daa96 (62daa9699e9e5e406d721f1a6a4be3b495b0546c), fingerprint 4c2083c3351cb9528a5b2de1848aa21b4284feed135f53fe57f9c713963e32c8. Full suite510/510,52.205s; git diff --check. Final frozen run: scoreboard-stabilization-release-20261126,160+24+30,6/10 replay-valid,5 request-fit,0certified,1854 logical evaluation reservations including cache lookups,3.13min,errors0. Six final XML share/export/import/fresh replay checks passed with36 separately metered calls; bound state/main selection/applied supports/warnings preserved. All guides passed undefined/NaN QA. ASCII Notes checked. No gameplay or five-strong certificate.
+
+**Accepted:** bounded correctness fixes and six conditional artifacts. **Not accepted:** general production upgrade/release or8/10 target. Official compareS1j/S1i/S1f remains regression/keep_baseline due Skeletons EHP90004->76574; the old XML had ManaUnreserved=-458 and cannot be treated as a feasible strong prior. Compare second stabilization is inconclusive (four no-prototype tasks), numerics identical. No denominator/gate relaxation.
+
+|Task|S1f boss|S1i boss|S1j boss|Final boss|Final EHP|Fit|
+|---|---:|---:|---:|---:|---:|---|
+|jugg-ground-slam|1542006|3346463|3346463|3346463|143241|pass|
+|elem-fireball|567027|394064|596649|596649|37084|pass|
+|necro-srs|16561|16561|unknown|497534|64981|pass|
+|deadeye-barrage|2196398|2196398|2196398|2196398|39699|pass|
+|slayer-cyclone|34212062|44153738|44153738|44153738|84645|pass|
+|guardian-skeletons|288273|288273|288273|288273|76574|unknown|
+|occultist-essence-drain|unknown|unknown|unknown|unknown|unknown|unknown|
+|hiero-holy-flame-totem|unknown|unknown|unknown|unknown|unknown|unknown|
+|saboteur-explosive-trap|unknown|unknown|unknown|unknown|unknown|unknown|
+|champion-open-skill|unknown|unknown|unknown|unknown|unknown|unknown|
+
+Ground Slam gain vs old S1f remains the inherited AVERAGE correction; Cyclone gain vs S1f is inherited. New SRS uses a retained author seed plus measured excess-Curse repair; no equal-budget or global optimum claim. Skeletons cost is explicit. Exact final support diagnostic distinguishes selected minion from reported encounter scopes; utility/strongness remains unknown.
+
+## Pipeline review and retained limits
+
+- Request/preferences remain null when unstated; neutral task requests and original denominator unchanged.
+- Pinned action identity/actual selected action and author-first whole comparison retained. Minion action weighting remains isolated; no model/corpus/pinned-engine update.
+- Resource repair no longer changes Supports. Unknown sustain excluded from sustained/deficit corpus split. Failed recovery batches now continue over untested exact changes within the original bounded quota.
+- Negative Mana reservation checked independently from EB event affordability. Valid positive EB pools remain supported. Default continuous stress unchanged; no universal lower use rate or mana flask repair.
+- Exact two-Curse/limit1 seed repair compares both alternatives, excludes main/item-granted groups, and reserves calls from measured normalized whole-author baseline. Final gates still decide acceptance. Unknown external providers are not inferred from labels.
+- Seed total minimum checked before subtracting its included final reserve. Previously omitted low-share seeds now have measured life/support/provider/item/resource refusals; remaining unstarted work is omitted, not proof no alternatives exist.
+- Final output/state/selection/configuration and export replay remain authoritative. Compact handoff now retains resource/defence/basis fields; missing explosion metadata renders unknown, known zero remains zero.
+- support_joint_search remains opt-in/off; marginal evidence remains shadow. No new mandatory positive-DPS utility gate or filler Supports.
+
+Four remaining no-prototype requests: ED continuous deficit and invalid alternative items/Curse; Hierophant mandatory resources/max-hit; Saboteur unconfirmed complete budget/acquisition and item/resource failures (not proven infeasible at300chaos); Champion life/support/provider/attribute failures after corrected seed coverage. Gameplay upkeep/provider/utility facts and dated exact acquisition quotes are missing; no arbitrary repair rate or unknown=0 accepted. Private delivery-final/INDEX-RU.md provides six guides/XML/share codes/quotes/evidence, four refusal reports and an observation protocol. Ready0/conditional6/no_delivery4.
+
+## Final operational checks
+
+Durable recovery control18fb9126-76cd-45ab-bd74-98c04a925110: stopped after completed candidates checkpoint, retry/resume reached done and retained replay-valid export; candidate itself rejected. This is checkpoint recovery, not a forced mid-engine crash test.
+
+UI4317 had no listener/supervisor; historical exit cause not established. Hidden PowerShell supervisor launch rejected by automatic policy review (blocked by policy, no more specific reason). Existing server restored as a managed direct Node process; GET / and /api/state both200, automation.enabled=false, pending0, active runs0, old modelb5b35fd34d122cc399252856. HTTP checked; GUI interaction and supervisor restart not verified. Main revision28 unchanged, no training/network/push/PR/merge/global settings changes.
+
+Three frozen runs retained: firstf3ca567/1783calls exposed seed minimum bug during refusal review; second6c7f7b0/1854calls passed numerics then failed guide QA; final62daa96/1854calls plus36artifact QA calls fully checked. Each changed version had its own pre-recorded forecast. Negative controls and partial delivery evidence retained, no same-code retry to choose a result.
+
+## Development evidence (history)
 
 Development H-025/H-026; starting code df8232e, implementation d322713. No model/corpus/network/main changes. Full suite 507/507, 59.633s (private full-tests-package1.log). This is correctness work, not a production quality claim.
 

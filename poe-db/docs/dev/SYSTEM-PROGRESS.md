@@ -1,5 +1,9 @@
 # Прогресс SYSTEM-ROADMAP
 
+## 26.11.2026 — реальные matched replays и support diagnosis (H-021)
+
+[Отчёт](progress/matched-replay-results.md): три выбранных семейства, exact normalized XML/fresh replay, marginal Support probes, две eligible conditional/unpriced пары. Cyclone recovery repair: Mana/s -98.2->+105.3 при тех же points/supports/defence, DPS -810090. ED damage support restoration: 447214->1581974 DPS, пять вкладов 24–31%, continuous Mana/s -144.7/upkeep unknown. Fireball requirements и item-granted support scope не закрыты; Guardian cross-family control отклонён. Нет corpus percentile/equal-budget/gameplay certification. CLI build card replay сохраняет evidence/XML и RU guide. Active Overrides включены в acquisition manifest с application и unknown price/availability. 16 transformation engine controls выполнены, effective-node mastery coverage остаётся открытой. Полный тестовый прогон и метеринг — в отчёте; scoreboard не нужен для diagnostics-only/search-unchanged пакета.
+
 Действующий план — [SYSTEM-ROADMAP.md](SYSTEM-ROADMAP.md) (этапы E0–E7, с 26.11.2026); точка старта — [NEXT-SESSION.md](NEXT-SESSION.md). Таблица S0–S8 и пакеты 1–35 ниже — история прежнего плана ([archive/SYSTEM-ROADMAP-20261126.md](archive/SYSTEM-ROADMAP-20261126.md)); новые записи — в конце файла. Полный журнал пакетов 1–19 — [archive/SYSTEM-PROGRESS-journal-20261125.md](archive/SYSTEM-PROGRESS-journal-20261125.md); отчёты сессий — [progress/](progress/).
 
 Субъективные проценты готовности не используются. Числа PoB — условный расчёт, не игровой тест; цены в демонстрациях — SYNTHETIC.

@@ -4,6 +4,8 @@
 
 ## Исходная точка
 
+- H-021 execution: три matched development семейства свежо replayed, две conditional intervention comparison пары; ED восстановление Supports и Cyclone recovery tradeoff измерены. [Результат и оставшийся scope](progress/matched-replay-results.md). Это частичное выполнение пакетов 1/2/6, не универсальное завершение action/provider gates. Active tree override acquisition rows интегрированы, effective-node mastery coverage остаётся unknown.
+
 - Сквозной workflow/XML/replay/guide и табло10задач работают. Лучший s1d8/10, последний S1f6/10,0certified,1793calcs/13.29task-min. Это регрессия с изменёнными resource semantics, не принятый прирост качества. Смешанный прогон не изолирует вклад каждой правки.
 - Корпусные пары показали: у Cyclone trim удалял Mana Leech (исправлено); у Guardian замена основного действия разрушила применимость recovery; у Essence Drain continuous casting не равно upkeep DoT. Fireball меняет связку/частоту и имеет attribute warnings. Полной нормализованной модели действий/providers ещё нет.
 - Double-count on-hit и EB payable pool исправлены a493dda. Универсальный предел2/s отозван; default continuous PoB, пониженная частота только отдельный обоснованный сценарий. Оплата одного события и устойчивость расхода различны.

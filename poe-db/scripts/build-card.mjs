@@ -381,6 +381,7 @@ export function cardCommand(args) {
     buttons: { estimate: card.buttons.estimate, minimum: card.buttons.minimum, maximum: card.buttons.maximum }, conversion: card.damage.conversion ? card.damage.conversion.chains : card.damage.conversion_reason, architecture: card.architecture, store: out.store } : out;
 }
 export const cardHelp = {
+  'build card replay <file.xml> --out <new-directory>': 'Exact saved main, conservative external-off XML, fresh replay, bounded per-support damage probes and conditional evidence card; no automatic main reselection',
   'build card strength <candidate.json> <reference.json>... [--out f.json]': 'Frozen comparison protocol v1: eligibility, conditional/equal-budget slices, DPS/defence/resources, deduplicated XML cohort counts; missing normalization evidence remains unknown',
   'build card <xml> [--ablation ablate.json] [--scenario S] [--source text] [--trust own|author|community|generated|unknown] [--save] [--brief] [--out f.json] | build card list':
     'BuildCard v2: structured snapshot (skill, button estimate from PoB skill flags, PoB conversion chain, damage form/types, defense model and layers, resources, keystones, uniques, config assumptions, core/implementation/replaceable from ablation) with a structural signature; --save stores it locally (research/lab/cards)',

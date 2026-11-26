@@ -2,6 +2,8 @@
 
 ## Текущий приоритет
 
+**Выполненный пакет H-021:** [matched-replay-results.md](progress/matched-replay-results.md). Три семейства свежо пересчитаны; две реальные conditional matched intervention пары: Cyclone recovery repair и ED support restoration. Private XML/evidence/RU guide: `research/lab/matched-replay-20261126`. ED 447214->1581974 DPS с пятью измеренными Supports, но continuous Mana/s -144.7; upkeep unknown. Cyclone -98.2->+105.3 Mana/s при потере 810090 DPS, defence без изменений. Author->seed различия level/points/config не скрыты и исключают честный strength rank. Следующий пакет подключает доказанную relevance к same-family adaptation/shared provider gates; не повторять whole cohort. Табло не запускалось: search/generator policy не менялась. Transformation purchase coverage исправлена; mastery semantics требуют effective-node snapshot, не обхода gate. Детали, тесты и ограничения — в отчёте.
+
 План качества обновлён в SYSTEM-ROADMAP: action/resource contract + сохранение авторской архитектуры -> сравнимая сила против корпуса -> seed-first -> глубокая доводка -> достижимость/защита -> ограниченный качественный выпуск; обучение после входных условий. Ближайший пакет заканчивает matched/providers/action часть и начинает comparison eligibility; не наслаивать новые способы ремонта маны. Корпус расширять только по inventory gaps и для новых заранее зарезервированных final-test families, не массовыми абляциями. S1f6/10 — regression, старые independent уже использованы для разработки; новый untouched test нужен отдельно. Код последних сессий сохранён, планирование не запускает новую сессию/табло.
 
 ## Дополнение к плану: преобразованное дерево

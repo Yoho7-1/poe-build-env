@@ -142,6 +142,11 @@ function agentUnlocked(args) {
     if(positional[0]==='build')return buildMechanics();
     return queryMechanics(positional[0] ?? 'list',positional.slice(1).join(' '),{limit:options.limit==null?5:Number(options.limit),related:!!options.related});
   }
+  if(command==='build'&&rest[0]==='card'&&rest[1]==='replay') {
+    const {positional,options}=flags(rest.slice(2),['out']);
+    if(positional.length!==1 || !options.out) throw new Error('Use build card replay <file.xml> --out <new-directory>');
+    return withOperation(()=>require('./matched-replay.mjs').replayEvidence(positional[0],options.out));
+  }
   if(command==='build'&&rest[0]==='card') return mod.card().cardCommand(rest.slice(1));
   if(command==='build') {
     const {positional,options}=flags(rest,['file','expected-revision','name','scenario','changes'],['full']);

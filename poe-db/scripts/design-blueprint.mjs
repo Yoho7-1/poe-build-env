@@ -8,7 +8,7 @@ export const BLUEPRINT_SCHEMA = 'poe-design-blueprint/1';
 
 // ---------- data tables ----------
 
-// Class -> main attributes (gem colour affinity) and the defensive pool family used by the item kit.
+// Class -> main attributes (attribute requirements of its gems; socket colour does not restrict gems since 3.29) and the defensive pool family used by the item kit.
 export const CLASS_ATTRIBUTES = {
   Marauder: ['str'], Ranger: ['dex'], Witch: ['int'], Duelist: ['str', 'dex'], Templar: ['str', 'int'], Shadow: ['dex', 'int'], Scion: ['str', 'dex', 'int']
 };

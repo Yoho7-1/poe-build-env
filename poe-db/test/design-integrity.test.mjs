@@ -78,3 +78,12 @@ test('seed: the main group counts toward the slot but is never cut; dropGroups r
   assert.deepEqual(r.dropped_groups.map(x => x.gems), [['C', 'D'], ['A', 'B']]);
   assert.deepEqual(r.groups.map(x => x.gems.length), [2]); // main untouched, its level-1 gem kept
 });
+
+test('audit #5: scratch socket cap comes from the slot item base, the slot table is the fallback',()=>{
+ const item=base=>`Rarity: RARE\nTest Item\n${base}\nItem Level: 84`;
+ const four={slot:'Weapon 1',gems:Array(4).fill({name:'A'})},six={slot:'Weapon 1',gems:Array(6).fill({name:'A'})};
+ assert.ok(socketGroupIssues([four],{items:new Map([['Weapon 1',item('Imbued Wand')]])}).some(x=>x.code==='socket_capacity'));
+ assert.deepEqual(socketGroupIssues([six],{items:new Map([['Weapon 1',item('Imperial Staff')]])}),[]);
+ assert.deepEqual(socketGroupIssues([six]),[]);
+ assert.ok(socketGroupIssues([{slot:'Weapon 2',gems:Array(4).fill({name:'A'})}]).some(x=>x.code==='socket_capacity'));
+});

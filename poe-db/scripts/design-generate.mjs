@@ -691,8 +691,10 @@ const typedGroup = (gr, gems) => ({ ...gr, gems: gr.gems.map(x => { const k = [.
 // Shared tail: save the prototype XML, encounters, hard filters, WP9 mechanic rules, WP5b foundation check.
 function finishPrototype({ id, dir, file, final, finalChanges, request, row, budget, concurrency, proto, finalGroups, authorItems = false, layers = [], links = 6 }) {
   // F10: the class socket table judges scratch kits only; a seed's author sockets are checked physically (feasibility).
-  const socketFailures=socketGroupIssues(finalGroups,{physical:!!authorItems}),items=new Map(readBuild(file).slots??[]);
+  const items=new Map(readBuild(file).slots??[]);
   for(const item of finalChanges.replace_items??[])items.set(item.slot,item.text);
+  // Scratch caps come from each slot item's base (one-hand/shield 3), not the slot name (audit #5).
+  const socketFailures=socketGroupIssues(finalGroups,{physical:!!authorItems,items});
   const socketItems=[];
   // F10: author items keep their own sockets; rebuilding them from the groups wrote e.g. B-B-B-B-B on 4-socket gloves.
   for(const plan of authorItems?[]:physicalSocketPlans(finalGroups,loadGems())){

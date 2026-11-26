@@ -70,3 +70,13 @@ test('complete SYNTHETIC evidence passes direct/local/job delivery; market confl
   assert.equal(partial.status,'partial');assert.equal(partial.certified,false);assert.equal(partial.selected,null);assert.notEqual(partial.packages.certified,true);
  }finally{if(path.dirname(dir)!==path.resolve(root))throw Error('Invalid fixture directory');fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('audit #3: a gem without colour data still counts its socket (colour does not restrict gems)',()=>{
+ const gems=new Map([...loadGems()].map(([k,g])=>[k,{...g,colour:null}]));
+ const root=path.join(projectRoot,'research/lab/tmp-tests');fs.mkdirSync(root,{recursive:true});const dir=fs.mkdtempSync(path.join(root,'colourless-'));
+ try{
+  const file=path.join(dir,'b.xml');fs.writeFileSync(file,fs.readFileSync(path.join(dbRoot,'fixtures/fireball-life-control.xml'),'utf8').replace('<Skill enabled=','<Skill slot="Body Armour" enabled='));
+  assert.ok(normaliseChanges(file,{tree:{}},gems));
+  assert.throws(()=>normaliseChanges(file,{tree:{}},new Map()),/unknown gem/);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});

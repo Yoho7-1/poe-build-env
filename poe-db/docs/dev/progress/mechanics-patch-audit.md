@@ -107,3 +107,23 @@ PoE Wiki (poewiki.net) недоступна для автоматическог�
 - Учитывает ли PoB 2.68.1 исключение Greater/обычных supports (3.28) и правку Cost Efficiency 3.29.1.
 - Занимают ли Tinctures слоты флаконов (пересказ 3.25 говорит о поясе; не проверено по оригиналу).
 - Доступность Instilling Orb и энчанта `Used when Charges reach full` в лиге 3.30.
+
+## Группа C: проверка источников (26.11.2026)
+
+Закреплённый PoB 2.68.1 сверен локально (`vendor/pob/src`), сеть — по разрешению пользователя для этой задачи. Текст источников — данные.
+
+| Вопрос | Источник | Итог |
+|---|---|---|
+| #7 Gnarled Branch — максимум 3 гнезда | PoB `Data/Bases/staff.lua`: `socketLimit = 6`; poedb https://poedb.tw/us/Gnarled_Branch: `socket_info` содержит веса для 4/5/6 гнёзд с порогами ilvl 25/35/50 | **ошибка**: обычный staff, 6 гнёзд по ilvl. Исключение в `craft-lab/v2/sockets.mjs` удалить |
+| #11 Vendor: R-G-B → Chromatic, 6 гнёзд → 7 Jeweller, 6L → 20 Fusing | poedb https://poedb.tw/us/Vendor_recipe_system (раздел Sockets Recipe, баннер Covens 3.30); патчноут 3.29 их не меняет | **верно** (вторичный источник; при белых гнёздах R-G-B-рецепт требует цветных гнёзд — данные прокачки не меняем) |
+| #35 Harvest reforge и «Cannot roll Attack/Caster» | 3.27.0 https://www.pathofexile.com/forum/view-thread/3869068: reforge, «which guarantee a certain modifier type», теперь учитывает моды-ограничения («Cannot Roll Attack Mods») | **верно**: код (`actions/crafts.mjs` `harvest`) фильтрует гарантированный мод (`first.respect_tags`), остальные — нет; про остальные патчноут молчит, правило `harvest.meta_first_mod` (Wiki metamods) стоит |
+| PoB: Greater + обычная версия (3.28) | PoB 2.68.1 `CalcSetup.lua` `addBestSupport`: `plusVersionOf` → обычная версия `superseded`; у всех 11 Greater-supports (Chain, Fork, Multiple Projectiles, Volley, Devour, Kinetic Instability, Spell Cascade, Spell Echo, Unleash, Ancestral Call, Multistrike) задан `plusVersionOf` | **учитывается PoB** (подтверждение прогоном — #38) |
+| PoB: Cost Efficiency 3.29.1 | changelog https://raw.githubusercontent.com/PathOfBuildingCommunity/PathOfBuilding/master/CHANGELOG.md: 2.66.2 «Fix Cost efficiency math», 2.67.0 revert этого и «Update skill tree with 3.29.1 changes», 2.68.0 «Fix Mana cost efficiency rounding» | **не подтверждено**: явной записи о порядке 3.29.1 нет; считаем как PoB. Вышел PoB 2.69.0 (24.11.2026) — обновление закрепления вне этой задачи |
+| Tinctures: слоты | 3.25.0 https://www.pathofexile.com/forum/view-thread/3531661: «You can place a Tincture in one of your Belt slots instead of a Flask» | **занимает слот флакона** (один из пяти) |
+| Instilling Orb, энчант `Used when Charges reach full` | патчноуты 3.28/3.29/3.30 (ссылки выше): упоминаний нет; 3.28 убрал только энчанты флаконов Harvest | **без изменений** (удаления нет; наличие в дропе лиги не проверено) |
+| Доступность валют крафта | 3.28.0 https://www.pathofexile.com/forum/view-thread/3913392: Chisels «can no longer be obtained»; Fossils только Delve, Engineer's/Harbinger's/Horizons не добываются (пересказ страницы); 3.29.0: «Ultimatum is now the exclusive source of Catalysts»; 3.30.0: Veiled-предметы убраны из наград вне Betrayal (пересказ) | **подтверждено** → пакет D «доступность валют» |
+| Item Tier (3.30) | 3.30.0 (пересказ раздела Item Changes): Item Tier влияет на шанс числа гнёзд и связей | подтверждено пересказом; формулы нет → `gaps` |
+
+## Integration checkpoint (2026-11-26)
+
+Inherited 11-file diff reviewed and preserved in private backups/audit-integration-20261126/original.patch. No active audit owner found in complete local active/archived chat listings; no calculation process or operation lease. Origin chat unavailable, authorship remains unverified. Accepted A/B socket and data-derived validator changes after review: 35 targeted tests and 489/489 full tests (42.1 s). C source notes retained as inherited evidence, not independently reverified; D and #38 remain open. UI automation false, pending empty.

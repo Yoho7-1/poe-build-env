@@ -1,3 +1,4 @@
+import {socketCapacity} from './physical-sockets.mjs';
 // Pack only plain aura groups. Trigger, curse, main and other support arrangements are preserved.
 export function packAuraGroups(groups,gems){
  const byName=new Map([...gems.values()].map(g=>[g.name,g]));
@@ -14,12 +15,14 @@ export function packAuraGroups(groups,gems){
 }
 // The class table is a planning cap for generated (scratch) items only. Author (seed) items carry real
 // "Sockets:" lines, judged by physical-sockets.mjs (physicalSocketCheck): pass {physical:true} there.
-export function socketGroupIssues(groups,{physical=false}={}){
+// items: optional Map slot -> item text; the socket cap then comes from that item's base (craft-lab maxSockets: one-hand,
+// shield, quiver 3; two-hand and bow 6), the slot table is the fallback for a slot without a known base (audit #5).
+export function socketGroupIssues(groups,{physical=false,items=null}={}){
  const counts=new Map(),issues=[];
- // Weapon 2 is a shield or one-handed weapon in the kit: 3 sockets (audit #5); Weapon 1 may be two-handed (6).
- const caps={'Body Armour':6,Helmet:4,Gloves:4,Boots:4,'Weapon 1':6,'Weapon 2':3,'Ring 1':1,'Ring 2':1};
+ const table={'Body Armour':6,Helmet:4,Gloves:4,Boots:4,'Weapon 1':6,'Weapon 2':3,'Ring 1':1,'Ring 2':1};
+ const capOf=slot=>{const text=items?.get(slot);const c=text?socketCapacity(text):null;return c?.status==='pass'?c.max:table[slot];};
  for(const g of groups){if(g.enabled===false)continue;if(!g.slot){if(g.main)issues.push({code:'unassigned_main_sockets',detail:'Main skill group has no physical item slot'});continue;}const n=(g.gems??[]).length;counts.set(g.slot,(counts.get(g.slot)??0)+n);if((g.gems??[]).filter(x=>x.name==='Enlighten').length>1)issues.push({code:'duplicate_enlighten',detail:`${g.label??g.slot}: multiple Enlighten gems in one linked group`});}
- if(!physical)for(const [slot,n] of counts)if(caps[slot]!=null&&n>caps[slot])issues.push({code:'socket_capacity',detail:`${slot}: ${n} gems exceed ${caps[slot]} sockets`});
+ if(!physical)for(const [slot,n] of counts){const cap=capOf(slot);if(cap!=null&&n>cap)issues.push({code:'socket_capacity',detail:`${slot}: ${n} gems exceed ${cap} sockets`});}
  return issues;
 }
 export function physicalSocketPlans(groups,gems){

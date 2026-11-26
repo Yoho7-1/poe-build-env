@@ -7,7 +7,7 @@ import { gaps, externalReferences } from '../mechanics/gaps.mjs';
 import { cards } from '../mechanics/catalog.mjs';
 import { mechanicGaps } from '../scripts/mechanics.mjs';
 import { recoupSustain, onKillExplosions, thornsRetaliation, parseThorns, degenTolerance, approximateModels, enemyResistsOf } from '../scripts/mechanic-models.mjs';
-import { rules, validatePrototype, specFromInspect } from '../scripts/mechanic-validate.mjs';
+import { rules, validatePrototype, specFromInspect, curseKinds, chargeSourceGems } from '../scripts/mechanic-validate.mjs';
 import { approximationsFor, markdownReport } from '../scripts/analysis-encounter.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -181,4 +181,23 @@ test('validator spec from pob inspect and run results', () => {
   assert.deepEqual(spec.recovery, ['life_recoup', 'life_regen']);
   assert.equal(validatePrototype(spec).checks.find(c => c.id === 'profane_bloom_curse').status, 'pass');
   assert.equal(specFromInspect(inspect).explode_sources, undefined);
+});
+
+test('audit #12/#16/#17: curses, corpse skills and charge sources come from the pinned skill data', () => {
+  const status = (spec, id) => validatePrototype(spec).checks.find(c => c.id === id).status;
+  const kinds = curseKinds();
+  for (const m of ["Assassin's Mark", "Poacher's Mark", "Warlord's Mark", "Sniper's Mark", "Alchemist's Mark"]) assert.equal(kinds.get(m), 'mark', m);
+  for (const h of ['Frostbite', 'Flammability', 'Conductivity', 'Vulnerability', 'Despair', 'Elemental Weakness', 'Enfeeble', 'Temporal Chains', 'Punishment']) assert.equal(kinds.get(h), 'hex', h);
+  assert.equal(kinds.get('Bane'), undefined); assert.equal(kinds.get('Hexblast'), undefined);
+  assert.equal(status({ skills: [{ label: 'A', gems: ['Blasphemy', "Alchemist's Mark"] }] }, 'blasphemy_hex'), 'fail');
+  assert.equal(status({ skills: [{ gems: ["Alchemist's Mark"] }, { gems: ['Frostbite'] }], curse_limit: 1 }, 'curse_limit'), 'fail');
+  // Corpses: consumers and makers from the entity catalog; Dark Bargain spends Skeleton life in 3.30 data, not corpses.
+  assert.equal(status({ skills: [{ gems: ['Volatile Dead'] }] }, 'corpse_source'), 'warn');
+  assert.equal(status({ skills: [{ gems: ['Cremation', 'Unearth'] }] }, 'corpse_source'), 'pass');
+  assert.equal(status({ skills: [{ gems: ['Dark Bargain'] }] }, 'corpse_source'), 'not_applicable');
+  const charges = chargeSourceGems();
+  assert.ok(charges.endurance.has('Enduring Cry') && charges.power.has('Power Siphon') && charges.frenzy.has('Ice Bite Support'));
+  assert.ok(!charges.endurance.has('Ancestral Warchief') && !charges.power.has('Discharge'));
+  assert.equal(status({ config: { usePowerCharges: true }, skills: [{ gems: ['Power Siphon'] }] }, 'config_charge_sources'), 'pass');
+  assert.equal(status({ config: { useEnduranceCharges: true }, skills: [{ gems: ['Ancestral Warchief'] }] }, 'config_charge_sources'), 'warn');
 });

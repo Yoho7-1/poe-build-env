@@ -220,9 +220,10 @@ export function plannedGroups(build,changes){
 export function normaliseChanges(file,changes,gems,{preservePhysicalSockets=false}={}){
  const build=readBuild(file),replace=new Map((changes.replace_items??[]).map(x=>[x.slot,{...x}]));
  const groups=plannedGroups(build,changes);
- const names=new Set([...gems.values()].filter(g=>g.colour).map(g=>g.name));
- if(groups.some(g=>g.gems.some(x=>!names.has(x.name))))throw Error('Cannot verify socket colours of an unknown gem');
- const issues=socketGroupIssues(groups);if(issues.length)throw Error(issues.map(x=>x.code).join(','));
+ // Since 3.29 colour does not restrict gems: only a known gem is needed to count its socket (audit #3).
+ const names=new Set([...gems.values()].map(g=>g.name));
+ if(groups.some(g=>g.gems.some(x=>!names.has(x.name))))throw Error('Cannot count sockets of an unknown gem');
+ const issues=socketGroupIssues(groups,{items:new Map([...build.slots,...[...replace].filter(([,r])=>r.text).map(([slot,r])=>[slot,r.text])])});if(issues.length)throw Error(issues.map(x=>x.code).join(','));
  for(const plan of physicalSocketPlans(groups,gems)){
   const text=replace.get(plan.slot)?.text??build.slots.get(plan.slot);if(!text)throw Error('No socket item: '+plan.slot);
   if(/has no sockets/i.test(text))throw Error('Item forbids sockets: '+plan.slot);

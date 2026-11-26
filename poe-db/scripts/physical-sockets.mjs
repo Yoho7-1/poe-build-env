@@ -45,7 +45,7 @@ function fits(gems,sockets){return gems.length<=sockets.length;}
 // separate components. A group without supports needs no links: its gems may
 // sit in any socket of the components no linked group uses. Ambiguous/unsupported
 // arrangements remain unknown. A mismatch on an item whose sockets can still be
-// recoloured/relinked (not corrupted/mirrored) is unknown (crafting cost not
+// relinked (not corrupted/mirrored) is unknown (crafting cost not
 // modelled), not fail; a socket count above the item's sockets stays fail.
 const locked=text=>/^\s*(Corrupted|Mirrored)\s*$/im.test(text)||/sockets cannot be modified/i.test(text);
 export function physicalSocketCheck(build,{colours:provided=null,supports:providedSupports=null,capacityOf=socketCapacity}={}){
@@ -80,11 +80,11 @@ export function physicalSocketCheck(build,{colours:provided=null,supports:provid
   const solve=comps=>{const choices=[];const match=(i,used)=>{if(i===linked.length)return fits(free,comps.filter((_,j)=>!used.has(j)).flat());for(let j=0;j<comps.length;j++)if(!used.has(j)&&fits(linked[i].colours,comps[j])){choices[i]=j;if(match(i+1,new Set([...used,j])))return true;}return false;};return match(0,new Set())?choices:null;};
   const choices=solve(components);
   if(!choices){
-   const white=solve(components.map(c=>c.map(()=>'W')));
+   // Colour never blocks a fit since 3.29, so recolouring cannot help: only links do (audit #4).
    // Multiple PoB groups can model toggled/conditional skills in one real link.
    // Do not certify this without a dependency/activation model.
-   if(locked(text))issues.push({status:groups.length===1||white?'fail':'unknown',code:groups.length===1||white?'links_or_colours_mismatch':'group_link_partition_unverified',slot});
-   else issues.push({status:'unknown',code:white?'socket_recolour_required':linked.length>1?'group_link_partition_unverified':'socket_relink_required',slot});
+   if(locked(text))issues.push({status:groups.length===1?'fail':'unknown',code:groups.length===1?'links_mismatch':'group_link_partition_unverified',slot});
+   else issues.push({status:'unknown',code:linked.length>1?'group_link_partition_unverified':'socket_relink_required',slot});
   }else assignments.push(...linked.map((n,i)=>({slot:physicalSlot,group:n.group,link:choices[i],colours:n.colours})),...needs.filter(n=>n.free).map(n=>({slot:physicalSlot,group:n.group,link:null,colours:n.colours})));
  }
  return {status:issues.some(i=>i.status==='fail')?'fail':issues.length?'unknown':'pass',issues,assignments,basis:'physical Item sockets and pinned gem colour data; whole groups require linked sockets'};

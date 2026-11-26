@@ -51,6 +51,8 @@ test('physical links and Enlighten need actual sockets; colours do not restrict 
  const code=b=>physicalSocketCheck(b,{colours,capacityOf}).issues.map(i=>i.status+':'+i.code).join();
  assert.equal(code(socketBuild('R-R')),'');
  assert.equal(code(socketBuild('B B')),'unknown:socket_relink_required');
+ // Since 3.29 colour never blocks a fit: a locked item with a wrong link layout fails on links only (audit #4).
+ assert.equal(code(corrupt(socketBuild('B B'))),'fail:links_mismatch');
  assert.equal(code(socketBuild('B',['Fireball','Enlighten'])),'fail:physical_socket_capacity');
  assert.equal(physicalSocketCheck(socketBuild('W-B'),{colours,capacityOf}).status,'pass');
  assert.equal(physicalSocketCheck(socketBuild('B-B',['Unmodelled Gem']),{colours,capacityOf}).status,'unknown');

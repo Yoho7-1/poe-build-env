@@ -1,0 +1,7 @@
+# S1h: selected scope recovery
+
+Прогноз до единственного scoreboard: selected main damage вместо max(FullDPS, selected) восстановит чувствительность ED/minion probes. Резерв shortlist снят; probe-stage обязательный marginal gate выключен (shadow). Whole author architecture проверяется до замены, final marginal diagnostics относятся к exported state key. Неизвестная utility остаётся unknown, это не доказательство пяти сильных Supports и не выпуск.
+
+Контроли до изменения: ED 1179363 -> 1580343 с Void Manipulation, Brutality -> 0, старый измеритель во всех случаях 3236095. Cyclone 10700311 -> 14732050 с Melee Physical Damage, Void Manipulation без изменения. Skeletons 146992 -> 212459 с Minion Damage, Controlled Destruction -> 69438; старый измеритель во всех случаях 94378224. Девять transient/save/fresh replay пар совпали. Minion fixture имеет socket warnings и не считается допустимым билдом. Raw evidence private: research/lab/support-scope-recovery-20261126.
+
+Один frozen run 160+24+30 на прежних десяти consumed development tasks. Предсказывается восстановление относительно S1g 1/10, но не обещается S1f 6/10: исправление измерителя меняет подбор, сохранение author links не устраняет resource/export failures. Старые independent уже consumed. Costs учитываются общим бюджетом; final diagnostic probes используют лишь остаток. Если необъяснённые потери сохранятся, пакет остаётся experimental. Resource/config fixes сохранены, mechanics/resource/budget gates не отключены. Никаких source/data изменений во время run.

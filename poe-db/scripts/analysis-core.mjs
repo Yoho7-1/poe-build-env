@@ -24,6 +24,14 @@ export function effectiveDps(o) {
   return { value: combined, basis: 'CombinedDPS', hit_dps: null, dot_dps: dot || null, combined_dps: combined };
 }
 
+// Support experiments change one selected action. FullDPS can belong entirely to retained groups.
+// Explicit minion selection wins even when an unrelated player/group has nonzero damage.
+export function selectedDamage(run) {
+  if (!run || run.error) return { value: null, basis: null, scope: 'unknown' };
+  const minion = run.main_skill?.minion === true;
+  return { ...effectiveDps(minion ? run.minion_output : run.output), scope: minion ? 'selected_minion' : 'selected_player' };
+}
+
 // One resource model for every caller (metrics, foundation, filters). Per resource: recovery the PoB run states per second
 // (regeneration, leech, on-hit; leech and on-hit are PoB single-target rates of the main skill) minus the cost per second of
 // the main skill. Costs already include PoB cost reductions/efficiency.

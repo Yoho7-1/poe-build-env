@@ -45,7 +45,7 @@ import { noveltyScore, loadNoveltyCorpus } from './novelty.mjs';
 import { optimizeCommand, optimizeHelp } from './design-optimize.mjs';
 import { reverseCommand, reverseHelp } from './design-reverse.mjs';
 import { runBatch, defaultConcurrency } from './analysis-engine.mjs';
-import { canonicalJson, metrics as coreMetrics } from './analysis-core.mjs';
+import { canonicalJson, metrics as coreMetrics, selectedDamage } from './analysis-core.mjs';
 import { damageOf, analyzeEncounter } from './analysis-encounter.mjs';
 import { createRecord } from './lab.mjs';
 import { referenceDb, exampleQuery } from './reference-store.mjs';
@@ -152,7 +152,7 @@ class Budget {
   take(n) { this.used += n; this.parent?.take(n); }
   sub(n) { return new Budget(Math.max(0, Math.min(Math.floor(n), this.left())), this); }
 }
-function bestDps(r) { return r && !r.error ? damageOf(r.output ?? {}, null, r.minion_output).best_dps ?? 0 : 0; }
+function bestDps(r) { return selectedDamage(r).value ?? 0; }
 function batch(file, changesList, budget, concurrency) {
   const list = changesList.slice(0, Math.max(0, budget.left()));
   if (!list.length) return { results: new Map(), truncated: changesList.length };
@@ -354,7 +354,7 @@ function probeSupports({ file, base, g, request, gems, budget, concurrency, link
   if (capped) excluded.capped_low_tag_overlap = capped;
   const mk = s => ({ ...base, skills: { ...base.skills, add_groups: base.skills.add_groups.map((gr, i) => i === 0 ? { ...gr, gems: [...gr.gems, gemSpec(s)] } : gr) } });
   // Reserve bounded verification from this existing quota, never add an unbounded probe phase.
-  const verificationReserve = Math.min(links, Math.floor(budget.left()/3));
+  const verificationReserve = 0; // S1g reserve reduced shortlist coverage; diagnostics use leftovers only.
   const res = batch(file, [base, ...pool.map(mk)], budget.sub(budget.left()-verificationReserve), concurrency);
   if (!res.get) return { chosen: [], probes: [], excluded, truncated: res.truncated };
   const b0 = bestDps(res.get(base));
@@ -730,6 +730,18 @@ function finishPrototype({ id, dir, file, final, finalChanges, request, row, bud
   }
   const exported=verifyStateExport({state:calculatedState({xml:fs.readFileSync(xml,'utf8'),run:final,scenario:'sustained',authorItems}),expectedRun:final,scenario:'sustained'}); budget.take(1);
   final=exported.run; atomicJson(xml+'.state.json',exported.state);
+  // Evidence is bound to the exported artifact, never to the earlier shortlist combination.
+  const current = readBuild(xml), mainGroup = current.groups.find(g=>g.index===current.main_socket_group);
+  const supportNames = new Set([...loadGems().values()].filter(g=>g.is_support).map(g=>g.name));
+  const supports = (mainGroup?.gems??[]).filter(g=>g.enabled!==false&&supportNames.has(g.name));
+  const finalSupportEvidence={policy:'shadow',state_key:exported.state.key,calculation_id:final.calculation_id,selection:final.selection,main_skill:final.main_skill,scenario:'sustained',selected_damage:selectedDamage(final),applied_supports:final.applied_supports,engine_warnings:final.engine_warnings,unparsed_custom_mods:final.unparsed_custom_mods,probes:[]};
+  for(const support of supports){
+    if(budget.left()<=2){finalSupportEvidence.probes.push({name:support.name,status:'unknown',reason:'omitted_budget'});continue;}
+    const i=mainGroup.gems.indexOf(support)+1;
+    const r=runPob({input:fs.readFileSync(xml),scenario:'sustained',changes:{skills:{groups:[{group:mainGroup.index,remove_gems:[i]}]}},full:true});budget.take(1);
+    const without=selectedDamage(r),whole=selectedDamage(final);
+    finalSupportEvidence.probes.push({name:support.name,status:without.value==null||whole.value==null?'unknown':whole.value>without.value?'positive':'damage_nonpositive_utility_unknown',without,calculation_id:r.calculation_id});
+  }
   let boss = null, rare = null;
   if (budget.left() >= 2) {
     boss = analyzeEncounter({ file: xml, spec: { enemy: 'map_boss', tier: request.map_tier, mods: [] }, concurrency });
@@ -743,7 +755,7 @@ function finishPrototype({ id, dir, file, final, finalChanges, request, row, bud
   { const need = Math.min(5, links - 1), main = finalGroups.find(g => g.main) ?? finalGroups[0], gemDb = loadGems();
     const n = (main?.gems ?? []).filter(x => [...gemDb.values()].some(y => y.name === x.name && y.is_support)).length;
     if (main && n < need) failures.push({ code: 'main_skill_supports_below_minimum', detail: `${n} supports on the main skill, ${need} required (${links}L)` }); }
-  if(proto.supportState?.marginal_verification?.some(x=>x.status!=='positive'))failures.push({code:'main_support_usefulness_unverified',detail:'A selected support lacks positive whole-link marginal evidence; utility/conditions remain unknown'});
+  // Probe-stage marginal evidence is diagnostic only: it is not evidence about the transformed final XML.
   if(!exported.valid)failures.push({code:'export_not_verified',detail:JSON.stringify({differences:exported.differences,failures:exported.state.validation.failures})});
   // Author items of a corpus seed: summarise counts only lines the author's build did not have (S1 A, delta); the author's
   // own lines are reported apart (author_unparsed_item_mods, PoB numbers a lower bound), not a generator kit error.
@@ -767,7 +779,7 @@ function finishPrototype({ id, dir, file, final, finalChanges, request, row, bud
   let foundation = null;
   try { const fr = foundationReport({ file: xml, ascendancy: row.ascendancy ?? null }); foundation = { ...reconcileFoundation(fr.check, layers), norm_group: fr.norm_group, profile: fr.foundation }; }
   catch (e) { foundation = { error: e.message.slice(0, 300) }; }
-  return { id, status: failures.length ? 'rejected' : 'passed', failures, metrics: m, joint_search:joint,xml: path.relative(projectRoot, xml),
+  return { id, status: failures.length ? 'rejected' : 'passed', failures, metrics: m, final_support_evidence:finalSupportEvidence,joint_search:joint,xml: path.relative(projectRoot, xml),
     export_verification:{valid:exported.valid,key:exported.state.key,differences:exported.differences,state_file:path.relative(projectRoot,xml+'.state.json')}, calculation_id: final.calculation_id, encounters: { boss: boss?.calculation_id ?? null, rare: rare?.calculation_id ?? null },
     mechanics: mechanics && (mechanics.error ? mechanics : { valid: mechanics.valid, counts: mechanics.counts, flagged: mechanics.checks.filter(c => ['fail', 'warn'].includes(c.status)) }), foundation };
 }
@@ -822,7 +834,20 @@ function evaluateSeeded({ dir, row, request, gems, budget, concurrency, links, s
   const config = {...nc.config,customMods:''};
   let base = { config,selection:{character_level:request.level}, skills: { remove_groups: [idx], add_groups: [{ label: 'Main', slot: grp.slot ?? 'Body Armour', main: true, gems: [gemSpec(g)] }] } };
   const supBudget = budget.sub(budget.left() - SEED_TAIL_CALCS);
-  let sup = probeSupports({ file, base, g, request, gems, budget: supBudget, concurrency, links: seedLinks });
+  // Test the author's complete architecture before dismantling it for isolated probes.
+  const authorGems = grp.gems.filter(x => x.enabled !== false).map(x => ({name:x.name,level:x.level,quality:x.quality}));
+  const authorSupports = authorGems.filter(x => [...gems.values()].some(y => y.name === x.name && y.is_support));
+  let sup = null, preservedGems = null;
+  if (grp.gems.some(x => x.name === g.name) && authorSupports.length >= Math.min(5, links-1) && authorGems.length <= links && supBudget.left() > 0) {
+    const c = {...base,skills:{...base.skills,add_groups:[{...base.skills.add_groups[0],gems:authorGems}]}};
+    const r = runPob({input:fs.readFileSync(file),scenario:'sustained',changes:c,full:true});supBudget.take(1);
+    const applied = new Set((r.applied_supports??[]).map(x=>x.name));
+    if (!r.error && bestDps(r)>0 && authorSupports.every(s=>applied.has(s.name)&&!supportProbeVeto(s.name,r))) {
+      preservedGems=authorGems;
+      sup={chosen:authorSupports.map(x=>x.name),probes:[],origin:'author_whole_architecture',calculation_id:r.calculation_id,selected_damage:selectedDamage(r),usefulness_policy:'shadow; joint architecture retained, marginal utility unknown'};
+    }
+  }
+  sup ??= probeSupports({ file, base, g, request, gems, budget: supBudget, concurrency, links: seedLinks });
   // The seed slot can block linked supports (an item that grants its own support or forbids others). Then probe the
   // group without a slot: PoB applies the gems' supports, the item's socketed-gem modifiers are lost (reported).
   if (!sup.chosen.length && (sup.probes?.length ?? 0) <= 1 && grp.slot) {
@@ -830,7 +855,7 @@ function evaluateSeeded({ dir, row, request, gems, budget, concurrency, links, s
     const sup2 = probeSupports({ file, base: free, g, request, gems, budget: supBudget, concurrency, links: seedLinks });
     if (sup2.chosen.length) { base = free; sup = { ...sup2, slot_note: `supports did not apply in ${grp.slot} (item-granted/blocked); group moved off the item, its socketed-gem bonuses no longer count` }; }
   }
-  let finalChanges = { ...base,config, skills: { ...base.skills, add_groups: [{ ...base.skills.add_groups[0], gems: [gemSpec(g), ...sup.chosen.map(n => gemSpec([...gems.values()].find(x => x.name === n && x.is_support)))] }] } };
+  let finalChanges = { ...base,config, skills: { ...base.skills, add_groups: [{ ...base.skills.add_groups[0], gems: preservedGems ?? [gemSpec(g), ...sup.chosen.map(n => gemSpec([...gems.values()].find(x => x.name === n && x.is_support)))] }] } };
   if (budget.left() <= 0) return { id, status: 'not_evaluated', reason: 'calculation budget exhausted after the support probe' };
   let final = runPob({ input: fs.readFileSync(file), scenario: 'sustained', changes: finalChanges });
   budget.take(1);

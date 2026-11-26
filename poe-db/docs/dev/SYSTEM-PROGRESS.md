@@ -1,5 +1,7 @@
 # Прогресс SYSTEM-ROADMAP
 
+Передача мастера 26.11.2026: пакеты25/26 live и закоммичены a3773f7/3e718cf. Совместная целевая проверка20/20 pass (search-fix-oracles, search-delivery, feasibility-budget), evidence research/lab/ui/checks/master-handoff-20261126.txt; полный suite/benchmark не запускался. Подготовительные staging каталоги перенесены в локальный backups/integration-20261126, повторно не применять. Актуальная точка старта и ближайший пакет S8 — NEXT-SESSION.md. Сохранены данные, абляции, аудиты и доказательства; обучение завершено rejected, старая модель активна, freeze снят.
+
 Обновлено 26.11.2026, после пакета 26 (последний коммит пакетов см. `git log`). План этапов — [SYSTEM-ROADMAP.md](SYSTEM-ROADMAP.md); точка входа и следующий план — [NEXT-SESSION.md](NEXT-SESSION.md). Полный журнал пакетов 1–19 с числами и доказательствами — [archive/SYSTEM-PROGRESS-journal-20261125.md](archive/SYSTEM-PROGRESS-journal-20261125.md); отчёты параллельных сессий — [progress/](progress/).
 
 Субъективные проценты готовности не используются. Числа PoB — условный расчёт, не игровой тест; цены в демонстрациях — SYNTHETIC.
@@ -52,6 +54,6 @@
 
 После каждого крупного пакета добавлять сюда строку в «Пакеты» и обновлять таблицу; подробности (числа, артефакты, проверки) писать в журнал пакета в archive или в отчёт progress/. Старые результаты не выдавать за актуальные.
 
-25. Feasibility/budget: live-интеграция F1–F9, identity/evidence v2, физические sockets и structural fail/unknown, единый gate direct/local/generate/job, copies/swaps и craft recovery. 43 уникальные целевые проверки прошли в отдельных прогонах; финальные новые unit/PoB tests 11/11, syntax 23/23. Два коротких PoB fixtures подтверждают ModRange и positive/negative delivery parity; цены SYNTHETIC. Детали, ограничения и shared contracts/SHA — `progress/audit-feasibility-budget-20261126.md`. Старый staged search patch не применён; сводить поверх этого пакета.
+25. Feasibility/budget: live-интеграция F1–F9, identity/evidence v2, физические sockets и structural fail/unknown, единый gate direct/local/generate/job, copies/swaps и craft recovery. 43 уникальные целевые проверки прошли в отдельных прогонах; финальные новые unit/PoB tests 11/11, syntax 23/23. Два коротких PoB fixtures подтверждают ModRange и positive/negative delivery parity; цены SYNTHETIC. Детали, ограничения и shared contracts/SHA — `progress/audit-feasibility-budget-20261126.md`. Search-пакет26 уже сведён поверх этого пакета; staging superseded.
 
 26. Search integration поверх a3773f7: F1 skills merger, F2 pre-evaluate dedup, F3 bounded stress alternatives; point transfers/refill, resource quotas и physical-socket preservation. 34 уникальные целевые проверки (27 + 6 local + 1 search-delivery), smoke automatic local и joint search с exact replay. Без benchmark/обучения; SYNTHETIC цены.

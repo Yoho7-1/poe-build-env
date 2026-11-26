@@ -138,3 +138,10 @@ test('bounded curse alternatives preserve main and item-granted actions', async 
  build.groups[2].source='Item';assert.deepEqual(curseRepairVariants(build,gems,1),[]);
  delete build.groups[2].source;build.main_socket_group=2;assert.deepEqual(curseRepairVariants(build,gems,1),[]);
 });
+
+test('explosion display retains known zero and marks absent metadata unknown', async () => {
+ const {explosionText}=await import('../scripts/design-metrics.mjs');
+ assert.equal(explosionText({chance:0,pct_life:10,type:'Physical'}),'unknown 0% x 10% life Physical');
+ assert.equal(explosionText({source:'Devastator',chance:.15,pct_life:10,type:'Physical'}),'Devastator 15% x 10% life Physical');
+ assert.equal(explosionText({}),'unknown unknown x unknown life unknown');
+});

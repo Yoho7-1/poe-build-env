@@ -2,6 +2,7 @@ import * as B from './design-blueprint.mjs';
 import {metrics as coreMetrics,resourceModel} from './analysis-core.mjs';
 import {damageOf} from './analysis-encounter.mjs';
 const round=(v,d=0)=>v==null||!Number.isFinite(v)?null:Math.round(v*10**d)/10**d;
+export const explosionText = e => `${e.source || 'unknown'} ${Number.isFinite(e.chance) ? Math.round(e.chance * 100) + '%' : 'unknown'} x ${Number.isFinite(e.pct_life) ? e.pct_life + '%' : 'unknown'} life ${e.type || 'unknown'}`;
 function bestDps(r){return r&&!r.error?damageOf(r.output??{},null,r.minion_output).best_dps??0:0;}
 import {kitUnparsed,splitUnparsed} from './design-state.mjs';
 export {kitUnparsed,splitUnparsed};

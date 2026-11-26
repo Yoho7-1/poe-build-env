@@ -781,11 +781,14 @@ export function groupRoles(groups, gems) {
 // reported as such instead of letting the job die half-way with "budget exhausted".
 export const SCREEN_SHARE = 0.35;                       // F5: screening share of the architecture budget
 export const SCRATCH_TAIL_CALCS = 5;
-export const SEED_TAIL_CALCS = 4;                        // final run + boss and rare encounters + headroom
-export const SEED_MIN_CALCS = 1 + SEED_TAIL_CALCS + 4;   // config run + tail + bare group and three support probes
+export const SEED_TAIL_CALCS = 4;                        // after supports: final run, group rewrite, tree trim, a repair
+export const SEED_FINISH_CALCS = 4;                      // finishPrototype: saved run, export replay, boss + rare
+export const SEED_MIN_CALCS = 1 + SEED_TAIL_CALCS + SEED_FINISH_CALCS + 2; // config run + repairs tail + finish + two support probes
 export const JOB_MIN_CALCS = { scratch: 0, seed: SEED_MIN_CALCS };
 function evaluateSeeded({ dir, row, request, gems, budget, concurrency, links, seed }) {
-  const tailBudget=budget; budget=budget.sub(Math.max(0,budget.left()-3));
+  // Finish (saved run, export replay, boss + rare encounters) keeps SEED_FINISH_CALCS: s1b, the group rewrite took the
+  // former 3 and a passed seed (boss DPS 288k in s1) lost its encounter metrics.
+  const tailBudget=budget; budget=budget.sub(Math.max(0,budget.left()-SEED_FINISH_CALCS));
   const id = `${row.id}--seed`;
   const file = seed.xml;
   const build = readBuild(file);
@@ -827,16 +830,18 @@ function evaluateSeeded({ dir, row, request, gems, budget, concurrency, links, s
     .filter(x => x.gems.length);
   // Groups that do not fit the slot item's physical sockets: hand-added level 1 / quality 0 gems go first, then whole
   // author groups of that slot, last first (S1: guardian/hiero seeds "too many gems in your Helmet/Weapon 2 slot"). The
-  // new main group counts toward its slot but is never cut. All non-item groups are rewritten so the XML holds exactly
-  // these groups (disabled gems inside enabled author groups still took sockets); author group flags are not carried.
+  // new main group counts toward its slot but is never cut. Only when something was dropped or packed are all non-item
+  // groups rewritten (author group flags are not carried; s1b: an unconditional rewrite cut an occultist seed's boss DPS
+  // 951k -> 330k with no gem removed).
   const socketsOf = slot => { const p = parsePhysicalSockets(build.slots?.get(slot)); return p.status === 'pass' ? p.links.flat().length : null; };
   const trim = trimHandAddedGems([finalChanges.skills.add_groups[0], ...keptAll], socketsOf, { dropGroups: true });
   const kept = trim.groups.slice(1);
   let groups = packAuraGroups(trim.groups, gems);
-  if (budget.left() > 0) {
+  const rewrite = trim.dropped.length > 0 || (trim.dropped_groups?.length ?? 0) > 0 || groups.length < trim.groups.length;
+  if (rewrite && budget.left() > 0) {
     finalChanges = { ...finalChanges, skills: { remove_groups: build.groups.filter(x => !x.source).map(x => x.index), add_groups: groups } };
     final = runPob({ input: fs.readFileSync(file), scenario: 'sustained', changes: finalChanges }); budget.take(1);
-  } else groups = [finalChanges.skills.add_groups[0], ...keptAll];
+  } else { groups = trim.groups; if (rewrite) groups = [finalChanges.skills.add_groups[0], ...keptAll]; }
   // Seed repairs, one PoB run each from the job's share. Tree: the author's tree can exceed the points of the request
   // level; leaf nodes are trimmed (design-seed trimTreeLeaves; socketed jewel sockets are kept).
   const seedRepairs = [...(trim.dropped.length ? [{ code: 'seed_hand_added_gems', dropped: trim.dropped }] : []), ...(trim.dropped_groups?.length ? [{ code: 'seed_socket_overflow_groups', dropped: trim.dropped_groups }] : [])];

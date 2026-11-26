@@ -37,12 +37,9 @@ export function parsePhysicalSockets(text){
  if(!/^[RGBWAD](?:[- ][RGBWAD])*$/.test(raw))return {status:'fail',reason:'invalid_socket_layout',links:[]};
  return {status:'pass',links:raw.split(' ').map(l=>l.split('-'))};
 }
-function fits(gems,sockets){
- if(gems.length>sockets.length)return false;
- const available=[...sockets];
- for(const colour of gems.filter(c=>c!=='W')){let i=available.indexOf(colour);if(i<0)i=available.indexOf('W');if(i<0)return false;available.splice(i,1);}
- return gems.filter(c=>c==='W').length<=available.length;
-}
+// Since 3.29 socket colour does not restrict gems (any gem fits any socket; a matching R/G/B colour only adds +10%
+// quality, not modelled here): only the number of sockets in a linked component matters (docs/BUILDING.md).
+function fits(gems,sockets){return gems.length<=sockets.length;}
 // Bounded matching: <=6 physical sockets per item. A support and its active
 // gems must occupy the same linked component; separate declared groups use
 // separate components. A group without supports needs no links: its gems may

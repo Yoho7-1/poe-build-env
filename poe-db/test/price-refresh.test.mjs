@@ -61,7 +61,7 @@ test('categories and CLI routing are validated', async () => {
   assert.deepEqual(parseCategories('SkillGem,Currency'), ['Currency', 'SkillGem']);
   assert.throws(() => parseCategories('Rares'), /Unknown categories/);
   assert.throws(() => priceCommand(['get', 'x']), /status/);
-  assert.deepEqual([...priceOperations], ['status', 'refresh']);
+  assert.deepEqual([...priceOperations], ['status', 'refresh', 'ledger']);
   const db = seeded();
   try {
     const plan = await refreshPrices({ dryRun: true, categories: ['Currency'], db });

@@ -31,7 +31,7 @@ import { dbRoot, projectRoot, flags, readJson, atomicJson } from './workspace.mj
 import { runPob, newPob, inspectBuild, scenarios } from './pob.mjs';
 import { validatePrototype, specFromInspect } from './mechanic-validate.mjs';
 import { foundationReport, chooseNormGroup, sustainComponents, corpusNorms } from './corpus-norms.mjs';
-import { loadTree, rootsFor, distances, connectOne, allocationRoutes } from './tree-graph.mjs';
+import { loadTree, rootsFor, distances, connectOne, allocationRoutes, treeSpecFields } from './tree-graph.mjs';
 import { itemKit, KIT_TIER, ELDRITCH_SLOTS, ordinaryJewelTexts } from './design-kit.mjs';
 import {packAuraGroups,socketGroupIssues,physicalSocketPlans,socketedItemText} from './design-sockets.mjs';
 import {searchBuild,searchCommand} from './design-search.mjs';
@@ -698,7 +698,7 @@ function finishPrototype({ id, dir, file, final, finalChanges, request, row, bud
   // WP9 mechanic rules (curse for Profane Bloom, Blasphemy hex, curse limit, corpses...): fail = hard failure.
   let mechanics = null;
   try {
-    mechanics = validatePrototype(specFromInspect(inspectBuild(fs.readFileSync(xml)), final));
+    mechanics = validatePrototype({ ...specFromInspect(inspectBuild(fs.readFileSync(xml)), final), ...(treeSpecFields(fs.readFileSync(xml, 'utf8')) ?? {}) });
     for (const c of mechanics.checks.filter(c => c.status === 'fail')) failures.push({ code: `mechanic_${c.id}`, detail: c.evidence ?? "" });
   } catch (e) { mechanics = { error: e.message.slice(0, 300) }; }
   if(failures.length&&refinementFallback&&budget.left()>=3){
@@ -1032,7 +1032,7 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
             r.metrics=summarise(whole,boss,rare,gem,edited.groups);
             r.failures=B.hardFilters(r.metrics,request);
             if(!exported.valid)r.failures.push({code:'export_not_verified',detail:JSON.stringify(exported.differences)});
-            const mech=validatePrototype(specFromInspect(inspectBuild(fs.readFileSync(finalXml)),whole));
+            const mech=validatePrototype({...specFromInspect(inspectBuild(fs.readFileSync(finalXml)),whole),...(treeSpecFields(fs.readFileSync(finalXml,'utf8'))??{})});
             for(const check of mech.checks.filter(c=>c.status==='fail'))r.failures.push({code:'mechanic_'+check.id,detail:check.evidence??''});
             r.mechanics={valid:mech.valid,counts:mech.counts,flagged:mech.checks.filter(c=>['fail','warn'].includes(c.status))};
             r.status=r.failures.length?'rejected':'passed';r.xml=path.relative(projectRoot,finalXml);r.calculation_id=whole.calculation_id;

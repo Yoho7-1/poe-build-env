@@ -259,7 +259,8 @@ function pipelineFixture(root, { errors = false, heldout = false } = {}) {
     }
     if(args[0]==='analyze'){
       if(args.includes('--plan'))return {components:[{}]};
-      return { analysis:'ablation',contract:{input_sha256:'test-build'},truncated:0,baseline:{engine_warnings:[]},summary:{core:['Support X'],major:[]},rows:[{kind:'supports',label:'Support X',tier:errors?'error':'core',...(errors?{error:'engine failure'}:{}),offense_loss_pct:33,defense_loss_pct:0}] };
+      // Full provenance as required by the package 31 eligibility rules (identity, engine contract, scope, thresholds, baseline values).
+      return { analysis:'ablation',game:'poe1',patch:'3.30',scenario:'sustained',thresholds:{core:25,major:10,minor:2},contract:{input_sha256:card.identity.pob_sha256,calculation_contract_sha256:'test-contract',engine_commit:JSON.parse(fs.readFileSync(new URL('../environment.lock.json',import.meta.url))).versions.pob_commit,scenario:'sustained'},truncated:0,baseline:{engine_warnings:[],values:{dps:1}},summary:{core:['Support X'],major:[]},rows:[{kind:'supports',label:'Support X',tier:errors?'error':'core',...(errors?{error:'engine failure'}:{}),offense_loss_pct:33,defense_loss_pct:0}] };
     }
     if(args[0]==='corpus'&&args[1]==='learn'){
       const m=trainTierModel(loadAblationRows({directory:path.join(root,'research/lab/corpus/ablation')}));

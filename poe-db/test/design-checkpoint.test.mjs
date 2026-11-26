@@ -38,7 +38,8 @@ test('structured requirements reject unknown and insufficient metrics without in
   assert.equal(failures.find(x=>x.code==='mandatory_resistance_lightning').status,'fail');
   assert.equal(hardFilters({...m,boss_dps:100,mana_sustain:0,resists:{fire:75,cold:75,lightning:75}},request).length,0);
   assert.throws(()=>assertSupportedCriteria({...request,minimum_requirements:{unmodelled:10}}),/Unsupported/);
-  assert.throws(()=>assertSupportedCriteria({...request,league:'unverified'}),/availability/);
+  // Since package 25 a named league only constrains the quote market (delivery gate decides acquisition).
+  assert.doesNotThrow(()=>assertSupportedCriteria({...request,league:'unverified'}));
   assert.equal(hardFilters({...m,buttons:null},{buttons:{max:2}}).find(x=>x.code==='buttons_limit').status,'unknown');
   assert.equal(hardFilters({...m,buttons:3},{buttons:{max:2}}).find(x=>x.code==='buttons_limit').status,'fail');
   assert.equal(request.preferences,null);

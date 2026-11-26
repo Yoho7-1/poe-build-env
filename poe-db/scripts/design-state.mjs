@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto';
 import {inspectBuild,runPob,scenarios,decodeBuild} from './pob.mjs';
 import {validatePrototype,specFromInspect} from './mechanic-validate.mjs';
 import {metrics as coreMetrics} from './analysis-core.mjs';
-import {loadTree} from './tree-graph.mjs';
+import {loadTree,treeSpecFields} from './tree-graph.mjs';
 import {readBuild} from './analysis-candidates.mjs';
 // Unparsed lines that count against a kit; flask automation enchants are modelled by the slot's active flag.
 export const kitUnparsed=list=>(list??[]).filter(u=>!(/^Flask \d/.test(u.slot??'')&&/^Used when /.test(u.line??'')));
@@ -84,7 +84,8 @@ export function calculatedState({xml,run,scenario,parent=null,accepted=true}) {
   else if(itemUnknown.length||next.checks.items?.status==='unknown')next.checks.items={...next.checks.items,status:'unknown',structural:itemUnknown};
   failures.push(...feasibilityFailures(feasibility).map(f=>f.code));
  }catch(e){next.checks.sockets={status:'unknown',reason:'physical_validation_unavailable',detail:String(e.message).slice(0,180)};next.checks.items={...next.checks.items,status:next.checks.items?.status==='fail'?'fail':'unknown',reason:'structural_validation_unavailable'};}
- const mechanics=validatePrototype(specFromInspect(next.inspection,run));
+ let plain=null;try{plain=decodeBuild(xml).xml;}catch{}
+ const mechanics=validatePrototype({...specFromInspect(next.inspection,run),...(plain?treeSpecFields(plain)??{}:{})});
  failures.push(...mechanics.checks.filter(x=>x.status==='fail').map(x=>'mechanic_'+x.id));
  const validation={valid:accepted&&failures.length===0,failures,mechanics,feasibility:feasibility??null,engine_warnings:warnings??null,
   unparsed_item_modifiers:run.unparsed_item_modifiers??null,unparsed_custom_mods:run.unparsed_custom_mods??null,applied_supports:run.applied_supports??null};
@@ -100,10 +101,12 @@ export function calculatedState({xml,run,scenario,parent=null,accepted=true}) {
 
 export function replayDifferences(expected,actual){
  const differences=[];
+ // The replay may request the full PoB output (a superset); only metrics the expected run claimed are compared.
+ // A claimed metric missing or different in the replay is a difference.
  for(const field of ['output','minion_output']){
   const a=expected[field]??{},b=actual[field]??{};
-  for(const key of new Set([...Object.keys(a),...Object.keys(b)])){
-   if(typeof a[key]!=='number'&&typeof b[key]!=='number')continue;
+  for(const key of Object.keys(a)){
+   if(typeof a[key]!=='number')continue;
    if(!Number.isFinite(a[key])||!Number.isFinite(b[key])||Math.abs(a[key]-b[key])>Math.max(1e-6,Math.abs(a[key])*1e-8))differences.push(field+'.'+key);
   }
  }

@@ -17,6 +17,7 @@ import { calculationControl, withCalculationControl } from './calculation-contro
 import { calculatedState, verifyStateExport } from './design-state.mjs';
 import { validatePrototype, specFromInspect } from './mechanic-validate.mjs';
 import { inspectBuild } from './pob.mjs';
+import { treeSpecFields } from './tree-graph.mjs';
 import { readBuild } from './analysis-candidates.mjs';
 import { loadGems } from './design-generate.mjs';
 import { defaultConcurrency } from './analysis-engine.mjs';
@@ -208,7 +209,7 @@ export function robustnessReport({ xml, request, out = null, budgetCalcs = 40, m
     const actives = new Map([...g.values()].filter(y => !y.is_support).map(y => [y.name, y]));
     const main = build.groups[build.main_socket_group - 1]?.gems.find(x => x.enabled && actives.has(x.name)) ?? null;
     gem = main ? actives.get(main.name) : null;
-    try { mechanics = validatePrototype(specFromInspect(inspectBuild(fs.readFileSync(file)), final)); mechanics = { valid: mechanics.valid, counts: mechanics.counts, flagged: mechanics.checks.filter(c => ['fail', 'warn'].includes(c.status)) }; }
+    try { mechanics = validatePrototype({ ...specFromInspect(inspectBuild(fs.readFileSync(file)), final), ...(treeSpecFields(fs.readFileSync(file, 'utf8')) ?? {}) }); mechanics = { valid: mechanics.valid, counts: mechanics.counts, flagged: mechanics.checks.filter(c => ['fail', 'warn'].includes(c.status)) }; }
     catch (e) { mechanics = { error: String(e.message ?? e).slice(0, 300) }; }
     report.baseline = { calculation_id: final.calculation_id ?? null, engine:final.engine??null, contract:final.calculation_contract_sha256??null, scenario:final.scenario??null, config:final.config??null, main_skill: main?.name ?? null, main_gem_known: !!gem, export: export_, mechanics,
       engine_warnings: final.engine_warnings ?? [], unparsed_item_modifiers: final.unparsed_item_modifiers ?? [], unparsed_custom_mods: final.unparsed_custom_mods ?? [],

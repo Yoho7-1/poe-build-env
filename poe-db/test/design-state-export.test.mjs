@@ -43,7 +43,8 @@ test('shared state mutation replays exact exported XML and rejects metric or byt
   assert.equal(replay.matches,true);
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir,'replay.xml.state.json'))).checks.export.status,'pass');
   const search=searchBuild({file:target,out:path.join(dir,'search'),budgetCalcs:6,rounds:1,width:1,cards:[]});
-  assert.equal(search.budget.used,6);
+  // A skill-less level-1 seed generates no moves; the search must stay within the limit, not exhaust it.
+  assert.ok(search.budget.used>0&&search.budget.used<=6,String(search.budget.used));
   assert.equal(search.export_verification.differences.length,0);
   const saved=JSON.parse(fs.readFileSync(path.join(dir,'search/result-state.json')));
   assert.equal(saved.key,search.export_verification.key);

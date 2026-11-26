@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {workflow,prototypeHandoff,robustnessMatches} from '../scripts/design-workflow.mjs';
 import {REQUIRED_DELIVERY_CHECKS} from '../scripts/build-feasibility.mjs';
 test('workflow records failed stages without reading missing report',()=>{const out=fs.mkdtempSync(path.join(os.tmpdir(),'poe-flow-'));try{const r=workflow({request:{},out,run:()=>{throw Object.assign(Error('initialization failed'),{code:3221225794});}});assert.equal(r.status,'failed');assert.equal(r.stages[0].error.code,3221225794);assert.equal(r.prototype,null);}finally{fs.rmSync(out,{recursive:true,force:true});}});
@@ -20,7 +21,7 @@ test('robustness identity rejects edited XML, scenario and engine even with pass
 test('workflow refines several verified architectures with bounded equal shares',()=>{
  const out=fs.mkdtempSync(path.join(os.tmpdir(),'poe-architectures-'));
  try{
-  const xml=path.resolve('poe-db/fixtures/fireball-control.xml');
+  const xml=fileURLToPath(new URL('../fixtures/fireball-control.xml',import.meta.url));
   const state=path.join(out,'state.json');
   fs.writeFileSync(state,JSON.stringify({xml:fs.readFileSync(xml,'utf8'),key:'bound',validation:{valid:true},checks:Object.fromEntries(REQUIRED_DELIVERY_CHECKS.map(k=>[k,{status:k==='items'?'unknown':'pass'}]))}));
   const rows=['Fireball','Freezing Pulse','Arc'].map((skill,i)=>({id:'architecture-'+i,skill,xml,state_file:state,state_key:'bound',export_valid:true,metrics:{boss_dps:100-i},failures:[]}));

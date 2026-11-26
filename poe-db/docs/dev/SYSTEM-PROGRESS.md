@@ -1,12 +1,10 @@
 # Прогресс SYSTEM-ROADMAP
 
-Передача мастера 26.11.2026: пакеты25/26 live и закоммичены a3773f7/3e718cf. Совместная целевая проверка20/20 pass (search-fix-oracles, search-delivery, feasibility-budget), evidence research/lab/ui/checks/master-handoff-20261126.txt; полный suite/benchmark не запускался. Подготовительные staging каталоги перенесены в локальный backups/integration-20261126, повторно не применять. Актуальная точка старта и ближайший пакет S8 — NEXT-SESSION.md. Сохранены данные, абляции, аудиты и доказательства; обучение завершено rejected, старая модель активна, freeze снят.
-
-Обновлено 26.11.2026, после пакета 26 (последний коммит пакетов см. `git log`). План этапов — [SYSTEM-ROADMAP.md](SYSTEM-ROADMAP.md); точка входа и следующий план — [NEXT-SESSION.md](NEXT-SESSION.md). Полный журнал пакетов 1–19 с числами и доказательствами — [archive/SYSTEM-PROGRESS-journal-20261125.md](archive/SYSTEM-PROGRESS-journal-20261125.md); отчёты параллельных сессий — [progress/](progress/).
+Действующий план — [SYSTEM-ROADMAP.md](SYSTEM-ROADMAP.md) (этапы E0–E7, с 26.11.2026); точка старта — [NEXT-SESSION.md](NEXT-SESSION.md). Таблица S0–S8 и пакеты 1–35 ниже — история прежнего плана ([archive/SYSTEM-ROADMAP-20261126.md](archive/SYSTEM-ROADMAP-20261126.md)); новые записи — в конце файла. Полный журнал пакетов 1–19 — [archive/SYSTEM-PROGRESS-journal-20261125.md](archive/SYSTEM-PROGRESS-journal-20261125.md); отчёты сессий — [progress/](progress/).
 
 Субъективные проценты готовности не используются. Числа PoB — условный расчёт, не игровой тест; цены в демонстрациях — SYNTHETIC.
 
-## Этапы
+## Этапы прежнего плана (история)
 
 | Этап | Статус | Что есть / чего нет |
 |---|---|---|

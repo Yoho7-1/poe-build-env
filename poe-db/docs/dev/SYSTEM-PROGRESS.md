@@ -126,3 +126,5 @@ P1/P2/P6 advanced but partial: only one real scratch architecture/refinement, no
 # Resource contract checkpoint — 26.11.2026
 
 H-019: восемь локальных native XML, 16 пересчётов imported/sustained; доказаны double-count on-hit и ложная EB affordability (117 > 13 Mana, но payable pool 356). Пользователь отозвал универсальный 2/с; default continuous PoB. Исправлены shared recovery/extractor/callers, отдельные payment/depletion diagnostics; подробности `progress/resource-contract-audit.md`. Matched lineage/provider normalization/seed repair/scoreboard остаются открыты; предшествующие dirty hunks mechanics audit не приняты.
+
+- 26.11.2026: H-020 matched resource checkpoint: 4 hashed source→seed pairs, conservative external-provider intervention, finals null when scratch selected; Cyclone mana-leech deletion by level trim fixed, bounded repair +105.317 Mana/s at 118/118 points. 492/492 tests, 44.8 s. Details: progress/matched-resource-audit.md. E2/provider uptime and S3 remain partial.

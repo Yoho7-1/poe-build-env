@@ -6,7 +6,7 @@
 
 Ветка wp2-wp9-corpus-generator, коммиты законченных пакетов разрешены, push/PR нет. Учебный UI в режиме «только загрузка».
 
-**Проверить первым делом:** сессия «Все пункты аудита механик (A–D)» могла ещё работать или оставить незакоммиченные правки в `poe-db/scripts` — `git status`, `git log`, статусы в progress/mechanics-audit-plan.md. Не править её файлы, пока она не закончила; табло не запускать, пока её код в работе.
+**Историческая проверка (закрыта b54fe8c):** сессия «Все пункты аудита механик (A–D)» могла ещё работать или оставить незакоммиченные правки в `poe-db/scripts` — `git status`, `git log`, статусы в progress/mechanics-audit-plan.md. Не править её файлы, пока она не закончила; табло не запускать, пока её код в работе.
 
 ## Правила (действующие)
 
@@ -35,7 +35,7 @@
 
 Ресурсный checkpoint: `progress/resource-contract-audit.md`, H-019. Пользователь отозвал универсальный предел 2/с: default теперь continuous PoB. Исправлены double-count on-hit и ложная affordability EB (payable pool). Восемь локальных XML × imported/sustained; это ещё не matched author→seed→final аудит. Предшествующие 11 dirty файлов аудита механик не включать в чужой коммит; принять аудит перед scoreboard. Полный объединённый пакет (нормализация providers/action contract, bounded seed repair, frozen scoreboard, затем S3) остаётся незавершённым.
 
-1. Дождаться/проверить сессию аудита механик: коммиты, тесты, статусы в mechanics-audit-plan.md; затем табло с прогнозом.
+1. Audit checkpoint интегрирован b54fe8c; A–D целиком не завершён. Matched checkpoint H-020: progress/matched-resource-audit.md; четыре source→seed пары, несовпадающие scratch finals не присоединены. Cyclone trim удалял Mana Leech; bounded repair подтверждён. Новый прогноз: progress/s1f-scoreboard-prediction.md.
 2. **Ремонт маны seed последним шагом** (supports не трогать): у seed сейчас ремонта маны нет. Средства в порядке пользователя — leech, снижение стоимости, Eldritch Battery, регенерация; корпусный ремонт scratch для seed не подходит (перестраивает предметы/дерево автора). Цель — вернуть occultist (seed 951k, мана −57.3/с) и seed guardian (288k, `cannot_pay_cost` 32 < 45).
 3. hiero (мана −13/с, mandatory max hit ≥ 5000) и champion (мана, Int для Anger) — тот же ремонт маны последним шагом; аура по атрибутам класса вперёд (F8 п. 2).
 4. Почему белые гнёзда не изменили DPS scratch-задач (ожидалось −5–15%): проверить, доходит ли `W` до XML (`physicalSocketPlans` → `socketedItemText`) и применяет ли PoB 2.68.1 бонус качества за цвет.

@@ -138,6 +138,11 @@ export function asciiLabel(label) {
 // passives, notables, masteries, jewel sockets, keystones. Ascendancy nodes and keep are never removed; the last notable
 // of a group with an allocated mastery stays. Pure; returns the removed nodes in removal order (may be short of excess).
 const TRIM_RANK = { normal: 0, notable: 1, mastery: 2, jewel_socket: 3, keystone: 4 };
+// Removing an author's recovery source while adapting level is not a neutral
+// point trim. Keep explicit mana recovery/cost nodes; an insufficient removable
+// pool remains a short trim, to be rejected by the existing point-budget gate.
+export const preservesManaPlan = n => (n.stats ?? []).some(s =>
+  /Leeched as Mana|Mana gained (?:for each|on)|Regenerate .*Mana|increased Mana Regeneration|reduced Mana Cost|less Mana Cost/i.test(s));
 export function trimTreeLeaves(t, allocated, excess, { start = null, keep = new Set() } = {}) {
   const live = new Set([...allocated].map(Number)), removed = [];
   const at = id => t.nodes.get(id);
@@ -147,7 +152,7 @@ export function trimTreeLeaves(t, allocated, excess, { start = null, keep = new 
     let best = null;
     for (const id of live) {
       const n = at(id);
-      if (!n || n.ascendancy || keep.has(id) || !(n.type in TRIM_RANK)) continue;
+      if (!n || n.ascendancy || keep.has(id) || preservesManaPlan(n) || !(n.type in TRIM_RANK)) continue;
       if (n.type !== 'mastery') {
         const deg = [...n.links].filter(o => o === start || (live.has(o) && at(o) && !at(o).ascendancy && at(o).type !== 'mastery')).length;
         if (deg > 1 || (n.type === 'notable' && lastMasteryNotable(n))) continue;

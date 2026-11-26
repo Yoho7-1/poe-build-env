@@ -442,7 +442,7 @@ function blueprintOf({ row, request, proto, sup, util, finalGroups, m }) {
 const unmetGemNames = r => [...new Set((r?.engine_warnings ?? []).map(w => /do not meet the (?:Strength|Dexterity|Intelligence) requirement of (.+?)\.?$/i.exec(w)?.[1]?.trim()).filter(Boolean))];
 const unmetAttrs = r => [...new Set((r?.engine_warnings ?? []).map(w => /do not meet the (Strength|Dexterity|Intelligence) requirement/i.exec(w)?.[1]).filter(Boolean))].map(a => a.slice(0, 3).toLowerCase());
 const sustainOf = r => coreMetrics.mana_sustain.read(r?.output ?? {});
-const cannotPay = r => { const o = r?.output ?? {}; return o.ManaUnreserved != null && o.ManaCost != null && o.ManaUnreserved < o.ManaCost; };
+const cannotPay = r => { const o = r?.output ?? {}, pool = o.ManaCostPayablePool ?? o.ManaUnreserved; return pool != null && o.ManaCost != null && pool < o.ManaCost; };
 function repairPrototype({ file, row, request, t, gems, budget, concurrency, state, cards = null, ctx = null, manaBudget = null }) {
   let { final, finalChanges, proto, sup, util } = state;
   const steps = [];
@@ -594,7 +594,7 @@ function evaluateArchitecture({ dir, row, request, t, gems, budget, concurrency,
     final = runPob({ input: fs.readFileSync(file), scenario: 'sustained', changes: finalChanges });
     budget.take(1);
     const o = final.output ?? {};
-    if (!(o.ManaUnreserved != null && o.ManaCost != null && o.ManaUnreserved < o.ManaCost) && !((o.LifeUnreserved ?? 1) <= 0)) break;
+    if (!cannotPay(final) && !((o.LifeUnreserved ?? 1) <= 0)) break;
     dropped.push(def && util.defence ? util.defence.name : util.offence?.name);
   }
   if (!final) return { id: row.id, status: 'not_evaluated', reason: 'calculation budget exhausted' };
@@ -859,7 +859,7 @@ function evaluateSeeded({ dir, row, request, gems, budget, concurrency, links, s
   }
   // Reservation: the author's auras were sized for the author's mana; while unreserved mana does not cover the new main
   // skill's cost, drop reserving utility groups (last first, never the main group).
-  const manaShort = r => Number.isFinite(r.output?.ManaUnreserved) && Number.isFinite(r.output?.ManaCost) && r.output.ManaUnreserved < Math.max(0, r.output.ManaCost);
+  const manaShort = cannotPay;
   const dropped = [];
   for (const g of reservingGroups(groups, gems).map(i => groups[i])) {
     if (!manaShort(final) || budget.left() <= 0) break;

@@ -28,11 +28,11 @@ export function effectiveDps(o) {
 // (regeneration, leech, on-hit; leech and on-hit are PoB single-target rates of the main skill) minus the cost per second of
 // the main skill. Costs already include PoB cost reductions/efficiency.
 // Use rate: PoB prices continuous use at the maximum rate (cast/attack speed, trap/mine throwing, totem placement spam).
-// Players typically use a skill about 1-2 times per second (user statement 26.11.2026, explicitly approximate), so the
-// decision basis is min(PoB use rate, assumed rate; default 2/s, the cautious end); the continuous PoB value stays as net_continuous.
+// Default is the PoB continuous scenario. A caller may explicitly explore a lower action rate;
+// that assumption is not evidence for channel ticks, triggers, or upkeep of persistent entities.
 // Recoup (needs damage taken) and on-kill (needs kills) are listed as uncounted, never added. Several enemies hit in maps raise
 // leech/on-hit up to the leech cap (leech_cap_per_s): not modelled.
-export const DEFAULT_USE_RATE = 2;
+export const DEFAULT_USE_RATE = Infinity;
 export function pobUseRate(o) {
   const v = [num(o.TotemPlacementSpeed), num(o.TrapThrowingSpeed), num(o.MineLayingSpeed)].find(x => x > 0);
   if (v) return v;
@@ -41,18 +41,25 @@ export function pobUseRate(o) {
 }
 export function resourceModel(o, { useRate = DEFAULT_USE_RATE } = {}) {
   if (!o) return null;
-  const pob = pobUseRate(o), continuous = useRate === 'continuous' || useRate == null;
+  const pob = pobUseRate(o), continuous = useRate === 'continuous' || useRate == null || useRate === Infinity;
   const scale = continuous || !(pob > 0) ? 1 : Math.min(1, useRate / pob);
-  const one = (cost, regen, leech, onHit, cap, recoup, onKill) => {
-    const c = num(cost), r = num(regen) ?? 0, l = num(leech) ?? 0, h = num(onHit) ?? 0, rec = r + l + h;
+  const one = (cost, regen, leech, onHit, cap, recoup, onKill, eventCost, pool) => {
+    // Pinned CalcOffence.lua: *LeechGainRate already includes *OnHitRate.
+    // A missing aggregate permits the separate on-hit field; an explicit zero is authoritative.
+    const c = num(cost), r = num(regen) ?? 0, h = num(onHit) ?? 0;
+    const gain = num(leech) ?? h, l = Math.max(0, gain - h), rec = r + gain;
+    const payment = num(eventCost), available = num(pool), net = c == null ? null : rec - c * scale;
     return { cost_per_s: c == null ? null : c * scale, cost_per_s_continuous: c, recovery: { regen: r, leech: l, on_hit: h },
+      payment: { event_cost: payment, available_pool: available, affordable: payment == null || available == null ? null : available >= payment },
+      // Fluid estimate only: assumes immediate steady recovery, ignores discrete timing and recovery ramp.
+      depletion_seconds_approx: available != null && net < 0 ? available / -net : null,
       net: c == null ? null : rec - c * scale, net_continuous: c == null ? null : rec - c,
       leech_cap_per_s: num(cap), uncounted: [...((num(recoup) ?? 0) > 0 ? ['recoup'] : []), ...((num(onKill) ?? 0) > 0 ? ['on_kill'] : [])] };
   };
   return { basis: 'single_target', use_rate: { assumed: continuous ? 'continuous' : useRate, pob: pob ?? null, scale, source: continuous ? 'pob_continuous' : 'assumed_typical_use_rate' },
-    mana: one(o.ManaPerSecondCost, num(o.ManaRegenRecovery) ?? num(o.ManaRegen), o.ManaLeechGainRate, o.ManaOnHitRate, o.MaxManaLeechRate, o.ManaRecoup, o.ManaOnKill),
-    life: one(o.LifePerSecondCost, o.LifeRegenRecovery, o.LifeLeechGainRate, o.LifeOnHitRate, o.MaxLifeLeechRate, o.LifeRecoup, o.LifeOnKill),
-    es: one(o.ESPerSecondCost, o.EnergyShieldRegenRecovery, o.EnergyShieldLeechGainRate, o.EnergyShieldOnHitRate, o.MaxEnergyShieldLeechRate, o.EnergyShieldRecoup, o.EnergyShieldOnKill) };
+    mana: one(o.ManaPerSecondCost, num(o.ManaRegenRecovery) ?? num(o.ManaRegen), o.ManaLeechGainRate, o.ManaOnHitRate, o.MaxManaLeechRate, o.ManaRecoup, o.ManaOnKill, o.ManaCost, num(o.ManaCostPayablePool) ?? o.ManaUnreserved),
+    life: one(o.LifePerSecondCost, o.LifeRegenRecovery, o.LifeLeechGainRate, o.LifeOnHitRate, o.MaxLifeLeechRate, o.LifeRecoup, o.LifeOnKill, o.LifeCost, o.LifeUnreserved),
+    es: one(o.ESPerSecondCost, o.EnergyShieldRegenRecovery, o.EnergyShieldLeechGainRate, o.EnergyShieldOnHitRate, o.MaxEnergyShieldLeechRate, o.EnergyShieldRecoup, o.EnergyShieldOnKill, o.ESCost, o.EnergyShield) };
 }
 
 export const metrics = {
@@ -62,7 +69,7 @@ export const metrics = {
   maxhit: { label: 'Smallest typed maximum hit taken', read: o => { const v = maxHitStats.map(k => num(o[k])).filter(v => v != null); return v.length === maxHitStats.length ? Math.min(...v) : null; } },
   life: { label: 'Maximum life', read: o => num(o.Life) },
   es: { label: 'Maximum energy shield', read: o => num(o.EnergyShield) },
-  mana_sustain: { label: 'Mana recovery (regen + leech + on hit, single target) minus mana cost per second at min(PoB use rate, 2/s); positive = sustained', read: o => {
+  mana_sustain: { label: 'Mana recovery minus selected main skill continuous PoB cost, single target; conditional on configured uptime', read: o => {
     if (num(o.ManaRegenRecovery) == null && num(o.ManaRegen) == null) return null;
     return resourceModel(o).mana.net; } },
   life_cost_sustain: { label: 'Life recovery (regen + leech + on hit, single target) minus life cost of skills per second; null without a life cost', read: o => {
@@ -107,7 +114,7 @@ export function assertOneContract(baseline, results) {
 
 export function analysisKey({ contract, kind, change }) {
   if (!contract?.calculation_contract_sha256 || !contract?.input_sha256) throw new Error('Analysis key requires baseline input and calculation contract');
-  return sha256(canonicalJson({ v: 2, kind, contract, change }));
+  return sha256(canonicalJson({ v: 3, kind, contract, change }));
 }
 
 export class AnalysisCache {

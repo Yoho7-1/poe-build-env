@@ -33,6 +33,8 @@
 
 ## Следующее
 
+Ресурсный checkpoint: `progress/resource-contract-audit.md`, H-019. Пользователь отозвал универсальный предел 2/с: default теперь continuous PoB. Исправлены double-count on-hit и ложная affordability EB (payable pool). Восемь локальных XML × imported/sustained; это ещё не matched author→seed→final аудит. Предшествующие 11 dirty файлов аудита механик не включать в чужой коммит; принять аудит перед scoreboard. Полный объединённый пакет (нормализация providers/action contract, bounded seed repair, frozen scoreboard, затем S3) остаётся незавершённым.
+
 1. Дождаться/проверить сессию аудита механик: коммиты, тесты, статусы в mechanics-audit-plan.md; затем табло с прогнозом.
 2. **Ремонт маны seed последним шагом** (supports не трогать): у seed сейчас ремонта маны нет. Средства в порядке пользователя — leech, снижение стоимости, Eldritch Battery, регенерация; корпусный ремонт scratch для seed не подходит (перестраивает предметы/дерево автора). Цель — вернуть occultist (seed 951k, мана −57.3/с) и seed guardian (288k, `cannot_pay_cost` 32 < 45).
 3. hiero (мана −13/с, mandatory max hit ≥ 5000) и champion (мана, Int для Anger) — тот же ремонт маны последним шагом; аура по атрибутам класса вперёд (F8 п. 2).

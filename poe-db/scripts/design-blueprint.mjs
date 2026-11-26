@@ -374,10 +374,11 @@ export function hardFilters(m, request) {
   if (!(m.dps > 0)) fail.push({ code: 'no_damage', detail: 'PoB reports no damage for the main skill (missing config, weapon, corpses or unsupported skill)' });
   if (m.unmet_requirements?.length) fail.push({ code: 'requirements_unmet', detail: m.unmet_requirements.join('; ') });
   if (m.skill_disabled) fail.push({ code: 'skill_disabled', detail: m.skill_disabled });
-  if (m.mana_unreserved != null && m.mana_cost != null && m.mana_unreserved < m.mana_cost) fail.push({ code: 'cannot_pay_cost', detail: `unreserved mana ${m.mana_unreserved} < cost ${m.mana_cost}` });
+  const payablePool = m.mana_payable_pool ?? m.mana_unreserved;
+  if (payablePool != null && m.mana_cost != null && payablePool < m.mana_cost) fail.push({ code: 'cannot_pay_cost', detail: `payable pool ${payablePool} < cost ${m.mana_cost}` });
   // The delivery state check (design-state resources) rejects negative modelled mana sustain; the search uses the same
   // rule so it does not optimise candidates that delivery will discard. no_mana_flask only sharpens the message.
-  if (m.mana_sustain != null && m.mana_sustain < 0) fail.push({ code: 'mana_not_sustained', detail: `mana per second ${m.mana_sustain} at the assumed use rate${request.constraints?.no_mana_flask ? ' without flasks (profile dislikes flask pressing)' : ''}` });
+  if (m.mana_sustain != null && m.mana_sustain < 0) fail.push({ code: 'mana_not_sustained', detail: `mana per second ${m.mana_sustain} in the continuous PoB scenario${request.constraints?.no_mana_flask ? ' without flasks (profile dislikes flask pressing)' : ''}` });
   if (m.life_unreserved != null && m.life_unreserved <= 0) fail.push({ code: 'life_reserved_out', detail: 'no unreserved life' });
   // Skills paid with life (Blood Magic-type costs) must be covered by life recovery at the assumed use rate.
   if (m.life_cost_sustain != null && m.life_cost_sustain < 0) fail.push({ code: 'life_cost_not_sustained', detail: `life recovery minus life cost ${m.life_cost_sustain}/s at the assumed use rate` });

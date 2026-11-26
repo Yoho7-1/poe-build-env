@@ -20,7 +20,7 @@ export function summarise(final, boss, rare, gem, groups, { authorItems = false 
     max_hit: rare?.defence?.max_hit ?? null, ehp: round(o.TotalEHP), hits_to_die_rare: rare?.defence?.hits_to_die ?? null, hits_to_die_boss: boss?.defence?.hits_to_die ?? null,
     life: o.Life ?? null, energy_shield: o.EnergyShield ?? null, life_unreserved: o.LifeUnreserved ?? null,
     resists: { fire: res[0], cold: res[1], lightning: res[2], chaos: o.ChaosResist ?? null }, resists_capped: Math.min(...res.map(v => v ?? -100)),
-    mana_cost: o.ManaCost ?? null, mana_unreserved: o.ManaUnreserved ?? null, mana_sustain: round(coreMetrics.mana_sustain.read(o), 1),
+    mana_cost: o.ManaCost ?? null, mana_unreserved: o.ManaUnreserved ?? null, mana_payable_pool: o.ManaCostPayablePool ?? null, mana_sustain: round(coreMetrics.mana_sustain.read(o), 1),
     mana_sustain_continuous: round(resourceModel(o)?.mana.net_continuous, 1), life_cost_sustain: round(coreMetrics.life_cost_sustain.read(o), 1), resource_use_rate: resourceModel(o)?.use_rate ?? null,
     explosions: (final.explode_mods ?? []).map(e => ({ source: e.source_name, chance: e.chance, pct_life: e.amount, type: e.type, conditions: e.conditions })),
     clear_score: B.clearScore([...gem.types, ...gem.minion_types], (final.explode_mods ?? []).length),

@@ -19,7 +19,7 @@ const round = (v, d = 0) => (v == null || !Number.isFinite(v) ? null : Math.roun
 export const bestDps = r => r && !r.error ? damageOf(r.output ?? {}, null, r.minion_output).best_dps ?? 0 : 0;
 export const unmetAttrs = r => [...new Set((r?.engine_warnings ?? []).map(w => /do not meet the (Strength|Dexterity|Intelligence) requirement/i.exec(w)?.[1]).filter(Boolean))].map(a => a.slice(0, 3).toLowerCase());
 export const sustainOf = r => coreMetrics.mana_sustain.read(r?.output ?? {});
-export const cannotPay = r => { const o = r?.output ?? {}; return o.ManaUnreserved != null && o.ManaCost != null && o.ManaUnreserved < o.ManaCost; };
+export const cannotPay = r => { const o = r?.output ?? {}, pool = o.ManaCostPayablePool ?? o.ManaUnreserved; return pool != null && o.ManaCost != null && pool < o.ManaCost; };
 
 // ---------- layer value ----------
 // value = % DPS + % EHP (+ % movement speed for flasks) of the variant over its alternative on the same resource.

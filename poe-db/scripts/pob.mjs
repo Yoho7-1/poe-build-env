@@ -128,7 +128,7 @@ export const scenarios = {
 // output, and a missing TotemPlacementSpeed/MineLayingSpeed/Repeats made its mana repair see a surplus that the full
 // replay turned into a deficit (S1: hiero +42.4 vs -47.7/s, progress/s1-mana-after-repair.md). Test: pob-output-fields.
 export const selectedStats = ['FullDPS','CombinedDPS','CombinedAvg','TotalDPS','TotalDot','TotalDotDPS','IgniteDPS','TotalIgniteDPS','PoisonDPS','TotalPoisonDPS','BleedDPS','DecayDPS','AverageDamage','Speed','HitChance','CritChance','Life','LifeUnreserved','EnergyShield','Mana','ManaUnreserved',
-  'ManaCost','ManaPerSecondCost','ManaRegen','ManaRegenRecovery','ManaLeechGainRate','LifeRegen','LifeRegenRecovery','LifeLeechGainRate','Armour','Evasion','EffectiveMovementSpeedMod','FireResist','ColdResist','LightningResist','ChaosResist',
+  'ManaCost','ManaCostPayablePool','LifeCost','ESCost','ManaPerSecondCost','ManaRegen','ManaRegenRecovery','ManaLeechGainRate','LifeRegen','LifeRegenRecovery','LifeLeechGainRate','Armour','Evasion','EffectiveMovementSpeedMod','FireResist','ColdResist','LightningResist','ChaosResist',
   'BlockChance','SpellBlockChance','SpellSuppressionChance','PhysicalMaximumHitTaken','FireMaximumHitTaken','ColdMaximumHitTaken','LightningMaximumHitTaken','ChaosMaximumHitTaken','TotalEHP',
   'TotemPlacementSpeed','TrapThrowingSpeed','MineLayingSpeed','Repeats','ManaOnHitRate','MaxManaLeechRate','ManaRecoup','ManaOnKill',
   'LifePerSecondCost','LifeOnHitRate','MaxLifeLeechRate','LifeRecoup','LifeOnKill','ESPerSecondCost','EnergyShieldRegenRecovery',

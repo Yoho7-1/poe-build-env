@@ -24,6 +24,37 @@ export function effectiveDps(o) {
   return { value: combined, basis: 'CombinedDPS', hit_dps: null, dot_dps: dot || null, combined_dps: combined };
 }
 
+// One resource model for every caller (metrics, foundation, filters). Per resource: recovery the PoB run states per second
+// (regeneration, leech, on-hit; leech and on-hit are PoB single-target rates of the main skill) minus the cost per second of
+// the main skill. Costs already include PoB cost reductions/efficiency.
+// Use rate: PoB prices continuous use at the maximum rate (cast/attack speed, trap/mine throwing, totem placement spam).
+// Players typically use a skill about 1-2 times per second (user statement 26.11.2026, explicitly approximate), so the
+// decision basis is min(PoB use rate, assumed rate; default 2/s, the cautious end); the continuous PoB value stays as net_continuous.
+// Recoup (needs damage taken) and on-kill (needs kills) are listed as uncounted, never added. Several enemies hit in maps raise
+// leech/on-hit up to the leech cap (leech_cap_per_s): not modelled.
+export const DEFAULT_USE_RATE = 2;
+export function pobUseRate(o) {
+  const v = [num(o.TotemPlacementSpeed), num(o.TrapThrowingSpeed), num(o.MineLayingSpeed)].find(x => x > 0);
+  if (v) return v;
+  const speed = num(o.Speed), repeats = num(o.Repeats) ?? 1;
+  return speed > 0 ? speed / Math.max(1, repeats) : null;
+}
+export function resourceModel(o, { useRate = DEFAULT_USE_RATE } = {}) {
+  if (!o) return null;
+  const pob = pobUseRate(o), continuous = useRate === 'continuous' || useRate == null;
+  const scale = continuous || !(pob > 0) ? 1 : Math.min(1, useRate / pob);
+  const one = (cost, regen, leech, onHit, cap, recoup, onKill) => {
+    const c = num(cost), r = num(regen) ?? 0, l = num(leech) ?? 0, h = num(onHit) ?? 0, rec = r + l + h;
+    return { cost_per_s: c == null ? null : c * scale, cost_per_s_continuous: c, recovery: { regen: r, leech: l, on_hit: h },
+      net: c == null ? null : rec - c * scale, net_continuous: c == null ? null : rec - c,
+      leech_cap_per_s: num(cap), uncounted: [...((num(recoup) ?? 0) > 0 ? ['recoup'] : []), ...((num(onKill) ?? 0) > 0 ? ['on_kill'] : [])] };
+  };
+  return { basis: 'single_target', use_rate: { assumed: continuous ? 'continuous' : useRate, pob: pob ?? null, scale, source: continuous ? 'pob_continuous' : 'assumed_typical_use_rate' },
+    mana: one(o.ManaPerSecondCost, num(o.ManaRegenRecovery) ?? num(o.ManaRegen), o.ManaLeechGainRate, o.ManaOnHitRate, o.MaxManaLeechRate, o.ManaRecoup, o.ManaOnKill),
+    life: one(o.LifePerSecondCost, o.LifeRegenRecovery, o.LifeLeechGainRate, o.LifeOnHitRate, o.MaxLifeLeechRate, o.LifeRecoup, o.LifeOnKill),
+    es: one(o.ESPerSecondCost, o.EnergyShieldRegenRecovery, o.EnergyShieldLeechGainRate, o.EnergyShieldOnHitRate, o.MaxEnergyShieldLeechRate, o.EnergyShieldRecoup, o.EnergyShieldOnKill) };
+}
+
 export const metrics = {
   dps: { label: 'Effective DPS of the selected main skill (CombinedDPS, or hit + TotalDotDPS when PoB leaves the DoT out)', read: o => effectiveDps(o).value },
   fulldps: { label: 'FullDPS (only skills included in FullDPS)', read: o => num(o.FullDPS) },
@@ -31,9 +62,11 @@ export const metrics = {
   maxhit: { label: 'Smallest typed maximum hit taken', read: o => { const v = maxHitStats.map(k => num(o[k])).filter(v => v != null); return v.length === maxHitStats.length ? Math.min(...v) : null; } },
   life: { label: 'Maximum life', read: o => num(o.Life) },
   es: { label: 'Maximum energy shield', read: o => num(o.EnergyShield) },
-  mana_sustain: { label: 'Mana recovery minus mana spent per second (positive = sustained)', read: o => {
-    const regen = num(o.ManaRegenRecovery) ?? num(o.ManaRegen), leech = num(o.ManaLeechGainRate) ?? 0, cost = num(o.ManaPerSecondCost);
-    return regen == null || cost == null ? null : regen + leech - cost; } }
+  mana_sustain: { label: 'Mana recovery (regen + leech + on hit, single target) minus mana cost per second at min(PoB use rate, 2/s); positive = sustained', read: o => {
+    if (num(o.ManaRegenRecovery) == null && num(o.ManaRegen) == null) return null;
+    return resourceModel(o).mana.net; } },
+  life_cost_sustain: { label: 'Life recovery (regen + leech + on hit, single target) minus life cost of skills per second; null without a life cost', read: o => {
+    const m = resourceModel(o).life; return m.cost_per_s > 0 ? m.net : null; } }
 };
 
 export function readMetric(result, metric, scope = 'player') {

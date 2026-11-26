@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { validatePrototype, specFromInspect } from '../scripts/mechanic-validate.mjs';
 import { resolveMandatory, planScenarios, DEFAULT_MANDATORY_SCENARIOS } from '../scripts/design-robustness.mjs';
+import { resourceModel, metrics } from '../scripts/analysis-core.mjs';
+import { hardFilters } from '../scripts/design-blueprint.mjs';
 
 const rule = spec => validatePrototype(spec, { only: ['sacrifice_life_cost'] }).checks[0];
 const main = gems => ({ skills: [{ label: 'Main', gems }], main_gems: gems });
@@ -9,9 +11,9 @@ const main = gems => ({ skills: [{ label: 'Main', gems }], main_gems: gems });
 test('E2: Sacrifice life cost is judged by settled life, never passed without numbers', () => {
   assert.equal(rule({ skills: [{ gems: ['Fireball'] }], main_gems: ['Fireball'] }).status, 'not_applicable');
   assert.equal(rule(main(['Fireball', 'Sacrifice'])).status, 'unknown');
-  // 4 uses/s * 20% * 5000 life = 4000 life/s against 100 regen: life settles far below full.
+  // PoB 4 uses/s, assumed min(4, 2) = 2/s: 2 * 20% * 5000 = 2000 life/s against 100 regen: life settles near 5%.
   const drained = rule({ ...main(['Fireball', 'Sacrifice']), main_use_rate: 4, life_unreserved: 5000, life_regen_per_s: 100 });
-  assert.equal(drained.status, 'fail'); assert.match(drained.evidence, /settles near 3%/);
+  assert.equal(drained.status, 'fail'); assert.match(drained.evidence, /settles near 5%/);
   assert.equal(rule({ ...main(['Fireball', 'Sacrifice']), main_use_rate: 1, life_unreserved: 1000, life_regen_per_s: 150 }).status, 'unknown');
   assert.equal(rule({ ...main(['Fireball', 'Sacrifice']), main_use_rate: 0.1, life_unreserved: 5000, life_regen_per_s: 150 }).status, 'pass');
   assert.equal(rule({ skills: [{ gems: ['Arc', 'Sacrifice'] }], main_gems: ['Fireball'] }).status, 'unknown');
@@ -32,4 +34,21 @@ test('E2: mandatory scenarios use guaranteed flasks; an equivalent twin falls ba
   assert.equal(resolveMandatory('all', []), 'all');
   const ids = planScenarios({ request: { map_tier: 16 }, mapMods: [] }).scenarios.map(s => s.id);
   assert.ok(ids.indexOf('rare:partial_flasks') < ids.indexOf('boss:map_boss:unbuffed'), 'mandatory twins are planned before stress scenarios');
+});
+
+test('E2: resource model counts regen, leech and on-hit, uses an assumed use rate and keeps the continuous value', () => {
+  // Totem: PoB prices placement spam 112 x 4.75/s = 532/s; assumed 2 placements/s -> 224/s.
+  const totem = { ManaPerSecondCost: 532, ManaCost: 112, TotemPlacementSpeed: 4.75, ManaRegenRecovery: 132.8, ManaOnHitRate: 20, ManaLeechGainRate: 30, MaxManaLeechRate: 237.6, ManaRecoup: 5 };
+  const m = resourceModel(totem);
+  assert.equal(m.use_rate.pob, 4.75); assert.ok(Math.abs(m.mana.cost_per_s - 224) < 1e-9);
+  assert.ok(Math.abs(m.mana.net - (132.8 + 30 + 20 - 224)) < 1e-9); assert.ok(Math.abs(m.mana.net_continuous - (182.8 - 532)) < 1e-9);
+  assert.deepEqual(m.mana.uncounted, ['recoup']); assert.equal(m.basis, 'single_target');
+  assert.ok(Math.abs(metrics.mana_sustain.read(totem) - m.mana.net) < 1e-9);
+  // A slow skill below the assumed rate keeps the PoB cost.
+  assert.equal(resourceModel({ ManaPerSecondCost: 50, Speed: 1, ManaRegen: 10 }).mana.cost_per_s, 50);
+  assert.equal(resourceModel(totem, { useRate: 'continuous' }).mana.cost_per_s, 532);
+  // Life costs: unsustained life cost is a hard failure, no life cost is null (not applicable).
+  assert.equal(metrics.life_cost_sustain.read({ LifePerSecondCost: 300, Speed: 2, LifeRegenRecovery: 100 }), -200);
+  assert.equal(metrics.life_cost_sustain.read({ LifePerSecondCost: 0, Speed: 2, LifeRegenRecovery: 100 }), null);
+  assert.ok(hardFilters({ life_cost_sustain: -200 }, {}).some(f => f.code === 'life_cost_not_sustained'));
 });

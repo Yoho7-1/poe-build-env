@@ -362,6 +362,8 @@ export function hardFilters(m, request) {
   if (m.mana_unreserved != null && m.mana_cost != null && m.mana_unreserved < m.mana_cost) fail.push({ code: 'cannot_pay_cost', detail: `unreserved mana ${m.mana_unreserved} < cost ${m.mana_cost}` });
   if (request.constraints?.no_mana_flask && m.mana_sustain != null && m.mana_sustain < 0) fail.push({ code: 'mana_not_sustained', detail: `mana per second ${m.mana_sustain} without flasks (profile dislikes flask pressing)` });
   if (m.life_unreserved != null && m.life_unreserved <= 0) fail.push({ code: 'life_reserved_out', detail: 'no unreserved life' });
+  // Skills paid with life (Blood Magic-type costs) must be covered by life recovery at the assumed use rate.
+  if (m.life_cost_sustain != null && m.life_cost_sustain < 0) fail.push({ code: 'life_cost_not_sustained', detail: `life recovery minus life cost ${m.life_cost_sustain}/s at the assumed use rate` });
   if (m.unparsed_item_mods > 0) fail.push({ code: 'unparsed_item_mods', detail: `${m.unparsed_item_mods} kit modifiers not parsed by PoB` });
   return fail;
 }

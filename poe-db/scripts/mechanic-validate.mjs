@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { classifySkill } from './build-card.mjs';
+import { DEFAULT_USE_RATE } from './analysis-core.mjs';
 
 // Curse gems of 3.30 (hexes and marks). Marks are curses but cannot be supported by Blasphemy (hex-only aura curse).
 export const hexes = ['Frostbite', 'Flammability', 'Conductivity', 'Vulnerability', 'Despair', 'Elemental Weakness', 'Enfeeble', 'Temporal Chains', 'Punishment'];
@@ -289,7 +290,8 @@ export const rules = {
     const anywhere = enabledGroups(spec).some(g => (g.gems ?? []).includes('Sacrifice'));
     if (!anywhere && inMain !== true) return result(id, card, null, spec.skills ? 'not_applicable' : 'unknown', spec.skills ? 'No Sacrifice support.' : 'No skills in the prototype.');
     if (inMain !== true) return result(id, card, null, 'unknown', 'Sacrifice outside the main group: its use rate is not calculated.');
-    const c = spec.main_use_rate, L = spec.life_unreserved, R = (spec.life_regen_per_s ?? 0) + (spec.life_leech_per_s ?? 0);
+    // Same use-rate assumption as the shared resource model: min(PoB use rate, typical rate).
+    const c = Number.isFinite(spec.main_use_rate) ? Math.min(spec.main_use_rate, DEFAULT_USE_RATE) : spec.main_use_rate, L = spec.life_unreserved, R = (spec.life_regen_per_s ?? 0) + (spec.life_leech_per_s ?? 0);
     if (![c, L].every(Number.isFinite) || L <= 0) return result(id, card, null, 'unknown', 'Use rate or unreserved life not calculated.');
     const settled = Math.min(1, R / (0.2 * c * L));
     const evidence = `Sacrifice at ${c.toFixed(2)} uses/s sacrifices ~${Math.round(0.2 * c * L)} life/s at full life; life recovery ${Math.round(R)}/s; current life settles near ${Math.round(settled * 100)}% of ${Math.round(L)} (PoB assumes 100%, recoup and repeats not modelled).`;

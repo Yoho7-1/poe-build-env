@@ -95,6 +95,24 @@ function editLines(text,from,to){
 }
 const maxRoll=mod=>mod.stats.map(s=>s.max);
 
+// Two exact alternatives for one unambiguous pair of conflicting natural affixes.
+// Unknown acquisition/implicit provenance stays unknown; no tier or item level is invented.
+export function rareConflictDrops({text,slot}) {return remember('conflict|'+slot+'|'+text,()=>{
+ const original=rareAcquisition(text,{slot}),failures=original?.structural?.failures??[];
+ if(failures.length!==1||!failures[0].startsWith('affix_group_conflict:'))return [];
+ const group=failures[0].slice('affix_group_conflict:'.length);
+ let a;try{a=appraiseItem(text,catalog());}catch{return [];}
+ if(a.unmatched_mods.length||a.warnings.some(w=>['ambiguous_mod_grouping','merged_lines_possible'].includes(w.code)))return [];
+ const pair=a.mods.filter(m=>(m.groups??[]).includes(group));
+ if(pair.length!==2||pair.some(m=>m.kind!=='natural'||m.fractured||!m.lines?.length))return [];
+ return pair.flatMap(m=>{
+  const next=editLines(text,m.lines,[]);if(!next)return [];
+  const acquisition=rareAcquisition(next,{slot});
+  if(acquisition?.structural?.status==='fail')return [];
+  return [{slot,removed_mod:m.id,removed_lines:m.lines,changes:{replace_items:[{slot,text:next}]},acquisition}];
+ });
+});}
+
 // Bounded neighbours of one rare: drop one natural affix, or move one affix a
 // single tier down/up within the same base and item level. Every variant is
 // re-appraised; inconsistent ones are rejected with a reason, not repaired.

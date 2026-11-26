@@ -126,6 +126,8 @@ export function prototypeGuide(report,state){
   '- Mana: cost '+R('mana_cost')+', unreserved '+R('mana_unreserved')+'.','- Баланс маны при принятой частоте, /s: '+R('mana_sustain')+'; при непрерывном использовании на скорости PoB: '+M('mana_sustain_continuous')+'.',
   '- Восстановление жизни минус life cost, /s: '+M('life_cost_sustain')+' (unknown также у навыков без life cost).',
   '- Upkeep/gameplay sustain: '+guideValue(rc?.assessment?.upkeep?.status)+' / '+guideValue(rc?.assessment?.gameplay_sustain)+'. Utility/upstream costs: not_modelled.',
+  '- Условная граница paid events/s только от regeneration: '+guideValue(rc?.assessment?.rate_boundary?.paid_events_per_second)+'. Approximation для exact XML, без leech/on-hit, recharge и utility; фактическая частота обновления/установки unknown.',
+  '- Continuous балансы всех ресурсов (`checks.resources.assessment.continuous`): '+guideValue(rc?.assessment?.continuous)+'. Mana pass отдельно не доказывает ES/gameplay sustain.',
   '- Проверка `checks.resources`: '+guideValue(rc?.status)+(rc?.basis?' — '+rc.basis:'')+'.',
   '- Leech и on hit PoB считает по одной цели; в картах при нескольких целях восстановление выше (до потолка leech), но это не моделируется. Мана-флаконы не засчитаны.','');
  for(const f of ['mana_sustain','mana_sustain_continuous','life_cost_sustain'])if(typeof m[f]==='number'&&m[f]<0)next.push('Устранить отрицательный баланс ресурса: '+M(f)+' (дешевле навык, больше регенерации/leech или меньше частота).');

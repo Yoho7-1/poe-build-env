@@ -348,6 +348,7 @@ end
 if removedNodes then result.removed_nodes = { method = 'pob_misc_calculator_removeNodes', nodes = removedNodes, minion_output = minionSource and 'override' or 'unavailable' } end
 if variantResults then result.variants = variantResults end
 result.unparsed_item_modifiers = {}
+result.inactive_unparsed_item_modifiers = {}
 result.equipped_items = {}
 -- Slots in name order: pairs() order depends on the Lua string hash seed, i.e. differed between processes.
 local slotNames = {}
@@ -361,7 +362,10 @@ for _,slotName in ipairs(slotNames) do
       table.insert(result.equipped_items,{slot=slotName,id=item.id,name=item.name,base=item.baseName,rarity=item.rarity,item_level=item.itemLevel,active=slot.active})
       for _,key in ipairs({'explicitModLines','implicitModLines','enchantModLines','scourgeModLines','crucibleModLines'}) do
         for _,line in ipairs(item[key] or {}) do
-          if line.extra then table.insert(result.unparsed_item_modifiers,{slot=slotName,line=line.line,unparsed=line.extra}) end
+          if line.extra then
+            local destination = item:CheckModLineVariant(line) and result.unparsed_item_modifiers or result.inactive_unparsed_item_modifiers
+            table.insert(destination,{slot=slotName,line=line.line,unparsed=line.extra})
+          end
         end
       end
     end

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import {rareAcquisition,rareVariants} from '../scripts/design-acquisition.mjs';
+import {rareAcquisition,rareVariants,rareConflictDrops} from '../scripts/design-acquisition.mjs';
 import {kitManifest,quoteKit} from '../scripts/price-ledger.mjs';
 import {quoteRequests} from '../scripts/price-finalize.mjs';
 import {runPob} from '../scripts/pob.mjs';
@@ -16,6 +16,16 @@ test.after(()=>{for(const d of tmpDirs)fs.rmSync(d,{recursive:true,force:true});
 const helmet=['Rarity: RARE','Test Rare','Hubris Circlet','Item Level: 84','Quality: 0','Sockets: B-B-B-B','Implicits: 2',
  '{exarch}14% of Physical Damage taken Recouped as Life','{eater}24% increased Attack Damage',
  '+107 to maximum Life','+39% to Fire Resistance','+39% to Cold Resistance','+40 to Intelligence'].join('\n');
+
+test('single explicit affix conflict compares both deletions and retains unknown provenance',()=>{
+ const text=['Rarity: RARE','Conflict Test','Profane Wand','Item Level: 84','Sockets: R-B-B','Implicits: 1','14% increased Cast Speed','84% increased Spell Damage','30% increased Lightning Damage','+1 to Level of all Spell Skill Gems'].join('\n');
+ const variants=rareConflictDrops({text,slot:'Weapon 1'});
+ assert.equal(variants.length,2);
+ assert.deepEqual(variants.map(v=>v.removed_lines[0]).sort(),['30% increased Lightning Damage','84% increased Spell Damage']);
+ for(const v of variants){assert.notEqual(v.acquisition.structural.status,'fail');assert(v.changes.replace_items[0].text.includes('Sockets: R-B-B'));assert(v.changes.replace_items[0].text.includes('+1 to Level of all Spell Skill Gems'));assert.equal(v.acquisition.acquisition.status,'unknown');}
+ assert.deepEqual(rareConflictDrops({text:text.replace('84% increased Spell Damage','{fractured}84% increased Spell Damage'),slot:'Weapon 1'}),[]);
+ assert.deepEqual(rareConflictDrops({text:text+'\nunknown modifier text',slot:'Weapon 1'}),[]);
+});
 
 test('rare acquisition lists operations and neighbours stay consistent',()=>{
  const a=rareAcquisition(helmet,{slot:'Helmet'});

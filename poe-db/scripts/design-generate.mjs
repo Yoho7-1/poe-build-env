@@ -9,6 +9,7 @@ import {robustnessReport} from './design-robustness.mjs';
 import {summarise,explosionText} from './design-metrics.mjs';
 import {finalizeKits,rankPackages,tradeoffReport} from './price-finalize.mjs';
 import {kitManifest,quoteKit,importLocalQuotes} from './price-ledger.mjs';
+import {rareConflictDrops} from './design-acquisition.mjs';
 // WP5 Build Request Mode: request -> candidate architectures -> PoB prototypes -> hard filters -> Pareto front.
 // Every choice is made by code over local data or by PoB probes; the agent picks the request and interprets.
 //   candidates : knowledge DB active gems (types/tags) x requested ascendancies, scored by design-blueprint rules
@@ -38,7 +39,7 @@ import {parsePhysicalSockets} from './physical-sockets.mjs';
 import {searchBuild,searchCommand} from './design-search.mjs';
 import { clusterCandidates, clusterText, outerClusterSockets, innerClusterSockets, nestedCandidates } from './design-cluster.mjs';
 import { pobGems, supportCompatible, readBuild, anointOptions, withAnoint, currentAnoint } from './analysis-candidates.mjs';
-import { seedsFor, neutralConfig, weaponCompatible, slotItemText, asciiLabel, trimTreeLeaves, reservingGroups } from './design-seed.mjs';
+import { seedsFor, nativeSeedRow, authorLinkWithinLimit, neutralConfig, weaponCompatible, slotItemText, asciiLabel, trimTreeLeaves, reservingGroups } from './design-seed.mjs';
 import { readCards } from './corpus-learn.mjs';
 import { buttonEstimate, buildCard } from './build-card.mjs';
 import { noveltyScore, loadNoveltyCorpus } from './novelty.mjs';
@@ -762,6 +763,20 @@ function finishPrototype({ id, dir, file, final, finalChanges, request, row, bud
   fs.mkdirSync(path.dirname(xml), { recursive: true });
   if (fs.existsSync(xml)) fs.rmSync(xml);
   final=runPob({ input: fs.readFileSync(file), scenario: 'sustained', changes: finalChanges, saveXml: xml, full:true }); budget.take(1);
+  let itemRepair=null;
+  if(authorItems && proto.itemRepairVariants?.length===2 && budget.left()>=5){
+    const original=fs.readFileSync(xml,'utf8'),attempts=[];
+    for(const [i,v] of proto.itemRepairVariants.entries()){
+      const target=path.join(dir,'repairs',`${id}-item-conflict-${i}.xml`);fs.mkdirSync(path.dirname(target),{recursive:true});
+      if(fs.existsSync(target))fs.rmSync(target);
+      const run=runPob({input:original,scenario:'sustained',changes:v.changes,saveXml:target,full:true});budget.take(1);
+      const state=calculatedState({xml:fs.readFileSync(target,'utf8'),run,scenario:'sustained',authorItems});
+      attempts.push({...v,run,target,valid:state.validation.valid});
+    }
+    const pick=attempts.filter(v=>v.valid&&!cannotPay(v.run)&&sustainOf(v.run)>=0&&selectedDamage(v.run).value>0).sort((a,b)=>selectedDamage(b.run).value-selectedDamage(a.run).value)[0];
+    if(pick){fs.copyFileSync(pick.target,xml);final=pick.run;const replacements=new Map((finalChanges.replace_items??[]).map(v=>[v.slot,v]));for(const v of pick.changes.replace_items)replacements.set(v.slot,v);finalChanges={...finalChanges,replace_items:[...replacements.values()]};}
+    itemRepair={removed:pick?.removed_mod??null,attempts:attempts.map(v=>({slot:v.slot,removed:v.removed_mod,removed_lines:v.removed_lines,valid:v.valid,calculation_id:v.run.calculation_id,damage:selectedDamage(v.run),mana:sustainOf(v.run),acquisition:v.acquisition})),basis:'two exact conflicting-affix deletions; acquisition and implicit sources not inferred'};
+  }
   let curseRepair=null;
   if(authorItems && budget.left()>=5){
     const original=fs.readFileSync(xml,'utf8'),variants=curseRepairVariants(readBuild(xml),loadGems(),final.output?.EnemyCurseLimit);
@@ -838,7 +853,7 @@ function finishPrototype({ id, dir, file, final, finalChanges, request, row, bud
   let foundation = null;
   try { const fr = foundationReport({ file: xml, ascendancy: row.ascendancy ?? null }); foundation = { ...reconcileFoundation(fr.check, layers), norm_group: fr.norm_group, profile: fr.foundation }; }
   catch (e) { foundation = { error: e.message.slice(0, 300) }; }
-  return { id, status: failures.length ? 'rejected' : 'passed', failures, metrics: m, final_support_evidence:finalSupportEvidence,curse_repair:curseRepair,joint_search:joint,xml: path.relative(projectRoot, xml),
+  return { id, status: failures.length ? 'rejected' : 'passed', failures, metrics: m, final_support_evidence:finalSupportEvidence,item_repair:itemRepair,curse_repair:curseRepair,joint_search:joint,xml: path.relative(projectRoot, xml),
     export_verification:{valid:exported.valid,key:exported.state.key,differences:exported.differences,state_file:path.relative(projectRoot,xml+'.state.json')}, calculation_id: final.calculation_id, encounters: { boss: boss?.calculation_id ?? null, rare: rare?.calculation_id ?? null },
     mechanics: mechanics && (mechanics.error ? mechanics : { valid: mechanics.valid, counts: mechanics.counts, flagged: mechanics.checks.filter(c => ['fail', 'warn'].includes(c.status)) }), foundation };
 }
@@ -894,9 +909,13 @@ function evaluateSeeded({ dir, row, request, gems, budget, concurrency, links, s
   const nc = neutralConfig(author, defaults, Object.keys(scenarios.sustained.config), pobConfigVars(), { sameAction: actionIdentity.same_action });
   const config = {...nc.config,customMods:''};
   let base = { config,selection:{character_level:request.level}, skills: { remove_groups: [idx], add_groups: [{ label: 'Main', slot: grp.slot ?? 'Body Armour', main: true, gems: [gemSpec(g)] }] } };
+  const conflictSets=[...build.slots].map(([slot,text])=>rareConflictDrops({slot,text})).filter(v=>v.length===2);
+  const itemRepairVariants=conflictSets.length===1&&totalShare>=SEED_MIN_CALCS+2?conflictSets[0]:[];
+  if(itemRepairVariants.length)budget=budget.sub(Math.max(0,budget.left()-itemRepairVariants.length));
   let supBudget = budget.sub(budget.left() - SEED_TAIL_CALCS);
   // Test the author's complete architecture before dismantling it for isolated probes.
-  const authorGems = actionIdentity.gems ?? [];
+  const authorLink = authorLinkWithinLimit(actionIdentity.gems ?? [], links, new Set([...gems.values()].filter(g=>g.is_support).map(g=>g.name)));
+  const authorGems = authorLink.gems;
   const authorSupports = authorGems.filter(x => [...gems.values()].some(y => y.name === x.name && y.is_support));
   let sup = null, preservedGems = null;
   if (actionIdentity.same_action && authorSupports.length >= Math.min(5, links-1) && authorGems.length <= links && supBudget.left() > 0) {
@@ -946,7 +965,7 @@ function evaluateSeeded({ dir, row, request, gems, budget, concurrency, links, s
   } else { groups = trim.groups; if (rewrite) groups = [finalChanges.skills.add_groups[0], ...keptAll]; }
   // Seed repairs, one PoB run each from the job's share. Tree: the author's tree can exceed the points of the request
   // level; leaf nodes are trimmed (design-seed trimTreeLeaves; socketed jewel sockets are kept).
-  const seedRepairs = [...(trim.dropped.length ? [{ code: 'seed_hand_added_gems', dropped: trim.dropped }] : []), ...(trim.dropped_groups?.length ? [{ code: 'seed_socket_overflow_groups', dropped: trim.dropped_groups }] : [])];
+  const seedRepairs = [...(preservedGems && authorLink.dropped.length ? [{code:'seed_main_link_overflow',dropped:authorLink.dropped}] : []), ...(trim.dropped.length ? [{ code: 'seed_hand_added_gems', dropped: trim.dropped }] : []), ...(trim.dropped_groups?.length ? [{ code: 'seed_socket_overflow_groups', dropped: trim.dropped_groups }] : [])];
   const excess = (final.budget?.passive_used ?? 0) - (final.budget?.passive_available ?? Infinity);
   if (excess > 0 && budget.left() > 0) {
     const t = loadTree(), start = t.classes.find(c => c.name === build.class || t.nodes.get(c.start)?.class_start === build.class)?.start ?? null;
@@ -970,7 +989,7 @@ function evaluateSeeded({ dir, row, request, gems, budget, concurrency, links, s
   if (dropped.length) seedRepairs.push({ code: 'seed_reservation_drop', dropped, mana_unreserved: final.output?.ManaUnreserved ?? null, mana_cost: final.output?.ManaCost ?? null, still_short: manaShort(final) });
   // A seed's mana deficit is not repaired by removing supports (docs/BUILDING.md): it stays a rejection or condition.
   const finalGroups = groups.map(gr => typedGroup(gr, gems));
-  const proto = { gem: g,supportState:sup };
+  const proto = { gem: g,supportState:sup,itemRepairVariants };
   const done = finishPrototype({ id, dir, file, final, finalChanges, request, row, budget:tailBudget, concurrency, proto, finalGroups, authorItems: authorRun.unparsed_item_modifiers ?? true, links: seedLinks });
   // Buttons of a seeded build: PoB's own active-skill flags (BuildCard rule), since the author's groups carry triggers,
   // item-granted skills and utility gems the generator's type rule cannot see.
@@ -1108,7 +1127,7 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
     if (seed !== 'none') {
       const seeds = seedsFor(row, gems.get(row.gem), {top:3,cards: cards ?? undefined, budgetDivine: /^div/i.test(request.budget?.currency ?? '') ? request.budget.amount : null });
       if (!seeds.length) results.push({ id: row.id + '--seed', status: 'not_evaluated', reason: 'no corpus build of ' + row.ascendancy + ' similar to ' + row.skill });
-      else seeds.forEach((s,i)=>jobs.push({kind:'seed',row:{...row,id:row.id+(i?'--source-'+(i+1):'')},candidate,seed:s,weight:JOB_WEIGHT.seed}));
+      else seeds.forEach((s,i)=>{const native=nativeSeedRow(row,s,pool,request);jobs.push({kind:'seed',row:{...native,id:row.id+(i?'--source-'+(i+1):'')},candidate:{...candidate,seed_action:{screened:row.skill,selected:native.skill,reason:native===row?'screened_action':'eligible_native_action_open_request'}},seed:s,weight:JOB_WEIGHT.seed});});
     }
   }
   let weightLeft = jobs.reduce((x, j) => x + j.weight, 0);
@@ -1119,12 +1138,14 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
       results.push(saved.status === 'done' ? structuredClone(saved.value) : {id:job.row.id+(job.kind==='seed'?'--seed':''),status:'not_evaluated',reason:'interrupted_architecture; reserved calculations retained'});
       continue;
     }
-    if (headroom() < Math.max(8, JOB_MIN_CALCS[job.kind] ?? 0) + reserveFinal - finalBudget.used) {
+    const conflictSlots=job.kind==='seed'?[...readBuild(job.seed.xml).slots].filter(([slot,text])=>rareConflictDrops({slot,text}).length===2):[];
+    const jobMinimum=(JOB_MIN_CALCS[job.kind]??0)+(conflictSlots.length===1?2:0);
+    if (headroom() < Math.max(8, jobMinimum) + reserveFinal - finalBudget.used) {
       weightLeft -= job.weight;
       results.push({ id: job.row.id + (job.kind === 'seed' ? '--seed' : ''), status: 'not_evaluated', reason: 'calculation limit: not started, remaining engine headroom reserved for finished prototypes' });
       continue;
     }
-    const share = budget.sub(Math.max(JOB_MIN_CALCS[job.kind] ?? 0, Math.min(budget.left() * job.weight / weightLeft, headroom() - (reserveFinal - finalBudget.used) - 4)));
+    const share = budget.sub(Math.max(jobMinimum, Math.min(budget.left() * job.weight / weightLeft, headroom() - (reserveFinal - finalBudget.used) - 4)));
     weightLeft -= job.weight;
     const { row, candidate } = job;
     const evaluate = () => {
@@ -1304,7 +1325,7 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
     excluded_skills: cand.excluded,
     screen: screened.map(r => ({ id: r.id, skill: r.skill, ascendancy: r.ascendancy, form: r.form, damage: r.damage_types, score: r.score, themes_met: r.themes_met.map(x => `${x.theme}:${x.by}`), screen_dps: r.screen_dps, exploration_score:r.screen_quality, exploration_dps_scope:'generic preference proxy; encounter constraints unknown', error: r.screen_error ?? undefined, warnings: r.screen_warnings?.length ? r.screen_warnings : undefined })),
     prototypes: results.map(r => r.status === 'passed' || r.status === 'rejected' ? {
-      id: r.id, status: r.status, failures: r.failures, joint_search:r.joint_search,curse_repair:r.curse_repair,skill: r.blueprint.damage_chain.source.skill, ascendancy: r.blueprint.ascendancy, form: r.blueprint.damage_chain.form, damage: r.blueprint.damage_chain.damage_types,
+      id: r.id, status: r.status, failures: r.failures, seed_action:r.candidate?.seed_action,item_repair:r.item_repair,joint_search:r.joint_search,curse_repair:r.curse_repair,skill: r.blueprint.damage_chain.source.skill, ascendancy: r.blueprint.ascendancy, form: r.blueprint.damage_chain.form, damage: r.blueprint.damage_chain.damage_types,
       origin: r.seed ? 'corpus_seed' : 'scratch', novelty: r.novelty ?? null, seed: r.seed ? { file: r.seed.file, main_skill: r.seed.main_skill, score: r.seed.score, reasons: r.seed.reasons, source: r.seed.source } : undefined,
       foundation: r.foundation?.error ? r.foundation : r.foundation ? { status: r.foundation.status, counts: r.foundation.counts, warnings: r.foundation.warnings?.map(w => `${w.code}: ${w.detail}`),
         layer_decisions: r.foundation.layer_decisions?.map(d => `${d.code} (${d.detail}): ${d.decision}`) } : null,

@@ -56,8 +56,30 @@ export function resourceAssessment(model, { action = null, upkeep = null } = {})
     continuous: Object.fromEntries(['mana','life','es'].filter(k=>model[k]).map(k=>[k,{ net: model[k].net_continuous, affordable: model[k].payment?.affordable ?? null }])),
     upkeep: { status: rate == null ? 'unknown' : 'evidenced_rate_requires_recalculation', paid_events_per_second: rate,
       evidence: rate == null ? null : upkeep.evidence },
-    gameplay_sustain: 'unknown',
+    rate_boundary: resourceRateBoundary(model), gameplay_sustain: 'unknown',
     observation_required: 'Identify paid events, repeats/triggers/upstream actions, refresh/replacement frequency and recovery uptime; continuous deficit alone does not prove gameplay failure.' };
+}
+// Diagnostic fluid bound from PoB's paid-event rate and continuous cost. This is
+// not a gameplay cadence or a recalculation: damage-dependent recovery is excluded,
+// discrete payment/ramp and auxiliary actions still need evidence.
+export function resourceRateBoundary(model) {
+  const rate = num(model?.use_rate?.pob);
+  const resources = Object.fromEntries(['mana','life','es'].map(k => {
+    const r = model?.[k], cost = num(r?.cost_per_s_continuous), regen = num(r?.recovery?.regen);
+    const event = rate > 0 && cost != null ? cost / rate : null;
+    const known = r?.regen_known !== false;
+    const limit = event > 0 && regen != null && known ? Math.max(0,regen) / event : null;
+    return [k,{status:cost===0?'no_continuous_cost':limit==null?'unknown':'conditional_bound',
+      cost_per_paid_event:event,regen_only_events_per_second:limit,
+      event_affordable:r?.payment?.affordable??null,
+      excluded_recovery:['leech','on_hit','recoup','on_kill']}];
+  }));
+  const limits = Object.values(resources).filter(r=>r.status==='conditional_bound').map(r=>r.regen_only_events_per_second);
+  const unknown = Object.values(resources).some(r=>r.status==='unknown');
+  return {status:unknown?'partial':'conditional',basis:'approximation_from_pob_continuous_cost_and_paid_event_rate',
+    paid_events_per_second:unknown||!limits.length?null:Math.min(rate,...limits),resources,
+    assumptions:['same exact XML and configured regeneration uptime','linear cost per paid event','no utility or upstream costs','no shared EB/MoM pool or damage recovery claim'],
+    gameplay_sustain:'unknown'};
 }
 export function resourceModel(o, { useRate = DEFAULT_USE_RATE } = {}) {
   if (!o) return null;
@@ -77,9 +99,9 @@ export function resourceModel(o, { useRate = DEFAULT_USE_RATE } = {}) {
       leech_cap_per_s: num(cap), uncounted: [...((num(recoup) ?? 0) > 0 ? ['recoup'] : []), ...((num(onKill) ?? 0) > 0 ? ['on_kill'] : [])] };
   };
   return { basis: 'single_target', use_rate: { assumed: continuous ? 'continuous' : useRate, pob: pob ?? null, scale, source: continuous ? 'pob_continuous' : 'assumed_typical_use_rate' },
-    mana: one(o.ManaPerSecondCost, num(o.ManaRegenRecovery) ?? num(o.ManaRegen), o.ManaLeechGainRate, o.ManaOnHitRate, o.MaxManaLeechRate, o.ManaRecoup, o.ManaOnKill, o.ManaCost, num(o.ManaCostPayablePool) ?? o.ManaUnreserved),
-    life: one(o.LifePerSecondCost, o.LifeRegenRecovery, o.LifeLeechGainRate, o.LifeOnHitRate, o.MaxLifeLeechRate, o.LifeRecoup, o.LifeOnKill, o.LifeCost, o.LifeUnreserved),
-    es: one(o.ESPerSecondCost, o.EnergyShieldRegenRecovery, o.EnergyShieldLeechGainRate, o.EnergyShieldOnHitRate, o.MaxEnergyShieldLeechRate, o.EnergyShieldRecoup, o.EnergyShieldOnKill, o.ESCost, o.EnergyShield) };
+    mana: {...one(o.ManaPerSecondCost, num(o.ManaRegenRecovery) ?? num(o.ManaRegen), o.ManaLeechGainRate, o.ManaOnHitRate, o.MaxManaLeechRate, o.ManaRecoup, o.ManaOnKill, o.ManaCost, num(o.ManaCostPayablePool) ?? o.ManaUnreserved),regen_known:num(o.ManaRegenRecovery) != null || num(o.ManaRegen) != null},
+    life: {...one(o.LifePerSecondCost, o.LifeRegenRecovery, o.LifeLeechGainRate, o.LifeOnHitRate, o.MaxLifeLeechRate, o.LifeRecoup, o.LifeOnKill, o.LifeCost, o.LifeUnreserved),regen_known:num(o.LifeRegenRecovery)!=null},
+    es: {...one(o.ESPerSecondCost, o.EnergyShieldRegenRecovery, o.EnergyShieldLeechGainRate, o.EnergyShieldOnHitRate, o.MaxEnergyShieldLeechRate, o.EnergyShieldRecoup, o.EnergyShieldOnKill, o.ESCost, o.EnergyShield),regen_known:num(o.EnergyShieldRegenRecovery)!=null} };
 }
 
 export const metrics = {

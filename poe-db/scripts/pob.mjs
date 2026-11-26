@@ -273,7 +273,7 @@ export function runPob({ input = null, scenario = 'imported', changes = {}, save
       new_build: newBuild ?? undefined,
       adapter_sha256: hashFile(path.join(dbRoot,'scripts/pob-worker.lua')), scenario, scenario_definition: scenarios[scenario], changes,
       calculation_id: cacheId, computed_at: new Date().toISOString(), output, config: result.config, groups: result.groups, level: result.level,
-      unparsed_item_modifiers: result.unparsed_item_modifiers, unparsed_custom_mods: result.unparsed_custom_mods,
+      unparsed_item_modifiers: result.unparsed_item_modifiers, inactive_unparsed_item_modifiers: result.inactive_unparsed_item_modifiers, unparsed_custom_mods: result.unparsed_custom_mods,
       tree_version:result.tree_version,migration:result.migration,minion_output:result.minion_output,
       selection:result.selection,
       equipped_items:result.equipped_items,

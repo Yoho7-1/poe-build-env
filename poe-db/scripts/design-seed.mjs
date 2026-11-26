@@ -95,6 +95,27 @@ export function seedsFor(row, gem, { cards = null, minLevel = 80, top = 1, direc
     .filter(s => fs.existsSync(s.xml));
 }
 
+// An open request authorizes an eligible native action, not just a similar surrogate.
+// Use the already filtered pool so themes, exclusions and gem eligibility still apply.
+export function nativeSeedRow(row, seed, pool, request) {
+  if (request.skill != null) return row;
+  return pool.find(r => r.ascendancy === row.ascendancy && r.skill === seed.main_skill
+    && r.form === row.form && !(r.avoided?.length) && !(r.themes_missing?.length)) ?? row;
+}
+
+// Imported guides sometimes append a level-one, zero-quality Support to a full link.
+// Only remove that explicit overflow; never invent a replacement or cut an active gem.
+export function authorLinkWithinLimit(gems, links, supportNames) {
+  const kept = [...gems], dropped = [];
+  for (let i = kept.length - 1; i >= 0 && kept.length > links; i--) {
+    const g = kept[i];
+    if (supportNames.has(g.name) && g.level === 1 && g.quality === 0) {
+      dropped.unshift(...kept.splice(i, 1));
+    }
+  }
+  return { gems: kept, dropped };
+}
+
 // Seed configuration (WP11 stage 1): the author's Configuration tab describes the author's skill and play (charges,
 // "been hit recently", enemy conditions, Pantheon) and is not part of the architecture. A seeded prototype replaces the
 // main skill, so it runs on the configuration of a new PoB build (defaults of PoB's ConfigTab:NewConfigSet, read from

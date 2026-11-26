@@ -1,3 +1,4 @@
+import {withOperation} from './operation-lock.mjs';
 import {readBuild} from './analysis-candidates.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -31,8 +32,10 @@ export function prototypeHandoff(rows,request){
  return pool[0]??null;
 }
 
-export function workflow({request,out,generationCalcs=40,refinementCalcs=12,run,localPrices=null}){
+export function workflow(options){return withOperation(()=>workflowUnlocked(options));}
+function workflowUnlocked({request,out,generationCalcs=40,refinementCalcs=12,run,localPrices=null}){
  for(const n of [generationCalcs,refinementCalcs])if(!Number.isInteger(n)||n<4)throw Error('Workflow stage limits must be integers >= 4');
+ if(request.robustness&&(!Number.isInteger(request.robustness.budget_calcs)||request.robustness.budget_calcs<3))throw Error('Workflow robustness budget_calcs must be an integer >= 3');
  const dir=path.resolve(out);if(fs.existsSync(path.join(dir,'report.json')))throw Error('Workflow output already exists; use a new directory');
  fs.mkdirSync(dir,{recursive:true});
  const report={analysis:'design_workflow',status:'running',request,stages:[],selected:null,prototype:null,certified:false};
@@ -40,8 +43,11 @@ export function workflow({request,out,generationCalcs=40,refinementCalcs=12,run,
  atomicJson(path.join(dir,'request.json'),request);save();
  const stage=(name,req,cap)=>{
   const entry={name,status:'running',budget_calcs:cap};report.stages.push(entry);save();
-  try{const r=run({request:req,out:path.join(dir,name),budgetCalcs:cap,localPrices,lab:false,limit:1,screen:2});if(!r||!['done','partial'].includes(r.status)||!Array.isArray(r.prototypes))throw Error('Stage returned a missing or invalid report');entry.status=r.status;entry.reason=r.reason??null;entry.report=path.relative(projectRoot,path.join(dir,name,'report.json'));save();return r;}
-  catch(e){entry.status='failed';entry.error={name:e.name,message:e.message,code:e.code??null};save();return null;}
+  try{const r=run({request:{...req,robustness:undefined},out:path.join(dir,name),budgetCalcs:cap,localPrices,lab:false,limit:1,screen:2});if(!r||!['done','partial'].includes(r.status)||!Array.isArray(r.prototypes))throw Error('Stage returned a missing or invalid report');entry.calculations=r.calculations??null;entry.status=r.status;entry.reason=r.reason??null;entry.report=path.relative(projectRoot,path.join(dir,name,'report.json'));save();return r;}
+  catch(e){entry.status='failed';entry.error={name:e.name,message:e.message,code:e.code??null};
+   const durable=path.join(dir,name,'report.json');
+   if(fs.existsSync(durable)){try{const r=readJson(durable);if(Array.isArray(r.prototypes)){entry.report=path.relative(projectRoot,durable);entry.recovered=true;entry.calculations=r.calculations??null;save();return {...r,status:'partial'};}}catch{}}
+   save();return null;}
  };
  let result=stage(request.local_base_xml?'refinement':'generation',request,request.local_base_xml?refinementCalcs:generationCalcs);
  let candidate=prototypeHandoff(result?.prototypes,request);
@@ -65,6 +71,7 @@ export function workflow({request,out,generationCalcs=40,refinementCalcs=12,run,
   report.build={ascendancy:build.ascendancy,level:build.level,main_gems:main?.gems.filter(g=>g.enabled).map(g=>({name:g.name,level:g.level,quality:g.quality}))??[]};
   fs.writeFileSync(path.join(dir,'guide-RU.md'),`# Условный прототип\n\nСтатус: ${report.status}. Это расчёт PoB, не игровой тест.\n\nAscendancy: ${build.ascendancy}; level: ${build.level}. Main group: ${report.build.main_gems.map(g=>g.name+' '+g.level+'/'+g.quality).join(' + ')}.\n\nТребования запроса: ${JSON.stringify(request.minimum_requirements??null)}; mandatory: ${JSON.stringify(request.mandatory??null)}. Campaign и промежуточные этапы здесь не проверены.\n\nXML: prototype.xml. Метрики относятся к сохранённому XML и сценарию в prototype-state.json.\n\n\`\`\`json\n${JSON.stringify({metrics:report.metrics,checks:state.checks,scenario:state.scenario,diagnostics:state.validation,robustness:report.robustness},null,2)}\n\`\`\`\n\nСтоимость и доступность: ${report.budget?.status??'unknown'}. Неизвестные цены не равны нулю. Заполните quote-draft.json по quote-requests.json: dated delivered-variant evidence, quantity, league/platform, acquisition и required operations. Не копируйте оценки в exact quotes. Затем повторите design workflow с исходным request, local_base_xml и local_prices в новом каталоге.\n\nПорядок доводки: устранить failed/unknown checks и feasibility_actions, подтвердить цены и acquisition, выполнить mandatory robustness scenarios; после любого изменения XML пересчитать метрики и запросы цен. До этого готовность и бюджет не подтверждены.\n`,'utf8');
  }else report.status=report.stages.some(s=>s.status==='failed')?'failed':'unconfirmed';
+ report.calculations={stages:report.stages.map(s=>({name:s.name,budget:s.budget_calcs,used:s.calculations?.used??null})),robustness:report.robustness?.budget??null};
  save();return report;
 }
 import {robustnessReport} from './design-robustness.mjs';

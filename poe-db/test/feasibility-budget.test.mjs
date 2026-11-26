@@ -90,7 +90,7 @@ test('known acquisition failures and uncovered special acquisition remain differ
  assert.notEqual(groups.structural.status,'pass');
 });
 test('delivery gate never certifies failed checks, missing checks or partial exports',()=>{
- const request={budget:{amount:10,currency:'chaos'}},state={validation:{valid:true},checks:Object.fromEntries(REQUIRED_DELIVERY_CHECKS.map(k=>[k,{status:'pass'}]))},ledger={status:'within_budget'};
+ const request={budget:{amount:10,currency:'chaos'}},state={validation:{valid:true,mechanics:{checks:[{id:'control',status:'not_applicable'}]}},checks:Object.fromEntries(REQUIRED_DELIVERY_CHECKS.map(k=>[k,{status:'pass'}]))},ledger={status:'within_budget'};
  assert.equal(deliveryGate({state,ledger,request}).certified,true);
  assert.equal(deliveryGate({state,ledger,request,partial:true}).eligible,false);
  assert.equal(deliveryGate({state:{...state,checks:{items:{status:'fail'}}},ledger,request}).eligible,false);
@@ -99,3 +99,5 @@ test('delivery gate never certifies failed checks, missing checks or partial exp
  assert.equal(deliveryGate({state:{...state,checks:{}},ledger,request}).certified,false);
  assert.equal(deliveryGate({state,ledger:null,request:null}).certified,false);
 });
+
+test('mechanical unknown cannot certify all-pass upper checks and priced null budget stays eligible',()=>{const state={validation:{valid:true,mechanics:{checks:[{id:'uptime',status:'unknown'}]}},checks:Object.fromEntries(REQUIRED_DELIVERY_CHECKS.map(k=>[k,{status:'pass'}]))};const gate=deliveryGate({state,ledger:{status:'priced'},request:{budget:null}});assert.equal(gate.eligible,true);assert.equal(gate.certified,false);assert.deepEqual(gate.unknown_checks,['mechanics:uptime']);state.validation.mechanics.checks[0].status='fail';assert.equal(deliveryGate({state,ledger:{status:'priced'}}).admissible,false);});

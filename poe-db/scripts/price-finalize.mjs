@@ -141,7 +141,7 @@ export function finalizeKits({xml,alternatives=null,plans=null,quotes,out,league
    const gate=deliveryGate({state:result.state,ledger,request:request??{budget:budgetChaos==null?null:{amount:budgetChaos,currency:'chaos'}},failures});
    const stateFile=file+'.state.json';atomicJson(stateFile,result.state);
    const unknown=Object.entries(result.state.checks).filter(([,v])=>v.status==='unknown').map(([k])=>k),failedChecks=Object.entries(result.state.checks).filter(([,v])=>v.status==='fail').map(([k])=>k);
-   rows.push({binding,source_sha256:sha(candidateInputs[index]),xml_sha256:sha(current),gate,index,plan:candidate.plan?.id??null,xml:path.relative(projectRoot,file),state_key:result.state.key,state_file:path.relative(projectRoot,stateFile),calculation_id:result.run.calculation_id,export_valid:result.valid,unknown_checks:unknown,failed_checks:failedChecks,ledger,metrics,failures,encounters:{boss:boss?.calculation_id??null,rare:rare?.calculation_id??null},diagnostics:result.state.validation,eligible:gate.eligible&&ledger.status==='within_budget'});persist();
+   rows.push({binding,source_sha256:sha(candidateInputs[index]),xml_sha256:sha(current),gate,index,plan:candidate.plan?.id??null,xml:path.relative(projectRoot,file),state_key:result.state.key,state_file:path.relative(projectRoot,stateFile),calculation_id:result.run.calculation_id,export_valid:result.valid,unknown_checks:unknown,failed_checks:failedChecks,ledger,metrics,failures,encounters:{boss:boss?.calculation_id??null,rare:rare?.calculation_id??null},diagnostics:result.state.validation,eligible:gate.eligible&&['within_budget','priced'].includes(ledger.status)});persist();
   }catch(e){persist();throw e;}
  }
  return report;

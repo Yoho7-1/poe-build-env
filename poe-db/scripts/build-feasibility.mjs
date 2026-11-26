@@ -34,6 +34,10 @@ export function feasibilityFailures(report){return [
 // unknowns as conditional candidates, but cannot call them certified/affordable.
 export function deliveryGate({state,ledger=null,request=null,failures=[],partial=false}){
  const checks=state?.checks??{},unknown=REQUIRED_DELIVERY_CHECKS.filter(k=>!['pass','not_applicable','fail'].includes(checks[k]?.status)),failed=Object.entries(checks).filter(([,v])=>v.status==='fail').map(([k])=>k);
+ const mechanicalChecks=state?.validation?.mechanics?.checks;
+ const mechanicalUnknown=Array.isArray(mechanicalChecks)?mechanicalChecks.filter(c=>!['not_applicable','pass','fail'].includes(c.status)).map(c=>'mechanics:'+c.id):['mechanics:unjudgeable'];
+ unknown.push(...mechanicalUnknown);
+ if(Array.isArray(mechanicalChecks))failed.push(...mechanicalChecks.filter(c=>c.status==='fail').map(c=>'mechanics:'+c.id));
  const monetary=Number.isFinite(request?.budget?.amount);
  const admissible=!partial&&state?.validation?.valid===true&&!failed.length&&!failures.length;
  const affordable=admissible&&ledger?.status==='within_budget';

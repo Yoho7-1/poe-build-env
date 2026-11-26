@@ -761,7 +761,7 @@ function finishPrototype({ id, dir, file, final, finalChanges, request, row, bud
   const xml = path.join(dir, 'prototypes', `${id}.xml`);
   fs.mkdirSync(path.dirname(xml), { recursive: true });
   if (fs.existsSync(xml)) fs.rmSync(xml);
-  final=runPob({ input: fs.readFileSync(file), scenario: 'sustained', changes: finalChanges, saveXml: xml }); budget.take(1);
+  final=runPob({ input: fs.readFileSync(file), scenario: 'sustained', changes: finalChanges, saveXml: xml, full:true }); budget.take(1);
   let curseRepair=null;
   if(authorItems && budget.left()>=5){
     const original=fs.readFileSync(xml,'utf8'),variants=curseRepairVariants(readBuild(xml),loadGems(),final.output?.EnemyCurseLimit);
@@ -893,8 +893,7 @@ function evaluateSeeded({ dir, row, request, gems, budget, concurrency, links, s
   const nc = neutralConfig(author, defaults, Object.keys(scenarios.sustained.config), pobConfigVars(), { sameAction: actionIdentity.same_action });
   const config = {...nc.config,customMods:''};
   let base = { config,selection:{character_level:request.level}, skills: { remove_groups: [idx], add_groups: [{ label: 'Main', slot: grp.slot ?? 'Body Armour', main: true, gems: [gemSpec(g)] }] } };
-  const curseReserve=curseRepairVariants(build,gems,authorRun.output?.EnemyCurseLimit).length;
-  const supBudget = budget.sub(budget.left() - SEED_TAIL_CALCS - curseReserve);
+  let supBudget = budget.sub(budget.left() - SEED_TAIL_CALCS);
   // Test the author's complete architecture before dismantling it for isolated probes.
   const authorGems = actionIdentity.gems ?? [];
   const authorSupports = authorGems.filter(x => [...gems.values()].some(y => y.name === x.name && y.is_support));
@@ -904,6 +903,8 @@ function evaluateSeeded({ dir, row, request, gems, budget, concurrency, links, s
     const r = runPob({input:fs.readFileSync(file),scenario:'sustained',changes:c,full:true});supBudget.take(1);
     const applied = new Set((r.applied_supports??[]).map(x=>x.name));
     if (!r.error && bestDps(r)>0 && authorSupports.every(s=>applied.has(s.name)&&!supportProbeVeto(s.name,r))) {
+      const curseReserve=curseRepairVariants(build,gems,r.output?.EnemyCurseLimit).length;
+      if(curseReserve){budget=budget.sub(Math.max(0,budget.left()-curseReserve));supBudget=budget.sub(budget.left()-SEED_TAIL_CALCS);}
       preservedGems=authorGems;
       sup={chosen:authorSupports.map(x=>x.name),probes:[],origin:'author_whole_architecture',calculation_id:r.calculation_id,selected_damage:selectedDamage(r),usefulness_policy:'shadow; joint architecture retained, marginal utility unknown',action_identity:actionIdentity};
       if(supBudget.left()>0){

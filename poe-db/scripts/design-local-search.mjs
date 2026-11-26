@@ -1,3 +1,4 @@
+import {requestScore,trajectoryBefore,trajectoryAfter} from './design-search-context.mjs';
 import fs from 'node:fs';
 import {randomUUID} from 'node:crypto';
 import path from 'node:path';
@@ -12,6 +13,7 @@ import {kitUnparsed} from './design-metrics.mjs';
 import {atomicJson} from './workspace.mjs';
 import {currentCalculationControl} from './calculation-control.mjs';
 
+const explorationValues=run=>({...valuesOf(run.output,run.minion_output),life:run.output?.Life??null,...Object.fromEntries(['Fire','Cold','Lightning'].flatMap(t=>[t+'Resist',t+'ResistMax']).map(k=>[k,run.output?.[k]??null]))});
 // Price-aware allocation of the per-parent quota between move categories. It
 // only orders proposals; every chosen move is still calculated by PoB and the
 // complete-kit finalizer decides affordability. Over budget favours cheaper
@@ -43,27 +45,29 @@ export function automaticLocalSearch({request,quotes,dir,budgetCalcs,gems}) {
  const out=path.join(dir,'packages'),searchDir=path.join(dir,'search');fs.mkdirSync(searchDir,{recursive:true});
  const args={xml:request.local_base_xml,quotes,request,budgetChaos:request.budget?.amount??null,out};
  let report=finalizeKits(args); // durable baseline before spending exploration budget
- const coverage={considered:[],rares:[],rejected_before_finalize:[],omitted:['probabilistic craftsim routes and route costs','independent availability verification','NestedClusters replay','alternate main skill architectures'],errors:[]};
+ const coverage={trajectories:[],considered:[],rares:[],rejected_before_finalize:[],omitted:['probabilistic craftsim routes and route costs','independent availability verification','NestedClusters replay','alternate main skill architectures'],errors:[]};
  const save=()=>atomicJson(path.join(dir,'automatic-search.json'),coverage);
  report.automatic_search='automatic-search.json';report.omitted.push(...coverage.omitted);save();atomicJson(path.join(out,'report.json'),report);
  const files=[],moves=[],attempt=randomUUID(),triedFrom=new Map();let cursor=0;
  // Baseline: sustained + replay + two mandatory encounters. Each new state uses one exploration and four finalization requests.
  const plan={baseline:4,per_state:{exploration:1,finalization:2,scenarios:2},states:Math.max(1,Math.floor((budgetCalcs-4)/5))};coverage.budget_plan=plan;
- const result=beamSearch({seeds:[{file:request.local_base_xml}],budget:plan.states,rounds:Math.min(8,Math.max(3,Math.ceil(plan.states/4))),width:3,keep:0,
+ const result=beamSearch({seeds:[{file:request.local_base_xml}],budget:plan.states,rounds:Math.min(8,Math.max(3,Math.ceil(plan.states/4))),width:3,keep:0,score:(state,start)=>requestScore(request,state,start),
   prepare:(parent,move)=>parent?{...move,changes:normaliseChanges(parent.file,move.changes,gems,{preservePhysicalSockets:true})}:move,
   evaluate:(parent,move,n)=>{
    const input=parent?.file??move.file,file=path.join(searchDir,`${attempt}-state-${n}.xml`);
    const changes=parent?move.changes:{};
-   const run=runPob({input:fs.readFileSync(input),changes,scenario:'sustained',saveXml:file});
+   const trajectory=trajectoryBefore({parent,move:{...move,changes},input:fs.readFileSync(input,'utf8'),request});coverage.trajectories.push(trajectory);save();
+   let run;try{run=runPob({input:fs.readFileSync(input),changes,scenario:'sustained',saveXml:file});}catch(e){Object.assign(trajectory,{status:e.stopped?'partial':'failed',error:{message:e.message,code:e.code??null}});save();throw e;}
    const snapshot=calculatedState({xml:fs.readFileSync(file,'utf8'),run,scenario:'sustained'});
-   const valid=snapshot.validation.valid&&!Object.values(snapshot.checks).some(c=>c.status==='fail'),values=valuesOf(run.output,run.minion_output);
+   trajectoryAfter(trajectory,{snapshot,run,values:explorationValues(run)});save();
+   const valid=snapshot.validation.valid&&!Object.values(snapshot.checks).some(c=>c.status==='fail'),values=explorationValues(run);
    // A state PoB cannot fully parse would fail the finalizer's hard filter anyway; skip its
    // encounter/ledger calculations and keep it out of the beam.
    const unparsed=kitUnparsed(run.unparsed_item_modifiers).length; // same rule as the finalizer hard filter
    if(parent&&unparsed){coverage.rejected_before_finalize.push({move:move.id,kind:move.kind,reason:'unparsed_item_mods',count:unparsed});save();return {key:snapshot.key,file,run,values,valid:false,admissible:false,kind:move.kind};}
    if(parent){files.push(file);moves.push({id:move.id,kind:move.kind,members:move.members??null,parent:parent.key,resources:move.resource,preconditions:{parent_state:parent.key},changes});}
    const architecture=architectureOf(readBuild(file),run,loadTree());
-   if(!parent){const ledger=report.alternatives.find(r=>r.index===0)?.ledger;if(['within_budget','over_budget'].includes(ledger?.status)&&Number.isFinite(ledger.exact_chaos?.high))values.cost=ledger.exact_chaos.high;}
+   if(!parent){const ledger=report.alternatives.find(r=>r.index===0)?.ledger;if(['priced','within_budget','over_budget'].includes(ledger?.status)&&Number.isFinite(ledger.exact_chaos?.high))values.cost=ledger.exact_chaos.high;}
    return {key:snapshot.key,file,run,values,valid,admissible:valid,architecture:architecture.key,architecture_descriptor:architecture.descriptor,repair_source:!parent&&!unparsed&&reservationRepairSource(run),kind:move.kind};
   },
   propose:(state,round,limit)=>{
@@ -79,10 +83,10 @@ export function automaticLocalSearch({request,quotes,dir,budgetCalcs,gems}) {
   onStep:({state})=>{
    if(!files.includes(state.file))return;
    // Verify every completed state, including temporary losses; preferences and
-   // mandatory criteria are evaluated on final encounters, never beam scores.
+   // encounter delivery gates remain authoritative; request proxies steer the beam.
    const alternatives=path.join(searchDir,'alternatives.json');atomicJson(alternatives,files);
    report=finalizeKits({...args,alternatives,completedRows:report.alternatives});
-   const row=report.alternatives.find(r=>r.state_key===state.key);if(row?.ledger?.status==='within_budget'||row?.ledger?.status==='over_budget'){if(Number.isFinite(row.ledger.exact_chaos?.high))state.values.cost=row.ledger.exact_chaos.high;}
+   const row=report.alternatives.find(r=>r.state_key===state.key);if(['priced','within_budget','over_budget'].includes(row?.ledger?.status)){if(Number.isFinite(row.ledger.exact_chaos?.high))state.values.cost=row.ledger.exact_chaos.high;}
    coverage.moves=moves;save();
   }
  });

@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 // S6 first slice: bounded robustness / progression check of an already finished design XML.
 // Every number comes from existing modules (pob runPob, analysis-encounter, analysis-progression, design-metrics,
 // design-state, mechanic-validate); this module only plans scenarios, bounds the calculation count through
@@ -183,7 +184,7 @@ export function robustnessReport({ xml, request, out = null, budgetCalcs = 40, m
   const flaskTexts = () => new Map([...readBuild(file).slots].filter(([slot, t]) => /^Flask \d$/.test(slot) && t));
   const flaskOff = () => ({ replace_items: [...flaskTexts()].map(([slot, text]) => ({ slot, text, active: false })) });
   const omitted = [...plan.omitted], scenarios = [], errors = [];
-  const report = { schema: ROBUSTNESS_SCHEMA, game: 'poe1', patch: '3.30', xml: rel(file), status: 'running', stop_reason: null,
+  const report = { schema: ROBUSTNESS_SCHEMA, game: 'poe1', patch: '3.30', xml: rel(file), xml_sha256:createHash('sha256').update(fs.readFileSync(file)).digest('hex'), status: 'running', stop_reason: null,
     request: { map_tier: req.map_tier, level: req.level, criteria: requestCriteria(req), mandatory_scenarios: mandatoryScenarios }, budget: { limit: budgetCalcs, used: 0 } };
   let haltReason = null;
   const onHalt = e => { if (!e?.stopped) throw e; haltReason = control.reason ?? e.message; };
@@ -209,7 +210,7 @@ export function robustnessReport({ xml, request, out = null, budgetCalcs = 40, m
     gem = main ? actives.get(main.name) : null;
     try { mechanics = validatePrototype(specFromInspect(inspectBuild(fs.readFileSync(file)), final)); mechanics = { valid: mechanics.valid, counts: mechanics.counts, flagged: mechanics.checks.filter(c => ['fail', 'warn'].includes(c.status)) }; }
     catch (e) { mechanics = { error: String(e.message ?? e).slice(0, 300) }; }
-    report.baseline = { calculation_id: final.calculation_id ?? null, main_skill: main?.name ?? null, main_gem_known: !!gem, export: export_, mechanics,
+    report.baseline = { calculation_id: final.calculation_id ?? null, engine:final.engine??null, contract:final.calculation_contract_sha256??null, scenario:final.scenario??null, config:final.config??null, main_skill: main?.name ?? null, main_gem_known: !!gem, export: export_, mechanics,
       engine_warnings: final.engine_warnings ?? [], unparsed_item_modifiers: final.unparsed_item_modifiers ?? [], unparsed_custom_mods: final.unparsed_custom_mods ?? [],
       applied_supports: final.applied_supports ?? null, allocated_points: final.allocated_points ?? null, skill_disabled_reason: final.skill_disabled_reason ?? null,
       flasks: Array.isArray(flaskReport) ? flaskReport.map(r => flaskUptime(flaskRowFromReport(r))) : null, ...(flaskReportError ? { flask_report_error: String(flaskReportError).slice(0, 300) } : {}) };

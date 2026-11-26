@@ -38,7 +38,7 @@ export function packages(candidates,limit=6){
  return out.sort((a,b)=>priority(a)-priority(b)||a.id.localeCompare(b.id)).slice(0,limit);
 }
 // Used by real PoB search and small exhaustive-oracle tests. The budget includes starts.
-export function beamSearch({seeds,evaluate,propose,budget=64,width=4,rounds=4,mode='beam',metric='balanced',keep=0.97,onStep=()=>{},prepare=(parent,move)=>move,diversity=s=>s.architecture??s.kind}){
+export function beamSearch({seeds,evaluate,propose,budget=64,width=4,rounds=4,mode='beam',metric='balanced',score=null,keep=0.97,onStep=()=>{},prepare=(parent,move)=>move,diversity=s=>s.architecture??s.kind}){
  let used=0;const archive=[],seen=new Set(),attempted=new Set(),errors=[];
  const coverage={generated:0,evaluated:0,duplicate:0,invalid:0,errors:0,pruned_by_quota:0};
  const assess=(parent,move)=>{
@@ -55,7 +55,7 @@ export function beamSearch({seeds,evaluate,propose,budget=64,width=4,rounds=4,mo
  for(const seed of seeds){if(used>=budget)break;assess(null,seed);}
  const start=archive[0];if(!start)throw Error('No valid initial state: '+errors.map(e=>e.error).join('; '));
  const finalOK=s=>s.valid!==false&&!feasible(s.values,start.values,{keep}).length;
- const rank=s=>objective(s.values,start.values,metric);
+ const rank=s=>score?score(s,start):objective(s.values,start.values,metric);
  let frontier=archive.filter(s=>s.admissible!==false||s.repair_source===true).slice(0,mode==='greedy'?1:width);
  for(let round=0;round<rounds&&used<budget&&frontier.length;round++){
   const children=[];
@@ -105,6 +105,14 @@ export function dependentPackages(moves,{round=0,coverage={}}={}){
  const consumers=representatives.filter(m=>['auras','supports','item'].includes(m.kind));
  // Three-operation resource packages are bounded independently of the ordinary pair quota.
  for(const remedy of remedies)for(const consumer of consumers)for(const third of representatives.filter(m=>m.kind==='item'||m.kind==='supports'||m.kind==='mastery').slice(0,6))if(new Set([remedy,consumer,third]).size===3)add([remedy,consumer,third]);
+ // Joint construction: route, socket payload and enabling equipment are one PoB edit.
+ // Existing merger rejects conflicting node/item allocations; no nested cluster replay claim.
+ const routes=representatives.filter(m=>m.kind==='tree'),payloads=representatives.filter(m=>['jewel','cluster'].includes(m.kind)),equipment=representatives.filter(m=>m.kind==='item');
+ const jointLimit=12;let jointAttempted=0;
+ for(const route of routes)for(const payload of payloads)for(const item of equipment){
+  if(jointAttempted>=jointLimit)continue;jointAttempted++;add([route,payload,item]);
+ }
+ coverage.joint_construction={attempted:jointAttempted,quota:jointLimit,pool:routes.length*payloads.length*equipment.length,omitted:Math.max(0,routes.length*payloads.length*equipment.length-jointAttempted),scope:'existing legal route + ordinary jewel or unoccupied cluster + equipment; full PoB evaluation required'};
  coverage.omitted??=[];for(const [family,b] of families)if(b.length>3)coverage.omitted.push({pool:'package_members:'+family,reason:'representative_quota',count:b.length-3});
  return out;
 }

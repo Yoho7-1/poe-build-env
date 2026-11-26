@@ -67,3 +67,7 @@ UI только для управления обучением владельц�
 ## Package31 — 2026-11-26: model/evidence audit
 
 See progress/contextual-learning.md. New snapshots apply provenance/completeness/baseline eligibility; excluded raw reports preserved. Versioned contextual removal predictor, compatible dispatch, family-split offline study, canonical Unique/Anoint descriptors and main skill group field fixes implemented. Saved-data challengers did not beat legacy on classification/top-3; no activation, active b5b35fd34d122cc399252856 retained. Next: task-specific replacement/addition trajectory labels and mastery effect recovery; do not tune on consumed contextual31 final split or repeat mass ablations.
+
+## Package33 continuation
+
+Implemented exact robustness identity binding, local request-directed beam, durable transition trajectories and bounded route+payload+item triples. Evidence/limitations: progress/delivery-reliability.md, Package33. P1/P2/P3 remain partial; continue cross-path stop/recovery/accounting and scratch/multiple-scope request policy, then short real trajectory/joint-construction integration controls. Do not restart completed controls or infer measured search benefit from synthetic controls.

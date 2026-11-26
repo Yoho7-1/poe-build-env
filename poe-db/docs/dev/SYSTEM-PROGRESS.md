@@ -65,3 +65,8 @@
 29. Knowledge/crafting: общий offline CLI, K0 inventory, typed indices и mod pool parity, effect-to-source links, Bench/Harvest catalog/resource costs и scenario probes, bounded fixed-route samples + dated resource estimates. 7/7 targeted tests и neutral Harvest CLI smoke pass; money unknown, game_validated false. Новых внешних фактов не импортировано. K0/K1 основа реализована, K2/K4 частично; см. progress/s3-craft-routes.md и LOCAL-PRICES. Automation после работы восстановлена по исходному снимку.
 
 Пакет30 (26.11.2026): knowledge coverage по9 Bench handler families и42 Harvest entries; item-goal one-step planning через существующий engine, intermediate retained/reached и resource budget stops. Исправлен zero start_cost pricing crash. Evidence и ограничения — progress/s3-craft-routes.md. Автоматический acquisition/search ещё не подключён, K0-K4/S8 остаются частичными.
+
+
+## Package31 — 2026-11-26: model/evidence audit
+
+See progress/contextual-learning.md. New snapshots apply provenance/completeness/baseline eligibility; excluded raw reports preserved. Versioned contextual removal predictor, compatible dispatch, family-split offline study, canonical Unique/Anoint descriptors and main skill group field fixes implemented. Saved-data challengers did not beat legacy on classification/top-3; no activation, active b5b35fd34d122cc399252856 retained. Next: task-specific replacement/addition trajectory labels and mastery effect recovery; do not tune on consumed contextual31 final split or repeat mass ablations.

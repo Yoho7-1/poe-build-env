@@ -27,7 +27,8 @@ export function orderByModel(pool, describe, { limit = pool.length, version = se
   if (!version) return pool.slice(0, limit);
   const weight = { core:4, major:3, minor:2, negligible:0, removal_improves:-1 };
   const rows = pool.map((value,index) => ({value,index,pred:predictTier(version.model,describe(value)), key:createHash('sha256').update(JSON.stringify(describe(value))).digest('hex')}));
-  const ranked = [...rows].sort((a,b)=>(weight[b.pred.tier]??0)-(weight[a.pred.tier]??0)||a.index-b.index);
+  const score=p=>p.expected_weight??weight[p.tier]??0;
+  const ranked = [...rows].sort((a,b)=>score(b.pred)-score(a.pred)||a.index-b.index);
   const explore = [...rows].sort((a,b)=>a.key.localeCompare(b.key)), used=new Set(), out=[];
   for(let i=0;i<Math.min(limit,pool.length);i++) {
     const row=(i%5===4?explore:ranked).find(r=>!used.has(r.index));
@@ -35,4 +36,4 @@ export function orderByModel(pool, describe, { limit = pool.length, version = se
   }
   return out;
 }
-export function modelProvenance() { const v=selectedModel();return v?{id:v.id,dataset_sha256:v.dataset_sha256,exploration_fraction:0.2}:null; }
+export function modelProvenance() { const v=selectedModel();return v?{id:v.id,kind:v.model.kind,trained_task:'removal',ranking_use:'salience proxy, not predicted addition or replacement gain',dataset_sha256:v.dataset_sha256,exploration_fraction:0.2}:null; }

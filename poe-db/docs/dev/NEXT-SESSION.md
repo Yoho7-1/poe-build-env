@@ -62,3 +62,8 @@ UI только для управления обучением владельц�
 ## После пакета30
 
 Выполнены knowledge coverage и goal-directed knowledge plan (item scenario+target), intermediate route accounting и zero start_cost fix. См. progress/s3-craft-routes.md. Продолжать K2/K4: интеграция с existing acquisition/search, multi-step comparison и source/unlock evidence; не объявлять handler presence игровым подтверждением. Evidence knowledge30-* в research/lab/ui/checks. Исходные общесистемные дефекты roadmap сохранены и не закрыты этим пакетом.
+
+
+## Package31 — 2026-11-26: model/evidence audit
+
+See progress/contextual-learning.md. New snapshots apply provenance/completeness/baseline eligibility; excluded raw reports preserved. Versioned contextual removal predictor, compatible dispatch, family-split offline study, canonical Unique/Anoint descriptors and main skill group field fixes implemented. Saved-data challengers did not beat legacy on classification/top-3; no activation, active b5b35fd34d122cc399252856 retained. Next: task-specific replacement/addition trajectory labels and mastery effect recovery; do not tune on consumed contextual31 final split or repeat mass ablations.

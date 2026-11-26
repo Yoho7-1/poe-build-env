@@ -337,17 +337,17 @@ function supportPool(g, request, gems) {
   return { pool: out, excluded };
 }
 // Probe order when the pool exceeds the cap: supports sharing more tags with the skill first (tags are PoB gem tags).
-export function capSupports(pool, g, cap) {
-  if (pool.length <= cap) return { pool: orderByModel(pool,s=>({kind:'supports',label:s.name})), capped: 0 };
+export function capSupports(pool, g, cap, context = {}) {
+  if (pool.length <= cap) return { pool: orderByModel(pool,s=>({kind:'supports',label:s.name,context})), capped: 0 };
   const want = new Set([...g.tags, ...g.types.map(x => x.toLowerCase()), ...g.minion_types.map(x => x.toLowerCase())]);
   const score = s => Object.keys(s.pob_tags ?? {}).filter(k => want.has(k)).length;
   const ranked = [...pool].sort((a, b) => score(b) - score(a) || a.name.localeCompare(b.name));
-  return { pool: orderByModel(ranked, s=>({kind:'supports',label:s.name}), {limit:cap}), capped: pool.length-cap };
+  return { pool: orderByModel(ranked, s=>({kind:'supports',label:s.name,context}), {limit:cap}), capped: pool.length-cap };
 }
 
 function probeSupports({ file, base, g, request, gems, budget, concurrency, links, cap = 40 }) {
   const all = supportPool(g, request, gems), excluded = all.excluded;
-  const { pool, capped } = capSupports(all.pool, g, cap);
+  const { pool, capped } = capSupports(all.pool, g, cap, {main_skill:g.name,ascendancy:request.ascendancy??null});
   if (capped) excluded.capped_low_tag_overlap = capped;
   const mk = s => ({ ...base, skills: { ...base.skills, add_groups: base.skills.add_groups.map((gr, i) => i === 0 ? { ...gr, gems: [...gr.gems, gemSpec(s)] } : gr) } });
   const res = batch(file, [base, ...pool.map(mk)], budget, concurrency);

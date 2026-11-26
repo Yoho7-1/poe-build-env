@@ -6,6 +6,12 @@ import {deliveredItem} from './delivered-identity.mjs';
 // dated price snapshots. A prefilter is not proof: the engine result (applied_supports, unparsed lines) decides.
 import fs from 'node:fs';
 import { orderByModel } from './model-order.mjs';
+export function describeProbeCandidate(c) {
+  const g=c.generated??{};
+  if(g.kind==='supports')return {kind:'supports',label:g.support};
+  if(g.kind==='anoints')return {kind:'tree',label:g.notable,target:{type:'notable'}};
+  return {kind:'items',label:g.name??c.label,target:{slot:g.slot,rarity:g.kind==='uniques'?'UNIQUE':undefined}};
+}
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { dbRoot, flags, atomicJson, readJson } from './workspace.mjs';
@@ -322,7 +328,7 @@ export function generateSupportCandidates({ file, group = null, replace = 'auto'
     }
   });
   let list = uniqueIds(candidates);
-  if (limit) list = orderByModel(list, c=>({kind:c.generated?.kind==='supports'?'supports':'items',label:c.generated?.support??c.label,target:{slot:c.generated?.slot}}), {limit});
+  if (limit) list = orderByModel(list, describeProbeCandidate, {limit});
   return { kind: 'supports', group: { index: g.index, slot: g.slot, label: g.label, gems: g.gems.map(x => `${x.index}:${x.name} ${x.level}/${x.quality}${x.enabled ? '' : ' (disabled)'}`) },
     active_skill: { name: actives[0].name, skill_id: actives[0].skill_id, types: [...types].sort(), other_actives: actives.slice(1).map(a => a.name),
       ...(granted ? { item_granted: true, source: granted.source, measured_group: granted.index } : {}) },
@@ -386,7 +392,7 @@ function uniquePool({ build, s, classes, current, search, limit, includeLegacy }
     }
   });
   let list = uniqueIds(candidates);
-  if (limit) list = orderByModel(list, c=>({kind:c.generated?.kind==='supports'?'supports':'items',label:c.generated?.support??c.label,target:{slot:c.generated?.slot}}), {limit});
+  if (limit) list = orderByModel(list, describeProbeCandidate, {limit});
   return { kind: 'uniques', slot: s, item_classes: classes, currently_equipped: currentName, candidates: list, excluded,
     notes: ['Availability: Wiki acquisition flag in the uniques catalog (not independently verified). Item text and variants come from PoB 2.68.1 data; every current (non "Pre x.y") variant is a separate candidate.',
       'Ranged values use PoB default roll (middle of range). Alt variants (Has Alt Variant) keep PoB defaults. Generated uniques (Forbidden Shako, Megalomaniac, Precursor\'s Emblem) have no static text and are excluded.',
@@ -422,7 +428,7 @@ export function generateAnointCandidates({ file, search = null, limit = null } =
       generated: { kind: 'anoints', notable: a.name, node_id: a.node_id, oils: a.oils ?? [], stats: a.stats ?? [], mode, replaces: existing } });
   }
   let list = uniqueIds(candidates);
-  if (limit) list = orderByModel(list, c=>({kind:c.generated?.kind==='supports'?'supports':'items',label:c.generated?.support??c.label,target:{slot:c.generated?.slot}}), {limit});
+  if (limit) list = orderByModel(list, describeProbeCandidate, {limit});
   if (mode === 'replace_amulet_anoint' && existing) list.unshift({ id: 'anoint-control', label: `Control: amulet re-imported with current anoint ${existing}`, changes: { replace_items: [{ slot: 'Amulet', text: withAnoint(amulet, existing) }] }, price: null, cost: null,
     generated: { kind: 'anoints', control: true, notable: existing, mode } });
   return { kind: 'anoints', amulet: amulet ? itemName(amulet) : null, current_anoint: existing, mode, candidates: list, excluded,

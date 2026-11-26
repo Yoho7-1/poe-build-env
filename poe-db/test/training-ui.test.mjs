@@ -238,7 +238,7 @@ test('automatic training UI: upload deduplication, origin gate, queue, safe stop
 });
 
 function pipelineFixture(root, { errors = false, heldout = false } = {}) {
-  const card = { identity:{ level:95,pob_sha256:'0123456789abcdef0123456789abcdef',file:'0123456789abcdef.xml' }, signature:'test-signature', features:{ ascendancy:'Elementalist',main_skill:'Fireball' }, skills:{ main_selection:{saved:1,chosen:2} }, quality:{engine_warnings:[],unparsed_item_modifiers:0} };
+  const card = { identity:{ level:95,pob_sha256:'0123456789abcdef0123456789abcdef',file:'0123456789abcdef.xml' }, signature:'test-signature', features:{ ascendancy:'Elementalist',main_skill:'Fireball' }, skills:{ main_selection:{saved_group:1,chosen_group:2} }, quality:{engine_warnings:[],unparsed_item_modifiers:0} };
   if(heldout) atomicJson(path.join(root,'research/lab/corpus/heldout/cards/test.json'),card);
   const calls=[];
   const command=async args=>{

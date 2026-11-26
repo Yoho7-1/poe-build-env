@@ -2,10 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { projectRoot, dbRoot, readJson, atomicJson, hashFile, flags } from './workspace.mjs';
-import { readCards, readTrainingCards, trainingSplit, qualityFilter, loadAblationRows, trainTierModel, predictTier } from './corpus-learn.mjs';
+import { readCards, readTrainingCards, trainingSplit, qualityFilter, trainTierModel, predictTier } from './corpus-learn.mjs';
 import { learningDirectory } from './model-order.mjs';
 import {runQualitySuite,hasQualityProof} from './model-quality.mjs';
 import {decodeBuild} from './pob.mjs';
+import {trainContextualTier} from './contextual-tier.mjs';
+import {evidenceDataset} from './learning-data.mjs';
 
 export const POLICY = Object.freeze({ schema:3, validation_builds:10, validation_components_per_kind:3, min_components:100, max_kind_regression:0,
   generator_ascendancies:['Juggernaut','Elementalist','Necromancer','Deadeye'], generator_skills:{Juggernaut:'Ground Slam',Elementalist:'Fireball',Necromancer:'Summon Raging Spirit',Deadeye:'Barrage'}, generator_calculations:400, generator_screen:6, generator_limit:1,
@@ -29,21 +31,24 @@ export function learningStatus(root=projectRoot) {
   const evaluations=fs.existsSync(evalDir)?fs.readdirSync(evalDir).filter(f=>/^[a-f0-9]{24}\.json$/.test(f)).map(f=>{const e=readJson(path.join(evalDir,f));return {id:f.slice(0,-5),baseline:e.baseline,candidate:e.candidate,decision:e.decision,at:e.at,policy_schema:e.policy?.schema};}).sort((a,b)=>b.at.localeCompare(a.at)).slice(0,10):[];
   return {active,versions:versions.sort((a,b)=>b.created_at.localeCompare(a.created_at)),evaluations,policy:POLICY};
 }
-export function snapshotModel(root=projectRoot) {
+export function snapshotModel(root=projectRoot,{contextual=false}={}) {
   const trainingDir=path.join(root,'research/lab/cards'),reserved=readCards(path.join(root,'research/lab/corpus/heldout/cards'));
   const split=trainingSplit(readCards(trainingDir),reserved);
   const quality=qualityFilter(split.keep,{allowSimilar:true});
   const directory=path.join(root,'research/lab/corpus/ablation');
   const reports=fs.existsSync(directory)?fs.readdirSync(directory).filter(f=>f.endsWith('.json')&&quality.keep.has(f.slice(0,-5))).sort().map(f=>({file:`research/lab/corpus/ablation/${f}`,sha256:hashFile(path.join(directory,f))})):[];
-  const rows=loadAblationRows({directory,keep:quality.keep});
   const cards=readTrainingCards(trainingDir).filter(c=>quality.keep.has(path.basename(c.identity.file,'.xml')));
-  const model=trainTierModel(rows);
+  const evidence=evidenceDataset({norm_cards:cards,provenance:{reports,environment:readJson(path.join(dbRoot,'environment.lock.json'))}},{root});
+  const rows=evidence.rows;
+  if(contextual&&!rows.length)throw new Error('No eligible removal evidence');
+  const model=contextual?trainContextualTier(rows):trainTierModel(rows);
   const code=fs.readdirSync(path.join(dbRoot,'scripts')).filter(f=>/\.(mjs|lua|ps1)$/.test(f)).sort().map(f=>[f,hashFile(path.join(dbRoot,'scripts',f))]);
   for(const f of fs.readdirSync(path.join(dbRoot,'ui')).filter(f=>/\.(mjs|js)$/.test(f)).sort())code.push(['ui/'+f,hashFile(path.join(dbRoot,'ui',f))]);
   const provenance={environment:readJson(path.join(dbRoot,'environment.lock.json')),code_sha256:digest(code),norms_sha256:digest(cards),reports,signatures:cards.map(c=>c.signature).sort(),split:{schema:1,reserved:reserved.map(c=>({sha256:c.identity.pob_sha256,signature:c.signature})),excluded:split.excluded}};
   const dataset_sha256=digest(reports),id=digest({dataset_sha256,provenance,model,policy:POLICY}).slice(0,24);
   const v={schema:1,id,created_at:new Date().toISOString(),dataset_sha256,model_sha256:digest(model),model,provenance,
     norm_cards:cards, training_hashes:[...new Set(rows.map(r=>r.build))].sort(),training_signatures:[...new Set(cards.map(c=>c.signature))].sort(),policy:POLICY};
+  if(evidence)v.eligibility={schema:1,task:'removal',manifest:evidence.manifest};
   const file=versionFile(id,root);if(!fs.existsSync(file))atomicJson(file,v);
   return v;
 }
@@ -169,13 +174,13 @@ export async function evaluateCandidate(id,{root=projectRoot,notify=()=>{},force
     const file=path.join(root,'research/lab/corpus/heldout/xml',c.file);
     if(!fs.existsSync(file))continue;
     notify(`Validation: ${c.file}`);
-    const card=heldout.find(h=>h.identity.pob_sha256===c.sha256),group=card.skills?.main_selection?.chosen;
+    const card=heldout.find(h=>h.identity.pob_sha256===c.sha256),group=card.skills?.main_selection?.chosen_group??card.skills?.main_selection?.chosen;
     const base=group?{selection:{main_socket_group:group}}:{};
     const plan=analyzeAblation({file,scenario:'sustained',plan:true,base});
     const only=['supports','skills','items','tree','config'].flatMap(kind=>plan.components.filter(x=>x.kind===kind).sort((x,y)=>x.id.localeCompare(y.id)).slice(0,POLICY.validation_components_per_kind).map(x=>x.id));
     if(!only.length)continue;
     const selected=plan.components.filter(c=>only.includes(c.id));
-    const predictions={baseline:Object.fromEntries(selected.map(c=>[c.id,predictTier(a.model,c).tier])),candidate:Object.fromEntries(selected.map(c=>[c.id,predictTier(b.model,c).tier]))};
+    const predictions={baseline:Object.fromEntries(selected.map(c=>[c.id,predictTier(a.model,{...c,context:card.features}).tier])),candidate:Object.fromEntries(selected.map(c=>[c.id,predictTier(b.model,{...c,context:card.features}).tier]))};
     atomicJson(path.join(dir,id+'-'+c.sha256.slice(0,16)+'.predictions.json'),{made_at:new Date().toISOString(),baseline:a.id,candidate:b.id,manifest_sha256:digest(manifest),predictions});
     const report=analyzeAblation({file,scenario:'sustained',only,concurrency:1,base});
     if(report.rows.some(r=>r.error||r.tier==='error'))throw new Error('Validation contains engine errors; active model retained');
@@ -232,11 +237,11 @@ export async function learningCommand(args){
   const {positional,options}=flags(args,['expected','to'],['verify']);const [op,id]=positional;
   if(op==='status')return learningStatus();
   if(op==='baseline')return {id:ensureBaseline()};
-  if(op==='candidate'){const v=snapshotModel();return {id:v.id,builds:v.model.builds,components:v.model.rows,keys:Object.keys(v.model.keys).length};}
+  if(op==='candidate'||op==='contextual-candidate'){const v=snapshotModel(projectRoot,{contextual:op==='contextual-candidate'});return {id:v.id,kind:v.model.kind,builds:v.model.builds,components:v.model.rows,keys:Object.keys(v.model.keys).length};}
   if(op==='evaluate')return evaluateCandidate(id,{force:!!options.verify});
   if(op==='accept')return activate(id,{expected:options.expected});
   if(op==='history')return {active:learningStatus().active?.id??null,entries:activationHistory()};
   if(op==='rollback'){if(options.to)return rollbackTo(options.to,{expected:options.expected});const s=learningStatus();return activate(s.active.previous,{expected:options.expected,rollback:true});}
-  throw new Error('Use learning status|history|baseline|candidate|evaluate <id>|accept <id> --expected id|rollback [--to id] --expected id');
+  throw new Error('Use learning status|history|baseline|candidate|contextual-candidate|evaluate <id>|accept <id> --expected id|rollback [--to id] --expected id');
 }
-export const learningHelp={'learning status|history|baseline|candidate|evaluate <id>|accept <id> --expected id|rollback [--to id] --expected id':'Frozen models, validation and neutral generator comparison; activation gates, history and rollback (--to needs a recorded acceptance). Evaluation is a bounded PoB job.'};
+export const learningHelp={'learning status|history|baseline|candidate|contextual-candidate|evaluate <id>|accept <id> --expected id|rollback [--to id] --expected id':'Frozen models (contextual-candidate is experimental removal evidence), validation and neutral generator comparison; activation gates, history and rollback (--to needs a recorded acceptance). Evaluation is a bounded PoB job.'};

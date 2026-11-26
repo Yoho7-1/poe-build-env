@@ -66,9 +66,9 @@ export async function trainBatch({ root, files, command, update, stopped = () =>
       const concurrency=Math.max(1,Math.min(2,os.availableParallelism()-2,Number(process.env.POB_HOSTS)||2));
       const args = ['analyze', 'ablate', r.xml, '--concurrency', String(concurrency), '--out', path.join(dir, `${r.upload}.ablation.json`)];
       const selection = r.card.skills?.main_selection;
-      if (selection && selection.chosen !== selection.saved) {
+      if (selection && (selection.chosen_group??selection.chosen) !== (selection.saved_group??selection.saved)) {
         const changes = path.join(dir, `${r.upload}.changes.json`);
-        atomicJson(changes, { selection: { main_socket_group: selection.chosen } });
+        atomicJson(changes, { selection: { main_socket_group: selection.chosen_group??selection.chosen } });
         args.push('--changes', changes);
       }
       const report = await command(args);

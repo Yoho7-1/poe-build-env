@@ -9,6 +9,7 @@ import { readJson, atomicJson, flags } from './workspace.mjs';
 import { analyzeAblation } from './analysis-ablation.mjs';
 import { corpusDirectory } from './corpus.mjs';
 import { cardDirectory } from './build-card.mjs';
+import { predictContextualTier } from './contextual-tier.mjs';
 
 export const ablationDirectory = () => path.join(corpusDirectory(), 'ablation');
 const tiers = ['core', 'major', 'minor', 'negligible', 'removal_improves'];
@@ -53,6 +54,8 @@ export function trainTierModel(rows, { minSupport = 3 } = {}) {
 }
 // Most specific key with enough support (and seen in >= 2 builds for specific keys) decides; backoff to the kind.
 export function predictTier(model, c) {
+  if(model.kind==='contextual_tier_v1')return predictContextualTier(model,c);
+  if(model.kind!=null&&model.kind!=='tier_model')throw new Error(`Unsupported tier model kind: ${model.kind}`);
   const keys = componentKeys(c);
   for (const [i, k] of keys.entries()) {
     const s = model.keys[k];
@@ -158,6 +161,7 @@ export function ablateCorpus({ limit = null, concurrency, scenario = 'sustained'
 
 // "Build basics": statistics a model or person can read without rerunning anything.
 export function corpusInsights(model, { minBuilds = 2, top = 15 } = {}) {
+  if(model.kind==='contextual_tier_v1')return {builds:model.builds,components:model.rows,model_kind:model.kind,task:model.task,weighting:model.weighting,by_kind:Object.fromEntries(['supports','skills','items','tree','config'].filter(k=>model.keys[k]).map(k=>[k,{n:model.keys[k].n,probabilities:Object.fromEntries(['core','major','minor','negligible','removal_improves'].map((t,i)=>[t,model.keys[k].counts[i]/model.keys[k].mass]))}])),caveat:'Removal evidence only. Unmeasured utility is unknown; these probabilities do not predict the gain of adding or replacing a component.'};
   const entries = Object.entries(model.keys);
   const share = (s, t) => (s.tiers[t] ?? 0) / s.n;
   const pick = (prefix, sort, filter = () => true) => entries.filter(([k, s]) => k.startsWith(prefix) && s.builds >= minBuilds && filter(s, k)).sort(sort).slice(0, top)

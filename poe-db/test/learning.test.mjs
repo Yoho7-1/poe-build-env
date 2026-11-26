@@ -10,6 +10,7 @@ import {qualitySuiteHash,QUALITY_CASES} from '../scripts/model-quality.mjs';
 import {trainingSplit,readTrainingCards} from '../scripts/corpus-learn.mjs';
 import {validateValidationManifest} from '../scripts/learning.mjs';
 import {createHash} from 'node:crypto';
+const validReport=(sha,rows)=>({game:'poe1',patch:'3.30',scenario:'sustained',thresholds:{core:25,major:10,minor:2},contract:{input_sha256:sha,calculation_contract_sha256:'contract',engine_commit:'a41fec6c20f822a658ae5df1273e8c69d5969bac',scenario:'sustained'},baseline:{values:{dps:100},engine_warnings:[]},rows:rows.map(r=>({offense_loss_pct:30,...r}))});
 
 test('held-out reservation excludes later exact and family aliases from a frozen training snapshot',()=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'poe-split-'));
@@ -18,7 +19,7 @@ test('held-out reservation excludes later exact and family aliases from a frozen
   const reserved=card('reserved.xml','reserved-hash','family');
   atomicJson(path.join(root,'research/lab/corpus/heldout/cards/reserved.json'),reserved);
   const cards=[card('exact.xml','reserved-hash','alias'),card('family.xml','new-hash','family'),card('clean.xml','clean-hash','clean')];
-  for(const c of cards){atomicJson(path.join(root,'research/lab/cards',c.identity.file+'.json'),c);atomicJson(path.join(root,'research/lab/corpus/ablation',c.identity.file.replace('.xml','.json')),{contract:{input_sha256:c.identity.pob_sha256},rows:[{kind:'supports',label:'X',tier:'core'}]});}
+  for(const c of cards){atomicJson(path.join(root,'research/lab/cards',c.identity.file+'.json'),c);atomicJson(path.join(root,'research/lab/corpus/ablation',c.identity.file.replace('.xml','.json')),validReport(c.identity.pob_sha256,[{kind:'supports',label:'X',tier:'core'}]));}
   assert.equal(trainingSplit(cards,[reserved]).excluded.length,2);
   assert.equal(readTrainingCards(path.join(root,'research/lab/cards')).length,1);
   const v=snapshotModel(root);assert.equal(v.model.rows,1);assert.deepEqual(v.training_hashes,['clean-hash']);assert.deepEqual(v.training_signatures,['clean']);assert.equal(v.provenance.split.excluded.length,2);
@@ -59,7 +60,7 @@ test('learning version lifecycle freezes baseline, rejects unapproved activation
     const baseline=ensureBaseline(root);assert.equal(readVersion(baseline,root).model.rows,0);
     const card={identity:{level:95,file:'test.xml',pob_sha256:'hash'},signature:'sig',features:{ascendancy:'Elementalist'},foundation:{schema:1}};
     atomicJson(path.join(root,'research/lab/cards/test.json'),card);
-    atomicJson(path.join(root,'research/lab/corpus/ablation/test.json'),{contract:{input_sha256:'hash'},rows:[{kind:'supports',label:'Support X',tier:'core',offense_loss_pct:30}]});
+    atomicJson(path.join(root,'research/lab/corpus/ablation/test.json'),validReport('hash',[{kind:'supports',label:'Support X',tier:'core',offense_loss_pct:30}]));
     const candidate=snapshotModel(root);assert.equal(candidate.model.rows,1);assert.equal(readVersion(baseline,root).model.rows,0);
     assert.throws(()=>activate(candidate.id,{root,expected:baseline}));
     atomicJson(path.join(root,'research/lab/learning/evaluations',candidate.id+'.json'),{baseline,candidate:candidate.id,model_sha256:candidate.model_sha256,code_sha256:candidate.provenance.code_sha256,runtime_sha256:runtimeFingerprint(),decision:'accepted',validation:{baseline:score(),candidate:score(.7)},generator:goodPairs()});

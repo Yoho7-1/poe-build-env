@@ -69,7 +69,7 @@ export function agent(args) {
   const [group, op] = args;
   const help = args.includes('--help') || args.includes('-h') || op === 'help';
   const conflict = (group === 'design' && ['generate','search','optimize','verify','robustness'].includes(op)) || (group === 'compare' && op === 'run') ||
-    (group === 'learning' && ['baseline','candidate','evaluate','accept','rollback'].includes(op)) ||
+    (group === 'learning' && ['baseline','candidate','contextual-candidate','evaluate','accept','rollback'].includes(op)) ||
     (group === 'corpus' && (!['insights','norms','principles','novelty','list','show','summary','held-out','help'].includes(op) || args.includes('--backfill') || args.includes('--calibrate'))) ||
     (group === 'lab' && ['bench','create','update'].includes(op)) ||
     (group === 'price' && ['refresh','import'].includes(op));

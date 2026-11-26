@@ -65,3 +65,8 @@ Validation: те же 10 builds, 145 компонентов, исключени�
 Финальная безопасная граница: operation lease отсутствует, процессов evaluation/analysis/ablation/repair runner нет. `source_freeze:false`. UI automation восстановлен в исходный enabled=true, pending 0, active runs 0; снимок `research/lab/ui/checks/training-repair-after.json`. Чужие PoB hosts не завершались, личные билды и настройки не менялись. S8 и чужие staged patches в этот цикл не включались.
 
 Доказательства: `research/lab/learning/evaluations/f462671f6d260767dc78dc43.json` (полный отчёт), `research/lab/mt/repair-20261126/protocol.json`, `summary.json`, `result.json`, `split-proof.json`, `progress.log`; общие `research/lab/mt/result.md` и `watch-status.json` отражают terminal rejected и снятый freeze. Исходные failed pipeline/evaluation и manifest сохранены. Следующий шаг — отдельный пакет интеграции проверенных аудитов/S8; этот цикл обучения закончен.
+
+
+## Package31 — 2026-11-26: model/evidence audit
+
+See progress/contextual-learning.md. New snapshots apply provenance/completeness/baseline eligibility; excluded raw reports preserved. Versioned contextual removal predictor, compatible dispatch, family-split offline study, canonical Unique/Anoint descriptors and main skill group field fixes implemented. Saved-data challengers did not beat legacy on classification/top-3; no activation, active b5b35fd34d122cc399252856 retained. Next: task-specific replacement/addition trajectory labels and mastery effect recovery; do not tune on consumed contextual31 final split or repeat mass ablations.

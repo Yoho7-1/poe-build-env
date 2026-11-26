@@ -867,6 +867,7 @@ export const SEED_FINISH_CALCS = 4;                      // finishPrototype: sav
 export const SEED_MIN_CALCS = 1 + SEED_TAIL_CALCS + SEED_FINISH_CALCS + 2; // config run + repairs tail + finish + two support probes
 export const JOB_MIN_CALCS = { scratch: 0, seed: SEED_MIN_CALCS };
 function evaluateSeeded({ dir, row, request, gems, budget, concurrency, links, seed }) {
+  const totalShare=budget.left();
   // Finish (saved run, export replay, boss + rare encounters) keeps SEED_FINISH_CALCS: s1b, the group rewrite took the
   // former 3 and a passed seed (boss DPS 288k in s1) lost its encounter metrics.
   const tailBudget=budget; budget=budget.sub(Math.max(0,budget.left()-SEED_FINISH_CALCS));
@@ -884,7 +885,7 @@ function evaluateSeeded({ dir, row, request, gems, budget, concurrency, links, s
   const seedLinks = Math.max(2, Math.min(links, grp.gems.length));
   // WP11: the author's Configuration tab (charges, "been hit recently", enemy conditions, Pantheon) belongs to the
   // author's skill and play; the seed runs on PoB's new-build configuration like scratch prototypes (design-seed).
-  if (budget.left() < SEED_MIN_CALCS) return { id, status: 'not_evaluated', reason: `budget share ${budget.left()} below the seed minimum of ${SEED_MIN_CALCS} calculations` };
+  if (totalShare < SEED_MIN_CALCS) return { id, status: 'not_evaluated', reason: `budget share ${totalShare} below the seed minimum of ${SEED_MIN_CALCS} calculations` };
   const defaults = runPob({ input: fs.readFileSync(classBase(dir, row.class, row.ascendancy, request.level)), scenario: 'sustained', full: true }).config ?? {};
   const authorRun = runPob({ input: fs.readFileSync(file), scenario: 'sustained', full: true });
   const author = authorRun.config ?? {};

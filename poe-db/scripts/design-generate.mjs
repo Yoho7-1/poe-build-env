@@ -960,13 +960,22 @@ function evaluateSeeded({ dir, row, request, gems, budget, concurrency, links, s
   const sourceNeeds=externalSourceNeeds(g.name);
   if(Array.isArray(sourceNeeds)&&sourceNeeds.length===0)linkGems=linkGems.filter(x=>supportSet.has(x.name)||x.name===g.name);
   const authorLink = authorLinkWithinLimit(linkGems, links, supportSet);
-  const authorGems = authorLink.gems;
-  const authorSupports = authorGems.filter(x => [...gems.values()].some(y => y.name === x.name && y.is_support));
+  let authorGems = authorLink.gems;
+  let authorSupports = authorGems.filter(x => [...gems.values()].some(y => y.name === x.name && y.is_support));
   let sup = null, preservedGems = null;
   if (authorSupports.length >= Math.min(4, links-1) && authorGems.length <= links && supBudget.left() > 0) {
-    const c = {...base,skills:{...base.skills,add_groups:[{...base.skills.add_groups[0],gems:authorGems}]}};
-    const r = runPob({input:fs.readFileSync(file),scenario:'sustained',changes:c,full:true});supBudget.take(1);
-    const applied = new Set((r.applied_supports??[]).map(x=>x.name));
+    let c = {...base,skills:{...base.skills,add_groups:[{...base.skills.add_groups[0],gems:authorGems}]}};
+    let r = runPob({input:fs.readFileSync(file),scenario:'sustained',changes:c,full:true});supBudget.take(1);
+    let applied = new Set((r.applied_supports??[]).map(x=>x.name));
+    const applicable=authorGems.filter(x=>!supportSet.has(x.name)||applied.has(x.name)&&!supportProbeVeto(x.name,r));
+    if(applicable.length<authorGems.length&&applicable.filter(x=>supportSet.has(x.name)).length>=Math.min(4,links-1)&&supBudget.left()>0){
+      // Reopen the filtered link before using it as a prior: an unapplied minion Support
+      // can still change upstream costs, so removing it is never treated as a free no-op.
+      authorGems=applicable;authorSupports=authorGems.filter(x=>supportSet.has(x.name));
+      c={...base,skills:{...base.skills,add_groups:[{...base.skills.add_groups[0],gems:authorGems}]}};
+      r=runPob({input:fs.readFileSync(file),scenario:'sustained',changes:c,full:true});supBudget.take(1);
+      applied=new Set((r.applied_supports??[]).map(x=>x.name));
+    }
     if (!r.error && bestDps(r)>0 && authorSupports.every(s=>applied.has(s.name)&&!supportProbeVeto(s.name,r))) {
       const curseReserve=curseRepairVariants(build,gems,r.output?.EnemyCurseLimit).length;
       if(curseReserve){budget=budget.sub(Math.max(0,budget.left()-curseReserve));supBudget=budget.sub(budget.left()-SEED_TAIL_CALCS);}

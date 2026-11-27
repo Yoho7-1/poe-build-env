@@ -59,10 +59,14 @@ function criteria(request, report, gems) {
   for (const [k, min] of Object.entries(request.minimum_requirements ?? {})) if (min != null) add(`minimum:${k}`, Number.isFinite(m[k]) ? m[k] >= min : null, { value: m[k] ?? null, minimum: min });
   if (request.mandatory?.mana_sustained) add('mandatory:mana_sustained', Number.isFinite(m.mana_sustain) ? m.mana_sustain >= 0 : null, m.mana_sustain ?? null);
   if (request.mandatory?.resistances_capped) { const r = m.resists; const v = r ? ['fire', 'cold', 'lightning'].map(k => r[k]) : null; add('mandatory:resistances_capped', v?.every(Number.isFinite) ? v.every(x => x >= 75) : null, r ?? null); }
+  if(Number.isFinite(request.budget?.amount))add('budget',report?.prototype_gate?.within_budget===true&&report?.budget?.status==='within_budget'?true:report?.budget?.status==='over_budget'?false:null,{status:report?.budget?.status??null,amount:request.budget.amount,currency:request.budget.currency,league:request.league??null,platform:request.platform??null});
   // Robustness judges only stated minimums/mandatory criteria; without them it reports no_request_criteria (not applicable).
   const stated = Object.values(request.minimum_requirements ?? {}).some(v => v != null) || Object.values(request.mandatory ?? {}).some(v => v != null);
   const rb = report?.robustness;
-  if (stated) add('scenarios', rb?.status === 'done' && ['pass', 'fail'].includes(rb.overall) ? rb.overall === 'pass' : null, rb ? { status: rb.status, overall: rb.overall ?? null } : null);
+  const assessment=rb?.request_assessment;
+  const scenarioDone=assessment?.scope==='mandatory_endgame_only'?assessment.status==='done'&&!assessment.missing_mandatory?.length:rb?.status==='done';
+  const overall=assessment?.scope==='mandatory_endgame_only'?assessment.overall:rb?.overall;
+  if (stated) add('scenarios', scenarioDone && ['pass', 'fail'].includes(overall) ? overall === 'pass' : null, rb ? { status: rb.status, overall: overall ?? null,request_assessment:assessment??null } : null);
   return out;
 }
 

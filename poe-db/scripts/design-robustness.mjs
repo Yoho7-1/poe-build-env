@@ -75,6 +75,8 @@ export function scenarioMetrics(base, row, { kind, playerChanged }) {
     ehp: d.ehp ?? null, weakest_max_hit: hits.length ? Math.min(...hits) : null, weakest_type: d.weakest_type ?? null, max_hit: d.max_hit ?? null,
     hits_to_die: d.hits_to_die ?? null, hits_to_die_rare: kind === 'rare' ? d.hits_to_die ?? null : null, hits_to_die_boss: kind === 'boss' ? d.hits_to_die ?? null : null, hit_verdict: d.verdict ?? null, life: d.pool?.life ?? null, energy_shield: d.pool?.energy_shield ?? null,
     resists: { ...d.resists }, resists_capped: Math.min(...res.map(v => v ?? -100)),
+    life_cost_sustain:d.resources?.life?.cost_per_s>0?num(d.resources.life.net):null,
+    es_cost_sustain:d.resources?.es?.cost_per_s>0?num(d.resources.es.net):null,
     // Scenario rows now report mana; the baseline value is used only for unchanged players without a row value.
     mana_sustain: num(d.mana?.sustain) ?? (playerChanged ? null : base.mana_sustain),
     mana_sustain_basis: num(d.mana?.sustain) != null ? 'scenario' : playerChanged ? 'unknown_player_changed_by_scenario' : 'baseline' };
@@ -297,6 +299,10 @@ export function robustnessReport({ xml, request, out = null, budgetCalcs = 40, m
     stress: { criteria: stressCriteria, failed: stress.filter(s => s.status === 'fail').map(s => s.id), unknown: stress.filter(s => s.status === 'unknown').map(s => s.id), note: 'Stress scenarios do not decide overall unless made mandatory' },
     scenarios: Object.fromEntries(scenarios.map(s => [s.id, s.status])),
     map_mods_to_avoid: scenarios.filter(s => s.verdict === 'avoid').map(s => s.id), map_mods_caution: scenarios.filter(s => s.verdict === 'caution').map(s => s.id) };
+  // Endgame request coverage is separate from optional stress/progression coverage. A completed
+  // mandatory failure stays a failure even when an unrelated progression sweep did not fit.
+  // Certification continues to require the full report's original status === done.
+  report.request_assessment={scope:'mandatory_endgame_only',status:report.baseline?.export?.valid===true&&!missingMandatory.length&&mandatory.length&&['pass','fail'].includes(report.summary.overall)?'done':'partial',overall:report.summary.overall,missing_mandatory:missingMandatory};
   Object.assign(report, { scenarios, omitted, errors, not_checked: NOT_CHECKED, disclaimer });
   if (out) { fs.mkdirSync(out, { recursive: true }); atomicJson(path.join(out, 'report.json'), report); report.report = rel(path.join(out, 'report.json')); }
   return report;

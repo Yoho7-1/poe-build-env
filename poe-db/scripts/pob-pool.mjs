@@ -47,7 +47,9 @@ class HostFailure extends Error {}
 
 function hostState(name) {
   const dir = path.join(sourceDirectory, name);
-  const created = mtime(dir) == null ? null : fs.statSync(dir).birthtimeMs;
+  // Another process may reap an idle host while it is being enumerated. One guarded stat
+  // avoids the exists/stat race that otherwise escapes the HostFailure fallback.
+  let created=null;try{created=fs.statSync(dir).birthtimeMs;}catch(e){if(e.code!=='ENOENT')throw e;}
   if (created == null) return { name, dir, state: 'gone' };
   const pid = Number(readText(path.join(dir, 'pid')));
   const beat = mtime(path.join(dir, 'heartbeat'));

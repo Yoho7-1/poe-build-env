@@ -12,7 +12,7 @@ import {quoteRequests,quoteDraft} from './price-finalize.mjs';
 // state and caller hard filters are mandatory; only named monetary rejections
 // may be deferred. Unknown checks remain visible and cannot certify delivery.
 export function prototypeHandoff(rows,request){
- const monetary=new Set(['complete_budget_unconfirmed','delivery_gate_unconfirmed','local_packages_unconfirmed']);
+ const monetary=new Set(['budget_not_verified','complete_budget_unconfirmed','delivery_gate_unconfirmed','local_packages_unconfirmed']);
  const pool=[];
  for(const row of rows??[]){
   const verification=row.export_verification;
@@ -86,7 +86,7 @@ function workflowUnlocked({request,out,generationCalcs=40,refinementCalcs=12,run
   report.prototype='prototype.xml';report.prototype_gate=candidate.prototype_gate;report.metrics=candidate.metrics;
   report.budget=candidate.ledger??candidate.budget?.complete_kit??null;
   report.robustness={status:'omitted',reason:'not_requested'};
-  if(request.robustness){try{const r=robustnessReport({xml:path.join(dir,'prototype.xml'),request,out:path.join(dir,'robustness'),budgetCalcs:request.robustness.budget_calcs,...(request.robustness.mandatory_scenarios?{mandatoryScenarios:request.robustness.mandatory_scenarios}:{})});report.robustness={status:r.status,overall:r.summary.overall,summary:r.summary,budget:r.budget,xml_sha256:r.xml_sha256,baseline:r.baseline,request:r.request};}catch(e){report.robustness={status:'failed',reason:e.message};}}
+  if(request.robustness){try{const r=robustnessReport({xml:path.join(dir,'prototype.xml'),request,out:path.join(dir,'robustness'),budgetCalcs:request.robustness.budget_calcs,...(request.robustness.mandatory_scenarios?{mandatoryScenarios:request.robustness.mandatory_scenarios}:{})});report.robustness={status:r.status,overall:r.summary.overall,request_assessment:r.request_assessment,summary:r.summary,budget:r.budget,xml_sha256:r.xml_sha256,baseline:r.baseline,request:r.request};}catch(e){report.robustness={status:'failed',reason:e.message};}}
   report.coverage={replay:candidate.export_verification??{status:'unknown'},mechanics:state.checks?.mechanics??{status:'unknown'},scenarios:report.robustness,acquisition:state.checks?.acquisition??{status:'unknown'},request_fit:{status:candidate.prototype_gate.eligible?'pass':'unknown',gate:candidate.prototype_gate}};
   const qr=quoteRequests([{...candidate,index:0,ledger:report.budget}]);atomicJson(path.join(dir,'quote-requests.json'),qr);atomicJson(path.join(dir,'quote-draft.json'),quoteDraft(qr,{league:request.league??null,platform:request.platform??null}));
   report.status=report.stages.some(s=>s.status==='failed'||s.status==='partial')?'partial':'unconfirmed';

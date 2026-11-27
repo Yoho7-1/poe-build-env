@@ -12,6 +12,17 @@ import { runPersistent, listHosts, poolStats } from '../scripts/pob-pool.mjs';
 import { dbRoot } from '../scripts/workspace.mjs';
 
 const fixture = name => fs.readFileSync(path.join(dbRoot, 'fixtures', name), 'utf8');
+test('host enumeration tolerates a concurrently reaped directory without a second stat',()=>{
+ const dir=path.join(dbRoot,'vendor','pob','src'),name='.agent-host-race-control',target=path.join(dir,name);
+ const originalRead=fs.readdirSync,originalStat=fs.statSync;let calls=0;
+ try{
+  fs.readdirSync=(p,...args)=>String(p)===dir?[name]:originalRead(p,...args);
+  fs.statSync=(p,...args)=>{if(String(p)!==target)return originalStat(p,...args);calls++;if(calls>1)throw Object.assign(Error('gone'),{code:'ENOENT'});return {birthtimeMs:Date.now()};};
+  assert.doesNotThrow(()=>listHosts());assert.equal(calls,1);
+  fs.statSync=(p,...args)=>{if(String(p)===target)throw Object.assign(Error('gone'),{code:'ENOENT'});return originalStat(p,...args);};
+  assert.equal(listHosts()[0].state,'gone');
+ }finally{fs.readdirSync=originalRead;fs.statSync=originalStat;}
+});
 // Everything a calculation returns except bookkeeping of this particular run.
 const comparable = r => {
   const { computed_at, cache_hit, ...rest } = r;

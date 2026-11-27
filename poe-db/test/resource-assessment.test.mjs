@@ -1,6 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { resourceModel, resourceAssessment, resourceRateBoundary } from '../scripts/analysis-core.mjs';
+import {hardFilters} from '../scripts/design-blueprint.mjs';
+
+test('EB event payment uses continuous ES cost when the pinned ESCost field is zero',()=>{
+ const model=resourceModel({Speed:4,ESCost:0,ESPerSecondCost:80,EnergyShield:15,EnergyShieldRegenRecovery:0});
+ assert.equal(model.es.payment.event_cost,20);assert.equal(model.es.payment.affordable,false);
+ assert.equal(model.es.net,-80);
+ const failures=hardFilters({dps:1,mana_sustain:10,es_cost_sustain:-80},{});
+ assert.ok(failures.some(f=>f.code==='es_cost_not_sustained'));
+ assert.equal(hardFilters({dps:1,mana_sustain:10,es_cost_sustain:1},{}).length,0);
+});
 test('continuous deficit and affordability do not establish gameplay upkeep',()=>{
  const m=resourceModel({ManaPerSecondCost:100,ManaCost:10,ManaUnreserved:50,ManaRegenRecovery:5});
  const a=resourceAssessment(m); assert.equal(a.continuous.mana.affordable,true); assert.equal(a.continuous.mana.net,-95);

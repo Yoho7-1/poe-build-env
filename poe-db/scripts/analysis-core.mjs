@@ -101,7 +101,8 @@ export function resourceModel(o, { useRate = DEFAULT_USE_RATE } = {}) {
   return { basis: 'single_target', use_rate: { assumed: continuous ? 'continuous' : useRate, pob: pob ?? null, scale, source: continuous ? 'pob_continuous' : 'assumed_typical_use_rate' },
     mana: {...one(o.ManaPerSecondCost, num(o.ManaRegenRecovery) ?? num(o.ManaRegen), o.ManaLeechGainRate, o.ManaOnHitRate, o.MaxManaLeechRate, o.ManaRecoup, o.ManaOnKill, o.ManaCost, num(o.ManaCostPayablePool) ?? o.ManaUnreserved),regen_known:num(o.ManaRegenRecovery) != null || num(o.ManaRegen) != null},
     life: {...one(o.LifePerSecondCost, o.LifeRegenRecovery, o.LifeLeechGainRate, o.LifeOnHitRate, o.MaxLifeLeechRate, o.LifeRecoup, o.LifeOnKill, o.LifeCost, o.LifeUnreserved),regen_known:num(o.LifeRegenRecovery)!=null},
-    es: {...one(o.ESPerSecondCost, o.EnergyShieldRegenRecovery, o.EnergyShieldLeechGainRate, o.EnergyShieldOnHitRate, o.MaxEnergyShieldLeechRate, o.EnergyShieldRecoup, o.EnergyShieldOnKill, o.ESCost, o.EnergyShield),regen_known:num(o.EnergyShieldRegenRecovery)!=null} };
+    // EB costs are exported as ESPerSecondCost while ESCost can remain zero in the pinned engine.
+    es: {...one(o.ESPerSecondCost, o.EnergyShieldRegenRecovery, o.EnergyShieldLeechGainRate, o.EnergyShieldOnHitRate, o.MaxEnergyShieldLeechRate, o.EnergyShieldRecoup, o.EnergyShieldOnKill, o.ESCost>0?o.ESCost:o.ESPerSecondCost>0&&pob>0?o.ESPerSecondCost/pob:o.ESCost, o.EnergyShield),regen_known:num(o.EnergyShieldRegenRecovery)!=null} };
 }
 
 export const metrics = {

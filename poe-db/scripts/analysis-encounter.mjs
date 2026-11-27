@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { runBatch, defaultConcurrency } from './analysis-engine.mjs';
-import { canonicalJson, effectiveDps, metrics as coreMetrics } from './analysis-core.mjs';
+import { canonicalJson, effectiveDps, metrics as coreMetrics,resourceModel } from './analysis-core.mjs';
 import { buildEncounter, cleanSpec, mergeChanges, parseEnemy, isBossOnly } from './encounter.mjs';
 import { loadEnemyDb, bandOfTier, enemyLife } from './enemy-db.mjs';
 import { loadBossScenarios, dotOf } from './analysis-bosses.mjs';
@@ -45,7 +45,7 @@ export function defenceOf(o) {
     avoidance: { block: num(o.EffectiveBlockChance) ?? num(o.BlockChance), spell_block: num(o.EffectiveSpellBlockChance) ?? num(o.SpellBlockChance), suppression: num(o.EffectiveSpellSuppressionChance) ?? num(o.SpellSuppressionChance) },
     recovery_per_s: { life_regen: round(regen, 1), life_leech: round(leech, 1), es_regen: round(esRegen, 1), total: round(regen + leech + esRegen, 1) },
     // Same reading as design metrics: recovery + leech minus spending per second; null when PoB reports no cost/regen.
-    mana: { sustain: round(coreMetrics.mana_sustain.read(o), 1), cost: num(o.ManaCost), unreserved: num(o.ManaUnreserved) }
+    resources:resourceModel(o),mana: { sustain: round(coreMetrics.mana_sustain.read(o), 1), cost: num(o.ManaCost), unreserved: num(o.ManaUnreserved) }
   };
 }
 

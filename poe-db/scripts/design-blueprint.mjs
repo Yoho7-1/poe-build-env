@@ -383,6 +383,7 @@ export function hardFilters(m, request) {
   if (m.life_unreserved != null && m.life_unreserved <= 0) fail.push({ code: 'life_reserved_out', detail: 'no unreserved life' });
   // Skills paid with life (Blood Magic-type costs) must be covered by life recovery at the assumed use rate.
   if (m.life_cost_sustain != null && m.life_cost_sustain < 0) fail.push({ code: 'life_cost_not_sustained', detail: `life recovery minus life cost ${m.life_cost_sustain}/s at the assumed use rate` });
+  if (m.es_cost_sustain != null && m.es_cost_sustain < 0) fail.push({ code:'es_cost_not_sustained',detail:`ES recovery minus ES cost ${m.es_cost_sustain}/s at the assumed use rate; recharge and shared EB/MoM recovery are not established` });
   if (m.unparsed_item_mods > 0) fail.push({ code: 'unparsed_item_mods', detail: `${m.unparsed_item_mods} kit modifiers not parsed by PoB` });
   return fail;
 }

@@ -9,6 +9,15 @@ const report = (metrics, extra = {}) => ({ request: task.request, prototype: 'pr
   robustness: { status: 'done', overall: 'pass' }, calculations: { total_used: 50 }, ...extra });
 const good = { boss_dps: 1e5, rare_dps: 2e5, ehp: 3e4, weakest_max_hit: 6000, life: 5000, mana_sustain: 2 };
 
+test('an unpriced conditional trap XML never passes its explicit budget',()=>{
+ const t=SCOREBOARD_TASKS.find(t=>t.id==='saboteur-explosive-trap');
+ const r={...report(good),request:t.request,build:{ascendancy:'Saboteur',main_gems:[{name:'Explosive Trap'}]},budget:{status:'unconfirmed'}};
+ const db=new Map([['trap',{name:'Explosive Trap',is_support:false,types:['Spell','Trap','Damage'],tags:[]}]]);
+ assert.equal(scoreTask(t,r,'.',{gems:db}).constraints.request_fit,null);
+ assert.equal(scoreTask(t,{...r,budget:{status:'over_budget'}},'.',{gems:db}).constraints.request_fit,false);
+ assert.equal(scoreTask(t,{...r,budget:{status:'within_budget'},prototype_gate:{within_budget:true}},'.',{gems:db}).constraints.request_fit,true);
+});
+
 test('scoreboard: tasks are tiered, independent families do not leak into validation', () => {
   const sig = new Set(SCOREBOARD_TASKS.filter(t => t.tier === 'validation').map(t => t.signature));
   assert.ok(SCOREBOARD_TASKS.filter(t => t.tier === 'independent').length >= 4);
@@ -32,6 +41,15 @@ test('scoreboard: request fit checks minimums, mandatory criteria and scenarios;
   assert.equal(noCriteria.criteria.some(c => c.name === 'scenarios'), false); assert.equal(noCriteria.constraints.request_fit, true);
   const none = scoreTask(task, null, '.', { gems, error: 'boom' });
   assert.equal(none.status, 'no_prototype'); assert.equal(none.constraints.request_fit, null);
+});
+
+test('request scenarios distinguish complete mandatory evidence from optional partial coverage',()=>{
+ const rb={status:'partial',overall:'pass',request_assessment:{scope:'mandatory_endgame_only',status:'done',overall:'pass',missing_mandatory:[]}};
+ assert.equal(scoreTask(task,report(good,{robustness:rb}),'.',{gems}).constraints.request_fit,true);
+ assert.equal(scoreTask(task,report(good,{robustness:{...rb,request_assessment:{...rb.request_assessment,overall:'fail'}}}),'.',{gems}).constraints.request_fit,false);
+ assert.equal(scoreTask(task,report(good,{robustness:{...rb,request_assessment:{...rb.request_assessment,status:'partial',missing_mandatory:['rare:partial_flasks']}}}),'.',{gems}).constraints.request_fit,null);
+ // Legacy partial reports without exact mandatory coverage remain unknown.
+ assert.equal(scoreTask(task,report(good,{robustness:{status:'partial',overall:'pass'}}),'.',{gems}).constraints.request_fit,null);
 });
 
 test('scoreboard: comparison of two stored runs reuses tier rules and blocks regressions', () => {

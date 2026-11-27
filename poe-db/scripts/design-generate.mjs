@@ -358,7 +358,9 @@ export function authorActionIdentity(group,target,run,table=pobGems()) {
  const selected=(run.active_skills??[]).find(s=>s.main&&s.group===group.index);
  const source=group.gems.filter(x=>x.enabled!==false).map(gem=>({gem,data:table.get(gem.skill_id)??[...table.values()].find(y=>y.key===gem.gem_id||y.name===gem.name)})).find(x=>x.data&&(x.data.grantedEffectId===target.id||x.data.vaalGem&&x.data.secondaryGrantedEffectId===target.id));
  const same=!!source&&table.has(target.id)&&selected?.id===target.id;
- return {same_action:same,selected_effect:selected?.id??null,target_effect:target.id,source_effect:source?.data.grantedEffectId??null,relation:!same?'requires_provider_revalidation':source.data.grantedEffectId===target.id?'exact':'vaal_secondary',gems:same?group.gems.filter(x=>x.enabled!==false).map(x=>({name:x===source.gem?target.name:x.name,level:x===source.gem?Math.min(20,target.natural_max_level??20):x.level,quality:x===source.gem?20:x.quality})):null};
+ const selectedSource=group.gems.find(x=>x.enabled!==false&&table.get(x.skill_id)?.grantedEffectId===selected?.id);
+ const adapted=selectedSource?group.gems.filter(x=>x.enabled!==false).map(x=>({name:x===selectedSource?target.name:x.name,level:x===selectedSource?Math.min(20,target.natural_max_level??20):x.level,quality:x===selectedSource?20:x.quality})):null;
+ return {same_action:same,selected_effect:selected?.id??null,target_effect:target.id,source_effect:source?.data.grantedEffectId??null,relation:!same?'requires_provider_revalidation':source.data.grantedEffectId===target.id?'exact':'vaal_secondary',gems:same?group.gems.filter(x=>x.enabled!==false).map(x=>({name:x===source.gem?target.name:x.name,level:x===source.gem?Math.min(20,target.natural_max_level??20):x.level,quality:x===source.gem?20:x.quality})):null,adapted_gems:adapted};
 }
 
 function probeSupports({ file, base, g, request, gems, budget, concurrency, links, cap = 40, prior = null }) {
@@ -377,13 +379,17 @@ function probeSupports({ file, base, g, request, gems, budget, concurrency, link
   const probes = pool.map(s => { const r = res.get(mk(s)), veto = r && !r.error ? supportProbeVeto(s.name, r) : null; return { name: s.name, applied: !!r && !r.error && (r.applied_supports ?? []).some(a => a.name === s.name), dps: bestDps(r), error: r?.error ?? null, ...(veto ? { vetoed: veto.id, veto_evidence: veto.evidence } : {}) }; })
     .filter(p => p.applied).map(p => ({ ...p, gain_pct: b0 > 0 ? round((p.dps / b0 - 1) * 100, 1) : null })).sort((a, b) => b.dps - a.dps);
   const chosen = prior ? prior.gems.filter(x=>[...gems.values()].some(g=>g.is_support&&g.name===x.name)).map(x=>x.name) : [];
-  for (const p of prior ? [] : probes) { if (chosen.length >= links - 1) break; if (p.dps > b0 && !p.vetoed) chosen.push(p.name); }
+  const priorNames=[...chosen];
+  for (const p of probes) { if (chosen.length >= links - 1) break; if (p.dps > b0 && !p.vetoed&&!chosen.includes(p.name)) chosen.push(p.name); }
   const combination = (names, preserve = false) => ({...base,skills:{...base.skills,add_groups:base.skills.add_groups.map((gr,i)=>i===0?{...gr,gems:[...(prior?prior.gems.filter(x=>![...gems.values()].some(g=>g.is_support&&g.name===x.name)):gr.gems),...names.map(n=>(preserve?prior?.gems.find(x=>x.name===n):null)??gemSpec([...gems.values()].find(x=>x.name===n&&x.is_support)))]}:gr)}});
   // Joint neighbours use only this stage's remaining allocation; never displace
   // a measured whole architecture with a sum of isolated gains.
-  let whole=combination(chosen,true),wholeRun=prior?.run??null;
+  let whole=combination(chosen,true),wholeRun=JSON.stringify(chosen)===JSON.stringify(priorNames)?prior?.run??null:null;
   const jointEvidence=[];
   if(!wholeRun&&budget.left()>0){const v=batch(file,[whole],budget,concurrency);wholeRun=v.get?.(whole);}
+  if(prior&&chosen.length>priorNames.length&&(!wholeRun||wholeRun.error||!chosen.every(n=>(wholeRun.applied_supports??[]).some(s=>s.name===n)&&!supportProbeVeto(n,wholeRun)))){
+    chosen.splice(0,chosen.length,...priorNames);whole=combination(chosen,true);wholeRun=prior.run;
+  }
   // Compare a complete isolated-ranked challenger before retaining an author link.
   if(prior&&budget.left()>0){
     const ranked=probes.filter(p=>p.dps>b0&&!p.vetoed).slice(0,links-1).map(p=>p.name);
@@ -947,11 +953,17 @@ function evaluateSeeded({ dir, row, request, gems, budget, concurrency, links, s
   if(itemRepairVariants.length)budget=budget.sub(Math.max(0,budget.left()-itemRepairVariants.length));
   let supBudget = budget.sub(budget.left() - SEED_TAIL_CALCS);
   // Test the author's complete architecture before dismantling it for isolated probes.
-  const authorLink = authorLinkWithinLimit(actionIdentity.gems ?? [], links, new Set([...gems.values()].filter(g=>g.is_support).map(g=>g.name)));
+  const supportSet=new Set([...gems.values()].filter(g=>g.is_support).map(g=>g.name));
+  let linkGems=actionIdentity.gems??actionIdentity.adapted_gems??[];
+  // A shared secondary damage action is optional only when the selected main action needs no provider.
+  // This alternative keeps the measured supports; entity providers are never silently removed.
+  const sourceNeeds=externalSourceNeeds(g.name);
+  if(Array.isArray(sourceNeeds)&&sourceNeeds.length===0)linkGems=linkGems.filter(x=>supportSet.has(x.name)||x.name===g.name);
+  const authorLink = authorLinkWithinLimit(linkGems, links, supportSet);
   const authorGems = authorLink.gems;
   const authorSupports = authorGems.filter(x => [...gems.values()].some(y => y.name === x.name && y.is_support));
   let sup = null, preservedGems = null;
-  if (actionIdentity.same_action && authorSupports.length >= Math.min(5, links-1) && authorGems.length <= links && supBudget.left() > 0) {
+  if (authorSupports.length >= Math.min(4, links-1) && authorGems.length <= links && supBudget.left() > 0) {
     const c = {...base,skills:{...base.skills,add_groups:[{...base.skills.add_groups[0],gems:authorGems}]}};
     const r = runPob({input:fs.readFileSync(file),scenario:'sustained',changes:c,full:true});supBudget.take(1);
     const applied = new Set((r.applied_supports??[]).map(x=>x.name));

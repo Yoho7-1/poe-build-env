@@ -906,7 +906,7 @@ export const SCREEN_SHARE = 0.35;                       // F5: screening share o
 export const SCRATCH_TAIL_CALCS = 5;
 export const REPAIR_SHARE = 0.3;                        // scratch share kept for mana/attribute repairs
 export const SEED_TAIL_CALCS = 4;                        // after supports: final run, group rewrite, tree trim, a repair
-export const SEED_FINISH_CALCS = 6;                      // saved run, two bounded repairs, export replay, boss + rare
+export const SEED_FINISH_CALCS = 4;                      // saved run, export replay, boss + rare; repairs reserve below
 export const SEED_MIN_CALCS = 1 + SEED_TAIL_CALCS + SEED_FINISH_CALCS + 2; // config run + repairs tail + finish + two support probes
 export const JOB_MIN_CALCS = { scratch: 0, seed: SEED_MIN_CALCS };
 function evaluateSeeded({ dir, row, request, gems, budget, concurrency, links, seed }) {
@@ -933,6 +933,11 @@ function evaluateSeeded({ dir, row, request, gems, budget, concurrency, links, s
   const authorRun = runPob({ input: fs.readFileSync(file), scenario: 'sustained', full: true });
   const author = authorRun.config ?? {};
   budget.take(1);
+  // Reserve repair probes only for a stated requirement or an observed author resource deficit.
+  // Taking two support probes from every healthy seed changes its chosen link and can create a deficit.
+  const authorResources=resourceModel(authorRun.output);
+  const repairReserve=Object.values(request.minimum_requirements??{}).some(v=>v!=null)||Object.values(request.mandatory??{}).some(v=>v===true)||['mana','life','es'].some(k=>authorResources[k].cost_per_s>0&&authorResources[k].net<0);
+  if(repairReserve&&budget.left()>=SEED_TAIL_CALCS+2)budget=budget.sub(budget.left()-2);
   const actionIdentity=authorActionIdentity(grp,g,authorRun);
   const nc = neutralConfig(author, defaults, Object.keys(scenarios.sustained.config), pobConfigVars(), { sameAction: actionIdentity.same_action });
   const config = {...nc.config,customMods:''};

@@ -30,7 +30,7 @@ import { calculatedState, verifyStateExport } from './design-state.mjs';
 import { orderByModel, modelProvenance } from './model-order.mjs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { dbRoot, projectRoot, flags, readJson, atomicJson } from './workspace.mjs';
+import { dbRoot, projectRoot, flags, readJson, atomicJson, resolveBaseXml } from './workspace.mjs';
 import { runPob, newPob, inspectBuild, scenarios, pobConfigVars } from './pob.mjs';
 import { validatePrototype, specFromInspect, supportProbeVeto, externalSourceNeeds } from './mechanic-validate.mjs';
 import { foundationReport, chooseNormGroup, sustainComponents, corpusNorms } from './corpus-norms.mjs';
@@ -1104,6 +1104,8 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
   marketContext({request,data:localPrices});
 
   const robustness=robustnessOptions(request);
+  // Stage handoffs record project-relative XML paths; a CLI started outside the project root must still find them.
+  request.local_base_xml=resolveBaseXml(request.local_base_xml);
   if(request.local_base_xml)return generateLocalPackages({request,localPrices,out,budgetCalcs,checkpoint});
   if (!Number.isSafeInteger(noProgressLimit) || noProgressLimit < 1) throw Error('noProgressLimit must be a positive integer');
   if (!['both', 'only', 'none'].includes(seed)) throw new Error('--seed must be both|only|none');

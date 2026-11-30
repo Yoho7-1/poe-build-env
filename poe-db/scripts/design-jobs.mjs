@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { operationLock } from './operation-lock.mjs';
 export { operationLock } from './operation-lock.mjs';
-import { atomicJson, readJson, safeId, projectRoot, flags } from './workspace.mjs';
+import { atomicJson, readJson, safeId, projectRoot, flags, resolveBaseXml } from './workspace.mjs';
 import { runtimeFingerprint } from './learning.mjs';
 import { selectedModel } from './model-order.mjs';
 import { validateRequest, assertSupportedCriteria } from './design-blueprint.mjs';
@@ -27,6 +27,7 @@ export function createJob(request, {root=projectRoot, budgetCalcs=100, limit=1, 
   for (const value of [budgetCalcs,limit,screen]) if(!Number.isSafeInteger(value)||value<1) throw Error('Job limits must be positive integers');
   if(wallTimeMs!=null&&(!Number.isSafeInteger(wallTimeMs)||wallTimeMs<1))throw Error('Wall time must be a positive integer or null');
   marketContext({request,data:request.local_prices??null});
+  request.local_base_xml=resolveBaseXml(request.local_base_xml);
   const inputBindings=(Array.isArray(request.local_base_xml)?request.local_base_xml:request.local_base_xml?[request.local_base_xml]:[]).map(file=>({file,sha256:createHash('sha256').update(fs.readFileSync(file)).digest('hex')}));
   const id=randomUUID();
   const job={schema:'poe-design-job/1',id,request,input_bindings:inputBindings,limits:{budget_calcs:budgetCalcs,limit,screen,wall_time_ms:wallTimeMs},provenance:provenance(),status:'created',stage:'candidates',stages:{},result:null,created_at:new Date().toISOString(),limitations:['Generation checkpoints completed screening groups and architectures; interrupted units are omitted with reserved calculations retained.','Shared logical PoB evaluation reservations include cache lookups, auxiliary calls and explicit variants; interrupted batch reservations are retained. Unbounded node_power is omitted. Stop/deadline prevent new dispatch; active calls settle cooperatively.']};

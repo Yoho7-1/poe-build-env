@@ -1,6 +1,6 @@
 # План после architecture-retention acceptance
 
-Обновление 30.11.2026: код 2d1109d — 10/10 valid, 9 fit, 0 certified, artifact QA 10/10 ([отчёт](progress/metered-budget-acceptance.md)). Пункты ниже остаются evidence gaps для certification; ближайшие — saboteur budget evidence (единственный unknown fit) и utility трёх damage-non-positive Supports.
+Обновление 30.11.2026: код 2d1109d — 10/10 valid, 9 fit, 0 certified, artifact QA 10/10 ([отчёт](progress/metered-budget-acceptance.md)). Пункты ниже остаются evidence gaps для certification; Saboteur budget закрывается только пользовательскими quotes или будущей заменой author rares на оцениваемые предметы; ближайший кодовый пункт — utility трёх damage-non-positive Supports.
 
 Код4f5f10d: 7/10 replay-valid, 5 request-fit, 0 certified; tests516/516. [Поимённые результаты и причины](progress/architecture-boundary-retention.md). Прежние пять fits сохранены, два дополнительных не получены. Это bounded correctness/conditional delivery, не общий production upgrade.
 

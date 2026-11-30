@@ -2,7 +2,7 @@
 
 Старт AGENTS -> bootstrap -> NEXT-SESSION -> HANDOFF.local -> SYSTEM-ROADMAP. Один integration owner, без новых чатов/агентов.
 
-Текущее (30.11.2026): код 2d1109d, tests 525/525, frozen acceptance 160+24+30 из корня проекта: 10/10 replay-valid, 9 request-fit (unknown только saboteur budget), 0 certified; artifact QA 10/10 (share/import/fresh replay, ASCII Notes, RU guides, support evidence). Исправлены неоплаченный build degen (RF/Blood Rage), недосчёт job budget (Skeletons терял прототип) и cwd-зависимые пути refinement. Табло запускать только из корня проекта. Отчёт: progress/metered-budget-acceptance.md. Абзац ниже — предыдущее состояние 4f5f10d.
+Текущее (30.11.2026): код 2d1109d, tests 525/525, frozen acceptance 160+24+30 из корня проекта: 10/10 replay-valid, 9 request-fit (unknown только saboteur budget), 0 certified; artifact QA 10/10 (share/import/fresh replay, ASCII Notes, RU guides, support evidence). Исправлены неоплаченный build degen (RF/Blood Rage), недосчёт job budget (Skeletons терял прототип) и cwd-зависимые пути refinement. Табло запускать только из корня проекта. Saboteur budget unknown — нехватка quotes (10 author rares), не дефект; delivered quote-requests теперь несут market_reference (29a7753). Отчёт: progress/metered-budget-acceptance.md. Абзац ниже — предыдущее состояние 4f5f10d.
 
 Код4f5f10d, tests516/516, 7/10 replay-valid, 5 request-fit, 0 certified, 1890logical evaluations +42exact artifact calls. Frozen scoreboard-architecture-retention-release-20261127, те же160+24+30. Поимённая база e25f0f5/62daa96 сохранена без rerun:6valid/5fit/0certified. Прежние пять fits сохранены; цель+2fit не достигнута. Подробности и ограничения: progress/architecture-boundary-retention.md.
 

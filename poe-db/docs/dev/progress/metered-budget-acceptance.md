@@ -28,3 +28,11 @@
 - Оставшийся unknown: `saboteur-explosive-trap:budget` (цены/acquisition). Certified 0: ограничения из SYSTEM-ROADMAP (author unparsed, scenarios, utility costs, gameplay upkeep) не сняты.
 - Время прогона зависит от calculation cache и не доказывает ускорение.
 - QA-лимит 60 вызовов израсходован полностью; при большем числе задач его нужно поднять.
+
+## Saboteur budget (29a7753)
+
+Единственный unknown fit — `saboteur-explosive-trap:budget` (300 chaos). Это не дефект расчёта: бюджет требует датированных подтверждённых quotes на delivered variants, а их нет ни для одной из 17 позиций (`variant_quote_missing`): 10 готовых rare предметов автора, 5 flasks, Gemcutter's Prism x20, Vaal Grace. Рыночный feed не оценивает готовые rare; локальный snapshot устарел (6 дней при пороге 3).
+
+Найден и исправлен дефект выдачи: workflow писал `quote-requests.json` без `market_reference`, хотя LOCAL-PRICES это обещает (их добавлял только `price ledger finalize`). Теперь строки несут справочную цену локального snapshot или причину её отсутствия. Контроль Saboteur: Atziri's Foible ~4c, Prism 1.7c/шт., Vaal Grace ~130c (`variant_not_priced`), все `stale_snapshot`; rares и flasks — unknown с причиной. Справочные цены не quotes и не переводят budget в pass.
+
+Закрыть unknown можно только данными: свежий `price refresh` (сеть, по запросу пользователя) и пользовательские quotes на 10 rares и flasks по `quote-draft.json`; либо отдельная функция — замена авторских rare на оцениваемые предметы под бюджет (не реализована).

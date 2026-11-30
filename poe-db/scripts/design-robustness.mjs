@@ -302,7 +302,7 @@ export function robustnessReport({ xml, request, out = null, budgetCalcs = 40, m
   // Endgame request coverage is separate from optional stress/progression coverage. A completed
   // mandatory failure stays a failure even when an unrelated progression sweep did not fit.
   // Certification continues to require the full report's original status === done.
-  report.request_assessment={scope:'mandatory_endgame_only',status:report.baseline?.export?.valid===true&&!missingMandatory.length&&mandatory.length&&['pass','fail'].includes(report.summary.overall)?'done':'partial',overall:report.summary.overall,missing_mandatory:missingMandatory};
+  report.request_assessment={scope:'mandatory_endgame_only',status:report.baseline?.export?.valid===true&&!missingMandatory.length&&mandatory.length&&(mandatoryResolved!=='all'||report.status==='done')&&['pass','fail'].includes(report.summary.overall)?'done':'partial',overall:report.summary.overall,missing_mandatory:missingMandatory};
   Object.assign(report, { scenarios, omitted, errors, not_checked: NOT_CHECKED, disclaimer });
   if (out) { fs.mkdirSync(out, { recursive: true }); atomicJson(path.join(out, 'report.json'), report); report.report = rel(path.join(out, 'report.json')); }
   return report;

@@ -815,9 +815,9 @@ function finishPrototype({ id, dir, file, final, finalChanges, request, row, bud
     const original=fs.readFileSync(xml,'utf8'),gems=loadGems();
     const required=Object.values(request.minimum_requirements??{}).some(v=>v!=null)||Object.values(request.mandatory??{}).some(v=>v===true);
     const model=resourceModel(final.output),deficit=['mana','life','es'].some(k=>model[k]?.cost_per_s>0&&model[k].net<0);
-    const structural=calculatedState({xml:original,run:final,scenario:'sustained',authorItems}).validation.valid===false;
-    if(required||deficit||structural){
-      const plans=architectureRepairPlans({xml:original,run:final,gem:proto.gem,gems,request}),attempts=[];
+    const initialState=calculatedState({xml:original,run:final,scenario:'sustained',authorItems}),structural=initialState.validation.valid===false,resourceFailure=initialState.checks.resources.status==='fail';
+    if(required||deficit||structural||resourceFailure){
+      const plans=architectureRepairPlans({xml:original,run:final,gem:proto.gem,gems,request,resourceFailure,selfDegen:initialState.checks.resources.self_degen_resource??null}),attempts=[];
       for(const [i,plan]of plans.slice(0,Math.min(2,budget.left()-3)).entries()){
         const target=path.join(dir,'repairs',`${id}-architecture-${i}.xml`);fs.mkdirSync(path.dirname(target),{recursive:true});if(fs.existsSync(target))fs.rmSync(target);
         try{
@@ -1193,7 +1193,8 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
       continue;
     }
     const conflictSlots=job.kind==='seed'?[...readBuild(job.seed.xml).slots].filter(([slot,text])=>rareConflictDrops({slot,text}).length===2):[];
-    const jobMinimum=(JOB_MIN_CALCS[job.kind]??0)+(conflictSlots.length===1?2:0);
+    const requiredRepair=job.kind==='seed'&&(Object.values(request.minimum_requirements??{}).some(v=>v!=null)||Object.values(request.mandatory??{}).some(v=>v===true));
+    const jobMinimum=(JOB_MIN_CALCS[job.kind]??0)+(conflictSlots.length===1?2:0)+(requiredRepair?2:0);
     if (headroom() < Math.max(8, jobMinimum) + reserveFinal - finalBudget.used) {
       weightLeft -= job.weight;
       results.push({ id: job.row.id + (job.kind === 'seed' ? '--seed' : ''), status: 'not_evaluated', reason: 'calculation limit: not started, remaining engine headroom reserved for finished prototypes' });

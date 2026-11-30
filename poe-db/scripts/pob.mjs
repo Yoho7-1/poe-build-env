@@ -132,7 +132,9 @@ export const selectedStats = ['FullDPS','CombinedDPS','CombinedAvg','TotalDPS','
   'BlockChance','SpellBlockChance','SpellSuppressionChance','PhysicalMaximumHitTaken','FireMaximumHitTaken','ColdMaximumHitTaken','LightningMaximumHitTaken','ChaosMaximumHitTaken','TotalEHP',
   'TotemPlacementSpeed','TrapThrowingSpeed','MineLayingSpeed','Repeats','ManaOnHitRate','MaxManaLeechRate','ManaRecoup','ManaOnKill',
   'LifePerSecondCost','LifeOnHitRate','MaxLifeLeechRate','LifeRecoup','LifeOnKill','ESPerSecondCost','EnergyShieldRegenRecovery',
-  'EnergyShieldLeechGainRate','EnergyShieldOnHitRate','MaxEnergyShieldLeechRate','EnergyShieldRecoup','EnergyShieldOnKill'];
+  'EnergyShieldLeechGainRate','EnergyShieldOnHitRate','MaxEnergyShieldLeechRate','EnergyShieldRecoup','EnergyShieldOnKill',
+  // evidenceChecks (design-state.mjs): self/build degeneration (RF, Blood Rage) is only visible in these fields.
+  'TotalBuildDegen','NetLifeRegen','NetManaRegen','NetEnergyShieldRegen'];
 
 // variants / node_power: PoB comparison calculations (misc calculator) in one process; see pob-worker.lua.
 const nodeRefOk = r => r && typeof r === 'object' && Number.isInteger(r.node) && r.node > 0 && Object.keys(r).every(k => ['node','with_dependents'].includes(k)) && (r.with_dependents == null || typeof r.with_dependents === 'boolean');

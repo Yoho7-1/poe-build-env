@@ -35,4 +35,14 @@ test('a Mana pass cannot hide an unpaid ES or Life stream',()=>{
  assert.equal(c.resources.status,'fail');assert.deepEqual(c.resources.uncovered_cost_resources,['es']);
  const paid=evidenceChecks({xml,run:{...base,output:{...base.output,EnergyShield:100,EnergyShieldRegenRecovery:45}},scenario:'sustained',context:{}});
  assert.equal(paid.resources.status,'pass');
+ // Righteous Fire style: no Life skill cost at all, but build degeneration exceeds Life regeneration.
+ const degen={...base.output,ESPerSecondCost:0,LifeRegenRecovery:100,TotalBuildDegen:300,NetLifeRegen:-200,NetManaRegen:30,NetEnergyShieldRegen:0};
+ const selfDegen=evidenceChecks({xml,run:{...base,output:degen},scenario:'sustained',context:{}});
+ assert.equal(selfDegen.resources.status,'fail');assert.equal(selfDegen.resources.self_degen_resource,'life');
+ assert.equal(selfDegen.resources.assessment.continuous.life.net,-200);
+ const covered=evidenceChecks({xml,run:{...base,output:{...degen,LifeRegenRecovery:400,NetLifeRegen:100}},scenario:'sustained',context:{}});
+ assert.equal(covered.resources.status,'pass');assert.equal(covered.resources.self_degen_resource,undefined);
+ // Without reported build degeneration a Net field never creates a self-degen failure.
+ const none=evidenceChecks({xml,run:{...base,output:{...degen,TotalBuildDegen:undefined}},scenario:'sustained',context:{}});
+ assert.equal(none.resources.self_degen_resource,undefined);
 });

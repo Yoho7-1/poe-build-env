@@ -55,6 +55,17 @@ export function evidenceChecks({xml,run,scenario,context,authorItems=false}){
  if(Number.isFinite(payable)&&Number.isFinite(o.ManaCost)&&Number.isFinite(sustain))c.resources={assessment,status:!(o.ManaUnreserved<0)&&payable>=o.ManaCost&&sustain>=0?'pass':'fail',mana_unreserved:o.ManaUnreserved,mana_payable_pool:payable,mana_cost:o.ManaCost,mana_sustain:Math.round(sustain*10)/10,basis:'sustained mana without flask-only recovery claims'};
  const costs=resourceModel(o),uncovered=['life','es'].filter(k=>costs[k].cost_per_s>0&&(costs[k].net<0||costs[k].payment.affordable===false));
  if(uncovered.length)c.resources={...c.resources,status:'fail',uncovered_cost_resources:uncovered};
+ // Pinned CalcDefence Net*Regen subtracts self/build degeneration (RF, Blood Rage...)
+ // and excludes leech. Gross regeneration cannot pay that degeneration twice.
+ const netKeys={mana:'NetManaRegen',life:'NetLifeRegen',es:'NetEnergyShieldRegen'};
+ // Applied only when PoB reports build degeneration (otherwise Net*Regen equals gross regeneration).
+ // A missing skill cost counts as zero: the degeneration itself must still be paid. The fail uses the
+ // same use-rate-scaled cost as the checks above; the assessment keeps the continuous-cost balance.
+ if(o.TotalBuildDegen>0)for(const [k,key]of Object.entries(netKeys))if(Number.isFinite(o[key])){
+  const r=costs[k],gain=o[key]+r.recovery.leech+r.recovery.on_hit,balance=gain-(r.cost_per_s??0);
+  assessment.continuous[k]={...assessment.continuous[k],net:gain-(r.cost_per_s_continuous??0),basis:'pob_net_regeneration_after_build_degen_plus_single_target_leech_minus_cost'};
+  if(balance<0)c.resources={...c.resources,status:'fail',self_degen_resource:k};
+ }
  try{const b=readBuild(null,xml),t=loadTree(),bad=[];
   // Cluster jewels socketed on cluster-generated nodes (ids >= 65536) are nested; their reproduction is not established.
   const nested=[...b.jewels].filter(([node,text])=>node>=65536&&/Cluster Jewel/i.test(text??'')).map(([node])=>node);

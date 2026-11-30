@@ -45,6 +45,8 @@ function conservativeUtility(b,gems){
  const one=all.find(x=>x.g.gems.length===1)??all[0];
  for(const g of b.groups.filter(g=>g.enabled&&!g.source&&g.index!==b.main_socket_group)){
   if(g.gems.some(x=>['Animate Guardian','Raise Spectre'].includes(x.name))){groups.push({group:g.index,enabled:false});continue;}
+  const degen=g.gems.filter(x=>/^Righteous Fire/.test(x.name)||x.name==='Blood Rage');
+  if(degen.length){groups.push(degen.length===g.gems.length?{group:g.index,enabled:false}:{group:g.index,remove_gems:degen.map(x=>x.index)});continue;}
   if(all.length>1&&curses.includes(g))groups.push(g!==one?.g?{group:g.index,enabled:false}:{group:g.index,replace_gems:[{gem:1,name:one.x.name,level:one.x.level,quality:one.x.quality}],remove_gems:g.gems.slice(1).map(x=>x.index)});
  }
  return groups;
@@ -78,15 +80,15 @@ function recoveryTree(b,run){
  const trim=trimTreeLeaves(t,a,excess,{start:cls.start,keep});if(trim.length<excess)return null;
  return {deallocate:[...costMasteries,...trim.map(n=>n.id)],allocate:wanted.filter(n=>!b.allocated.has(String(n)))};
 }
-export function architectureRepairPlans({xml,run,gem,gems,request={}}){
+export function architectureRepairPlans({xml,run,gem,gems,request={},resourceFailure=false,selfDegen=null}){
  const b=readBuild(null,xml),model=resourceModel(run.output),items=modelledItemAlternative({xml,run,gem});
  if(!items)return [];
  const numericUnknown=items.replace_items.length+items.jewels.length>0;
- const deficit=['mana','life','es'].some(k=>model[k]?.cost_per_s>0&&model[k].net<0);
+ const rawDeficit=['mana','life','es'].some(k=>model[k]?.cost_per_s>0&&model[k].net<0),deficit=rawDeficit||resourceFailure;
  if(!numericUnknown&&!deficit)return [];
  const utility=conservativeUtility(b,gems),base={...items,config:{raiseSpectreEnableBuffs:false,raiseSpectreEnableCurses:false},skills:{groups:utility}};
  const plans=[];
- if(!deficit)plans.push({kind:'modelled_item_substitution',changes:base});
+ if(!rawDeficit)plans.push({kind:selfDegen?'optional_self_degen_disabled':'modelled_item_substitution',changes:base});
  if(model.es.cost_per_s>0||model.mana.net<0){
   const tree=recoveryTree(b,run);
   if(tree){const groups=[...utility];for(const g of b.groups.filter(g=>g.enabled&&!g.source&&g.index!==b.main_socket_group&&!utility.some(u=>u.group===g.index))){const rf=g.gems.filter(x=>/^Righteous Fire/.test(x.name));if(rf.length)groups.push(rf.length===g.gems.length?{group:g.index,enabled:false}:{group:g.index,remove_gems:rf.map(g=>g.index)});}

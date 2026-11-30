@@ -8,6 +8,11 @@ import { robustnessReport, planScenarios } from '../scripts/design-robustness.mj
 const xml = path.join(dbRoot, 'fixtures/fireball-control.xml');
 const request = extra => ({ schema: 'poe-design-request/1', classes: [], level: 90, map_tier: 16, ...extra });
 
+test('all mandatory scenarios cannot be complete while the requested scenario sweep is partial',()=>{
+ const r=robustnessReport({xml,budgetCalcs:3,mapMods:['exposure'],bossTiers:['map_boss','uber'],unbuffed:false,progression:false,mandatoryScenarios:'all',request:request({minimum_requirements:{life:1}})});
+ assert.equal(r.status,'partial');assert.equal(r.request_assessment.status,'partial');
+});
+
 test('robustness: real PoB scenarios, per-scenario criteria, unknown is not pass', () => {
   const out = path.join(projectRoot, 'research/lab/designs/s6-robustness-test');
   const r = robustnessReport({ xml, out, budgetCalcs: 6, mapMods: ['exposure', 'no-such-mod'], bossTiers: ['map_boss'], unbuffed: false, burst: false, noFlasks: false,

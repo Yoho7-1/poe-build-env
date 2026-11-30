@@ -2,7 +2,7 @@
 
 Старт AGENTS -> bootstrap -> NEXT-SESSION -> HANDOFF.local -> SYSTEM-ROADMAP. Один integration owner, без новых чатов/агентов.
 
-Новее acceptance (30.11.2026): коммиты 5a19d8f..fc8e878 — exact seed architecture repair, учёт всех платных ресурсов, замер whole author link, replay author Supports, резерв repair probes для seed с требованиями; resource check падает, если PoB TotalBuildDegen (RF, Blood Rage) не покрыт Net*Regen+leech (реальный контроль: Fireball fixture + RF -> fail life); request_assessment partial при неполном mandatory 'all'. Tests 524/524. Frozen acceptance (`scoreboard run`, ~10 мин) на новом fingerprint НЕ запускался — числа ниже относятся к 4f5f10d; следующий шаг — прогноз, затем acceptance с согласия пользователя.
+Текущее (30.11.2026): код a8b78e3, tests 524/524, frozen acceptance 160+24+30: 10/10 replay-valid, 9 request-fit (unknown только saboteur budget), 0 certified. Исправлены неоплаченный build degen (RF/Blood Rage) в resource check и недосчёт job budget, из-за которого Skeletons терял прошедший прототип. Отчёт и ограничения: progress/metered-budget-acceptance.md. Artifact QA (share/import/fresh replay, RU guides) для этого fingerprint не повторялся. Абзац ниже — предыдущее состояние 4f5f10d.
 
 Код4f5f10d, tests516/516, 7/10 replay-valid, 5 request-fit, 0 certified, 1890logical evaluations +42exact artifact calls. Frozen scoreboard-architecture-retention-release-20261127, те же160+24+30. Поимённая база e25f0f5/62daa96 сохранена без rerun:6valid/5fit/0certified. Прежние пять fits сохранены; цель+2fit не достигнута. Подробности и ограничения: progress/architecture-boundary-retention.md.
 

@@ -1,5 +1,7 @@
 # План после architecture-retention acceptance
 
+Обновление 30.11.2026: код a8b78e3 — 10/10 valid, 9 fit, 0 certified ([отчёт](progress/metered-budget-acceptance.md)). Пункты ниже остаются evidence gaps для certification; следующий шаг — artifact QA выданных сборок на новом fingerprint и saboteur budget evidence.
+
 Код4f5f10d: 7/10 replay-valid, 5 request-fit, 0 certified; tests516/516. [Поимённые результаты и причины](progress/architecture-boundary-retention.md). Прежние пять fits сохранены, два дополнительных не получены. Это bounded correctness/conditional delivery, не общий production upgrade.
 
 1. ED/HFT: читать exact author/seed scope, неподтверждённый HFTTotems16/limit4 и сохранённые regen-only boundaries. Проверять paid refresh/placement и utility schedules с evidence. Continuous stress не заменять предположенной меньшей частотой.

@@ -149,11 +149,16 @@ function treeFor(t, gem, clsName, ascendancy, request, points, treeAttrs = [], f
 // ---------- engine helpers ----------
 // Calculation budget. sub(n) gives a step or a prototype its own cap: it takes from the parent as it goes, and what a
 // step leaves unused stays with the parent (later prototypes get it), so early steps cannot starve later ones (WP11).
+// A metered budget also counts engine reservations it was never told about (auxiliary runs, encounter
+// analyses, export replay): meter() returns the calculation-control usage since the budget was opened.
+// Without it a job share under-counts and the global hard limit stops the whole generation mid-job
+// (scoreboard 30.11.2026: guardian-skeletons lost a passed prototype that way).
 class Budget {
-  constructor(max, parent = null) { this.max = max; this.used = 0; this.parent = parent; }
-  left() { return Math.max(0, Math.min(this.max - this.used, this.parent ? this.parent.left() : Infinity)); }
+  constructor(max, parent = null, meter = null) { this.max = max; this.used = 0; this.parent = parent; this.meter = meter; }
+  spent() { return Math.max(this.used, this.meter ? this.meter() : 0); }
+  left() { return Math.max(0, Math.min(this.max - this.spent(), this.parent ? this.parent.left() : Infinity)); }
   take(n) { this.used += n; this.parent?.take(n); }
-  sub(n) { return new Budget(Math.max(0, Math.min(Math.floor(n), this.left())), this); }
+  sub(n, meter = null) { return new Budget(Math.max(0, Math.min(Math.floor(n), this.left())), this, meter); }
 }
 function bestDps(r) { return selectedDamage(r).value ?? 0; }
 function batch(file, changesList, budget, concurrency) {
@@ -1200,16 +1205,17 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
       results.push({ id: job.row.id + (job.kind === 'seed' ? '--seed' : ''), status: 'not_evaluated', reason: 'calculation limit: not started, remaining engine headroom reserved for finished prototypes' });
       continue;
     }
-    const share = budget.sub(Math.max(jobMinimum, Math.min(budget.left() * job.weight / weightLeft, headroom() - (reserveFinal - finalBudget.used) - 4)));
+    const jobStart = control.used;
+    const share = budget.sub(Math.max(jobMinimum, Math.min(budget.left() * job.weight / weightLeft, headroom() - (reserveFinal - finalBudget.used) - 4)), () => control.used - jobStart);
     weightLeft -= job.weight;
     const { row, candidate } = job;
     const evaluate = () => {
     if (job.kind === 'scratch') {
       const masteryReserve = masteryReserveFor(row, gems.get(row.gem), cards);
-      try { return { ...evaluateArchitecture({ dir, row, request, t, gems, budget: share, concurrency, links, masteryReserve, cards, priors }), candidate, budget_share: { cap: share.max, used: share.used } }; }
+      try { return { ...evaluateArchitecture({ dir, row, request, t, gems, budget: share, concurrency, links, masteryReserve, cards, priors }), candidate, budget_share: { cap: share.max, used: share.used, metered: share.spent() } }; }
       catch (e) { if(e.stopped)throw e; return { id: row.id, status: 'error', error: e.message.slice(0, 500) }; }
     } else {
-      try { return { ...evaluateSeeded({ dir, row, request, gems, budget: share, concurrency, links, seed: job.seed }), candidate, budget_share: { cap: share.max, used: share.used } }; }
+      try { return { ...evaluateSeeded({ dir, row, request, gems, budget: share, concurrency, links, seed: job.seed }), candidate, budget_share: { cap: share.max, used: share.used, metered: share.spent() } }; }
       catch (e) { if(e.stopped)throw e; return { id: row.id + '--seed', status: 'error', error: e.message.slice(0, 500), seed: job.seed.file }; }
     }
     };

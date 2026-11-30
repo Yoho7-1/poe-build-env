@@ -1,5 +1,9 @@
 # Прогресс SYSTEM-ROADMAP
 
+## 30.11.2026 — self-degen, metered budgets, пути refinement, market references
+
+[Отчёт](progress/metered-budget-acceptance.md). Коммиты fc8e878, a8b78e3, 2d1109d, 29a7753; tests 525/525. Frozen acceptance из корня проекта: 10/10 replay-valid, 9 request-fit, 0 certified; artifact QA 10/10. Промежуточные прогоны c363a60 (Skeletons no_prototype из-за недосчёта бюджета) и a8b78e3 (запуск из poe-db, refinement ENOENT — несопоставим) сохранены как негативные. Saboteur budget unknown — нехватка quotes на 10 author rares, не дефект. Блокер certification на всех задачах — `items` unknown и неподтверждённый бюджет; новый план — [SYSTEM-ROADMAP.md](SYSTEM-ROADMAP.md).
+
 ## 27.11.2026 — сохранение архитектуры и paid-event boundaries
 
 [Отчёт](progress/architecture-boundary-retention.md). Код4f5f10d, tests516/516. 7/10 replay-valid, 5 request-fit, 0 certified, 1890logical evaluations +42artifact checks, те же160+24+30. Сохранены прежние пять fits; цель+2fit не достигнута. Native Champion даёт conditional Bladefall; ED/HFT upkeep и Saboteur300Chaos не доказаны. Inactive variant diagnostics исправлены через PoB; active unparsed не скрыты. Model/main frozen, UIautomationfalse.
@@ -13,7 +17,7 @@
 
 [Отчёт](progress/matched-replay-results.md): три выбранных семейства, exact normalized XML/fresh replay, marginal Support probes, две eligible conditional/unpriced пары. Cyclone recovery repair: Mana/s -98.2->+105.3 при тех же points/supports/defence, DPS -810090. ED damage support restoration: 447214->1581974 DPS, пять вкладов 24–31%, continuous Mana/s -144.7/upkeep unknown. Fireball requirements и item-granted support scope не закрыты; Guardian cross-family control отклонён. Нет corpus percentile/equal-budget/gameplay certification. CLI build card replay сохраняет evidence/XML и RU guide. Active Overrides включены в acquisition manifest с application и unknown price/availability. 16 transformation engine controls выполнены, effective-node mastery coverage остаётся открытой. Полный тестовый прогон и метеринг — в отчёте; scoreboard не нужен для diagnostics-only/search-unchanged пакета.
 
-Действующий план — [SYSTEM-ROADMAP.md](SYSTEM-ROADMAP.md) (этапы E0–E7, с 26.11.2026); точка старта — [NEXT-SESSION.md](NEXT-SESSION.md). Таблица S0–S8 и пакеты 1–35 ниже — история прежнего плана ([archive/SYSTEM-ROADMAP-20261126.md](archive/SYSTEM-ROADMAP-20261126.md)); новые записи — в конце файла. Полный журнал пакетов 1–19 — [archive/SYSTEM-PROGRESS-journal-20261125.md](archive/SYSTEM-PROGRESS-journal-20261125.md); отчёты сессий — [progress/](progress/).
+Действующий план — [SYSTEM-ROADMAP.md](SYSTEM-ROADMAP.md) (с 30.11.2026); точка старта — [NEXT-SESSION.md](NEXT-SESSION.md). Таблица S0–S8 и пакеты 1–35 ниже — история прежнего плана ([archive/SYSTEM-ROADMAP-20261126.md](archive/SYSTEM-ROADMAP-20261126.md)); новые записи — в конце файла. Полный журнал пакетов 1–19 — [archive/SYSTEM-PROGRESS-journal-20261125.md](archive/SYSTEM-PROGRESS-journal-20261125.md); отчёты сессий — [progress/](progress/).
 
 Субъективные проценты готовности не используются. Числа PoB — условный расчёт, не игровой тест; цены в демонстрациях — SYNTHETIC.
 

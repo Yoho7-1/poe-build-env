@@ -1,46 +1,31 @@
-# План после architecture-retention acceptance
+# План работ над системой (с 30.11.2026)
 
-Обновление 30.11.2026: код 2d1109d — 10/10 valid, 9 fit, 0 certified, artifact QA 10/10 ([отчёт](progress/metered-budget-acceptance.md)). Пункты ниже остаются evidence gaps для certification; Saboteur budget закрывается только пользовательскими quotes или будущей заменой author rares на оцениваемые предметы; ближайший кодовый пункт — utility трёх damage-non-positive Supports.
+Состояние и правила сессии — [NEXT-SESSION.md](NEXT-SESSION.md); последние результаты — [progress/metered-budget-acceptance.md](progress/metered-budget-acceptance.md). Прежние планы: [archive/SYSTEM-ROADMAP-20261127.md](archive/SYSTEM-ROADMAP-20261127.md) (architecture retention и стабилизация), [archive/SYSTEM-ROADMAP-20261126.md](archive/SYSTEM-ROADMAP-20261126.md) (S0–S8).
 
-Код4f5f10d: 7/10 replay-valid, 5 request-fit, 0 certified; tests516/516. [Поимённые результаты и причины](progress/architecture-boundary-retention.md). Прежние пять fits сохранены, два дополнительных не получены. Это bounded correctness/conditional delivery, не общий production upgrade.
+## Где мы
 
-1. ED/HFT: читать exact author/seed scope, неподтверждённый HFTTotems16/limit4 и сохранённые regen-only boundaries. Проверять paid refresh/placement и utility schedules с evidence. Continuous stress не заменять предположенной меньшей частотой.
-2. Champion: сохранять native Bladefall и измеренную Wand correction; разбирать active unparsed Dawnbreaker и остальные выбранные строки, exceptional gem acquisition, обязательные scenarios и providers. Не добавлять фиктивные Supports и не выключать gates ради request fit. Источник Earthshatter уже не проходит Life4000; это не потеря только от trim.
-3. Saboteur: ES recovery отдельно от Mana; точные Weapon2/Helmet/Body Armour structural failures, delivered variants/operations и300Chaos quotes. Неподтверждённое не0 и не infeasible.
-4. Skeletons/minions: mandatory scenarios, actor/scope, utility Supports, AG/Spectres и shared EB/MoM остаются условными.
-5. Transfer/learning: свежие семейства по имеющейся истории не доказаны. Decision pairs сохранены; перед будущей настройкой нужен подтверждённый exposure split. Активная модель frozen, массовые ablations и retraining отложены.
+Табло из 10 нейтральных задач (160 + 24 + 30 расчётов): 10/10 replay-valid, 9 request-fit, 0 certified; artifact QA проходит 10/10. Поиск и выдача работают. Сертификацию блокируют не числа PoB, а доказательства о предметах и ценах:
 
-Не rerun этого же кода до удачи. Новый конкретный defect требует forecast, целевых controls, full node --test перед code commit и отдельного frozen acceptance. Один owner; source/data/UI frozen при расчётах; main/profile/global settings не менять, сеть только по запросу. UIload-only/automationfalse. Push/PR/merge нет.
+| Блокер | Задач | Что стоит за ним |
+|---|---|---|
+| `items` unknown | 10/10 | Проверка легальности авторских предметов: несопоставленные explicit/implicit строки, неизвестный item level, неясная группировка/merged lines, неподтверждённые источники implicit (Corrupted, Heist enchant, Synthesis, Scourge, Eldritch, Mutated uniques); у 4 задач author unparsed |
+| budget unconfirmed | 10/10 | Нет датированных подтверждённых quotes; готовые rare рынок не оценивает; локальный snapshot устарел |
+| `sockets` unknown | 2/10 | Не назначенная skill group и непроверенное разбиение links (Champion, Jugg) |
+| request budget unknown | 1/10 | Saboteur 300c: та же нехватка quotes, см. ниже |
 
-## Исторический план стабилизации
+## План по приоритету
 
-# План после проверенной стабилизации
+1. **Легальность предметов — главный блокер certification.** Начать с отчёта, который по табло считает причины `items` unknown, без ручного подсчёта; затем закрывать по классам, начиная с самых частых: сопоставление explicit/implicit строк (мод-пул и tiers RePoE), item level из XML или как явный unknown, merged lines. Источники implicit разделить на доступные в 3.30 (corruption, Eldritch, enchant) и legacy (Scourge, Synthesis, Heist и т. д.): legacy — явный статус «недоступно в лиге», а не unknown и не pass. Готово, когда доля `items` unknown на табло измеренно падает и ни одна неподтверждённая строка не стала pass.
+2. **Замена авторских rare под бюджет.** Для запросов с бюджетом генератор предлагает замену неоцениваемых rare на предметы с рыночной ценой (уникальные, базы с ценой) или явный craft estimate, сохраняя main link и проходя тот же replay/resource/defence gate. Даёт и легальность, и цену; закрывает Saboteur. Market reference не становится quote: confirmed — только с источником.
+3. **Artifact QA как команда CLI.** Сейчас QA — приватный скрипт в research с жёстким лимитом 60 (израсходован полностью). Перенести в `scoreboard qa` (share/import/fresh replay, ASCII Notes, guide, support evidence, лимит из числа задач). Табло отказывает или предупреждает при запуске не из корня проекта.
+4. **Полезность Supports без прироста урона.** Momentum, Endurance Charge on Melee Stun, Charged Traps: определить, какую пользу можно измерить в PoB (заряды, скорость, защита), и записать её или явно оставить unknown. Ничего не выключать ради fit.
+5. **Сценарии и sockets.** Обязательные сценарии Skeletons/Champion, unassigned group и link partition (Champion, Jugg) — по конкретным XML.
 
-Актуальный код62daa96 и frozen fingerprint 4c2083c3351cb9528a5b2de1848aa21b4284feed135f53fe57f9c713963e32c8; результат и доказательства: [stabilization-resource-reservation](progress/stabilization-resource-reservation.md). Это действующее состояние, прежние S1 priorities являются историей.
-
-## Принято и не принято
-
-Приняты конкретные correctness fixes и шесть условных artifacts с exact XML/share import/fresh replay, RU guides, support evidence и quote requests. Final510/510tests;6/10replay-valid,5request-fit,0certified,1854logical evaluations+36artifact checks. Цель8/10 и общий качественный выпуск не достигнуты. Official comparisons с S1j/I/F — regression из-за исправленной невозможной reservation Skeletons и её цены по защите. Не возвращать старый negative-Mana XML как допустимый prior.
-
-Сохранены Fireball/Cyclone/Barrage/GroundSlam. SRS восстановлен seed-first с exact excess-Curse repair. Не выбирать Supports ради маны, не считать null sustain доказанным, не прятать reservation в EB event pool, не повторять seed minimum double reserve, не терять финальные resource/defence/scope поля. support_joint_search opt-in/off; marginal policy shadow.
-
-## Оставшаяся область работы
-
-1. ED и Holy Flame Totem: отделять continuous stress от доказанного gameplay upkeep. Для снижения paid-event frequency требуется evidence; utility/upstream costs остаются not_modelled. Не объявлять gameplay невозможность по одному continuous deficit.
-2. Champion: после исправления quota известны реальные life/support/provider/attribute failures. Следующая адаптация должна сохранять main architecture, измерять resource/defence tradeoff и providers; не добавлять фиктивные Supports и не подставлять Lingering Blade count без источника.
-3. Saboteur: тестовый бюджет300chaos не доказан infeasible; локально не подтверждены complete cost/acquisition и часть item structures. Сначала конкретные variant/operation/availability evidence, не unknown=0 и не ослабление F7.
-4. Minions: actor/scope/conditions, Spectres/Animate Guardian, полезность Unleash/utility Supports и EB/MoM shared pool остаются условными. Applied count и положительный DPS не сертифицируют пять strong Supports. Skeletons mandatory scenarios unknown.
-
-Это evidence gaps и конкретные bounded задачи, не разрешение на новый широкий backlog/сбор/обучение. Protocol observe и классификация ready/conditional/refusal находятся в private delivery index. Дешёвые реальные controls перед full tests; затем forecast/commit/frozen acceptance на новом fingerprint. Конкретный исправимый defect из общего run исправлять и перепроверять всю новую версию; все отрицательные runs сохранять. Не rerun того же кода до удачи, не менять denominator/gates.
+Протокол каждого пакета: записать прогноз → целевые контроли → полный `node --test` → commit → frozen acceptance из корня проекта → artifact QA. Негативные прогоны сохранять; не перезапускать тот же код до удачи; не менять gates и denominator ради цифр.
 
 ## Отложено
 
-- Референсная сила: existing build-card replay/strength и малый matched cohort;730cards/584migrated не готовый current reference distribution. Scope/scenario/providers/points/price должны совпадать; unpriced не equal-budget winner.
-- Timeless/Tattoos/Runegrafts: сохранены16engine controls; effective-node/mastery identity и mutation replay не закрыты. Не расширять seed/socket поиск до correctness evidence.
-- Items/crafting/defence: только конкретные output gaps, exact legality/acquisition; цены датированы/platform/variant-specific.
-- Корпус/обучение: без массового расширения и новых моделей до проверенных trajectories и новых заранее разделённых families; старые independent уже consumed.
-- UI: HTTP4317 восстановлен managed Node, automationfalse. Supervisor launch blocked by automatic policy review; GUI и auto-restart не проверены. Не включать queues/training и не менять global settings.
-
-## Правила
-
-Один owner, текущая ветка, законченные commits разрешены; push/PR/merge нет. Source/UI/pinned data frozen во время tests/calcs/acceptance. Full node --test перед code-package commit. Нет новых API/ключей/сетевого сбора/обучения/неявной миграции PoB. Main/private profile и active model не менять. Raw private evidence в research, tracked без личных путей/данных; ASCII filenames/PoB Notes, RU guides UTF8.
+- Свежие цены (`price refresh`) — сеть только по запросу пользователя.
+- Transfer/learning: новые семейства задач с заранее разделённой выборкой; активная модель frozen, массовые ablations и retraining не начинать.
+- Референсная сила по корпусу, Timeless/Tattoos/Runegrafts, вложенные Clusters — до evidence по точности.
+- UI: automation=false; supervisor/GUI не проверены.

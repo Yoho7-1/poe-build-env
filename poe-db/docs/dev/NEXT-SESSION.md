@@ -1,15 +1,24 @@
-# Передача —27.11.2026, architecture retention
+# Следующая сессия (передача 30.11.2026)
 
-Старт AGENTS -> bootstrap -> NEXT-SESSION -> HANDOFF.local -> SYSTEM-ROADMAP. Один integration owner, без новых чатов/агентов.
+## Старт
 
-Текущее (30.11.2026): код 2d1109d, tests 525/525, frozen acceptance 160+24+30 из корня проекта: 10/10 replay-valid, 9 request-fit (unknown только saboteur budget), 0 certified; artifact QA 10/10 (share/import/fresh replay, ASCII Notes, RU guides, support evidence). Исправлены неоплаченный build degen (RF/Blood Rage), недосчёт job budget (Skeletons терял прототип) и cwd-зависимые пути refinement. Табло запускать только из корня проекта. Saboteur budget unknown — нехватка quotes (10 author rares), не дефект; delivered quote-requests теперь несут market_reference (29a7753). Отчёт: progress/metered-budget-acceptance.md. Абзац ниже — предыдущее состояние 4f5f10d.
+`AGENTS.md` → `node poe-db/scripts/agent.mjs bootstrap` → этот файл → `HANDOFF.local.md` (если есть) → [SYSTEM-ROADMAP.md](SYSTEM-ROADMAP.md). Карта документов — [HANDOFF.md](HANDOFF.md). Один integration owner, без параллельных сессий, пока их не попросят.
 
-Код4f5f10d, tests516/516, 7/10 replay-valid, 5 request-fit, 0 certified, 1890logical evaluations +42exact artifact calls. Frozen scoreboard-architecture-retention-release-20261127, те же160+24+30. Поимённая база e25f0f5/62daa96 сохранена без rerun:6valid/5fit/0certified. Прежние пять fits сохранены; цель+2fit не достигнута. Подробности и ограничения: progress/architecture-boundary-retention.md.
+## Состояние
 
-Общие исправления: open request сохраняет допустимый native seed action; explicit1/0overflow не ломает whole link; два exact conflicting-affix deletions измеряются в прежнем лимите; inactive unparsed variants отделены через pinned PoB; resource assessment сохраняет regen-only paid-event boundary как approximation, а не gameplay cadence.
+- Код: `1937bb7` и новее, ветка `wp2-wp9-corpus-generator`; push/PR/merge не делались. Тесты 525/525 (`node --test` из `poe-db`, ~60 с).
+- Табло (fingerprint 039b8b74, 160 + 24 + 30, ~4 мин с кэшем): 10/10 replay-valid, 9 request-fit (unknown — Saboteur budget), 0 certified. Artifact QA 10/10. Подробности: [progress/metered-budget-acceptance.md](progress/metered-budget-acceptance.md).
+- Последние исправления: неоплаченный build degen (RF, Blood Rage) роняет resource check; бюджет задачи учитывает фактические вызовы PoB; refinement находит XML при запуске не из корня; в выдаче есть справочные рыночные цены.
+- Почему 0 certified: у всех 10 `items` unknown (легальность авторских предметов) и неподтверждённый бюджет. Это первый пункт плана.
 
-У author unparsed направление влияния unknown: числа PoB условны и не являются доказанной нижней границей. Активный отрицательный drawback Dawnbreaker сохранён в evidence.
+## Правила, которые легко нарушить
 
-ED deficit уже у автора; HFT authorTotems16 при limit4, normalized engine4, continuous deficit остаётся даже после сохранения link. Champion Bladefall conditional, Life5220, boss7.749M, EHP100136, Mana+96.9; active Dawnbreaker/прочие unparsed и mandatory scenarios не закрыты. Saboteur: ES deficit отдельно от Mana+, structural failures и complete300Chaos unknown; final exact quotes сохранены. Skeletons scenarios unknown. Ни неизвестные цены, ни меньшая frequency не превращены в pass.
+- Табло и CLI запускать **из корня проекта**: `node poe-db/scripts/agent.mjs scoreboard run --out research/lab/benchmarks/<имя> --generation-calcs 160 --refinement-calcs 24 --robustness-calcs 30`. Прогон долгий — только с согласия пользователя; на время прогона код и данные не менять.
+- Прогноз записывать до прогона (private `research/lab/request-fit-20261127/*-forecast.json` или `lab predict`).
+- Unknown не становится pass или нулём; market reference — не quote; positive damage Support — не «сильный Support».
+- Сеть (цены, ссылки) — только по запросу; main build, профиль, активная модель и глобальные настройки не менять.
+- Commits законченных пакетов в текущую ветку разрешены; push/PR/merge — нет.
 
-Private evidence research/lab/architecture-boundary-20261127, delivery-final/INDEX-RU.md. Native-only/HFT отрицательные controls и обе Wand alternatives сохранены. Свежий transfer split по локальной истории не доказан; consumed tasks не independent. Model/corpus/pinned engine frozen; обучение/абляции отложены. Main28, UIautomationfalse. Только законченные commits в текущую ветку; push/PR/merge, сеть и global changes запрещены.
+## Private evidence
+
+`research/lab/request-fit-20261127/` (прогнозы, логи, контроли, `delivery-metered/manifest.json`), табло в `research/lab/benchmarks/scoreboard-refinement-path-20261130`. Прежняя история: `research/lab/architecture-boundary-20261127/delivery-final/INDEX-RU.md`.

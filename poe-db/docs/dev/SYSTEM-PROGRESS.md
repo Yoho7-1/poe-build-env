@@ -1,5 +1,9 @@
 # Прогресс SYSTEM-ROADMAP
 
+## 30.11.2026 — легальность предметов, шаг 1
+
+da980b5, tests 527/527. PoB-роллы `{range:r}(a-b)` разрешаются по pinned applyRange; неизвестный ilvl не блокирует при модах ≤ ilvl 86. Rare в выдаче табло: structural pass 36 → 45, unknown 49 → 40, fail 0. Frozen acceptance из корня (fingerprint 58c4f21b): 10/10 valid, 9 fit, 0 certified — как в прогнозе; `items` unknown остаётся на всех задачах.
+
 ## 30.11.2026 — self-degen, metered budgets, пути refinement, market references
 
 [Отчёт](progress/metered-budget-acceptance.md). Коммиты fc8e878, a8b78e3, 2d1109d, 29a7753; tests 525/525. Frozen acceptance из корня проекта: 10/10 replay-valid, 9 request-fit, 0 certified; artifact QA 10/10. Промежуточные прогоны c363a60 (Skeletons no_prototype из-за недосчёта бюджета) и a8b78e3 (запуск из poe-db, refinement ENOENT — несопоставим) сохранены как негативные. Saboteur budget unknown — нехватка quotes на 10 author rares, не дефект. Блокер certification на всех задачах — `items` unknown и неподтверждённый бюджет; новый план — [SYSTEM-ROADMAP.md](SYSTEM-ROADMAP.md).

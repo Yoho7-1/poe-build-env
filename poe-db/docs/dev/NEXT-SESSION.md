@@ -6,10 +6,10 @@
 
 ## Состояние
 
-- Код: `1937bb7` и новее, ветка `wp2-wp9-corpus-generator`; push/PR/merge не делались. Тесты 525/525 (`node --test` из `poe-db`, ~60 с).
-- Табло (fingerprint 039b8b74, 160 + 24 + 30, ~4 мин с кэшем): 10/10 replay-valid, 9 request-fit (unknown — Saboteur budget), 0 certified. Artifact QA 10/10. Подробности: [progress/metered-budget-acceptance.md](progress/metered-budget-acceptance.md).
+- Код: `da980b5` и новее, ветка `wp2-wp9-corpus-generator`; push/PR/merge не делались. Тесты 527/527 (`node --test` из `poe-db`, ~60 с).
+- Табло (fingerprint 58c4f21b, 160 + 24 + 30, ~4 мин с кэшем): 10/10 replay-valid, 9 request-fit (unknown — Saboteur budget), 0 certified. Artifact QA 10/10. Подробности: [progress/metered-budget-acceptance.md](progress/metered-budget-acceptance.md).
 - Последние исправления: неоплаченный build degen (RF, Blood Rage) роняет resource check; бюджет задачи учитывает фактические вызовы PoB; refinement находит XML при запуске не из корня; в выдаче есть справочные рыночные цены.
-- Почему 0 certified: у всех 10 `items` unknown (легальность авторских предметов) и неподтверждённый бюджет. Это первый пункт плана.
+- Почему 0 certified: у всех 10 `items` unknown (легальность авторских предметов) и неподтверждённый бюджет. Это первый пункт плана; шаг 1 (PoB-роллы, ilvl) сделан, следующий — источники implicit.
 
 ## Правила, которые легко нарушить
 
@@ -21,4 +21,4 @@
 
 ## Private evidence
 
-`research/lab/request-fit-20261127/` (прогнозы, логи, контроли, `delivery-metered/manifest.json`), табло в `research/lab/benchmarks/scoreboard-refinement-path-20261130`. Прежняя история: `research/lab/architecture-boundary-20261127/delivery-final/INDEX-RU.md`.
+`research/lab/request-fit-20261127/` (прогнозы, логи, контроли, `delivery-metered/manifest.json`), табло в `research/lab/benchmarks/scoreboard-item-legality-1-20261130`. Прежняя история: `research/lab/architecture-boundary-20261127/delivery-final/INDEX-RU.md`.

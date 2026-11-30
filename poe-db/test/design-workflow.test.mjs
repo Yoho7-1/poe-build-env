@@ -28,5 +28,7 @@ test('workflow refines several verified architectures with bounded equal shares'
   const calls=[];
   const r=workflow({request:{},out,refinementCalcs:24,run:args=>{calls.push(args);return {status:'done',prototypes:calls.length===1?rows:[],calculations:{used:2}};}});
   assert.equal(calls.length,4);assert.deepEqual(calls.slice(1).map(c=>c.budgetCalcs),[8,8,8]);assert.equal(r.refinement_allocation.evaluated,3);assert.equal(r.prototype,'prototype.xml');assert.equal(r.certified,false);
+  // Delivered quote requests carry informational market references (local snapshot only).
+  const qr=JSON.parse(fs.readFileSync(path.join(out,'quote-requests.json'),'utf8'));assert.match(qr.market_reference_note,/informational/);assert(qr.requests.every(x=>x.market_reference));
  }finally{fs.rmSync(out,{recursive:true,force:true});}
 });

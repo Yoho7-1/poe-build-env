@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {deliveryGate} from './build-feasibility.mjs';
 import {atomicJson,projectRoot,readJson} from './workspace.mjs';
-import {quoteRequests,quoteDraft} from './price-finalize.mjs';
+import {quoteRequests,quoteDraft,marketReferences} from './price-finalize.mjs';
 
 // A prototype is a separate handoff, never an affordable selection. Exact saved
 // state and caller hard filters are mandatory; only named monetary rejections
@@ -88,7 +88,8 @@ function workflowUnlocked({request,out,generationCalcs=40,refinementCalcs=12,run
   report.robustness={status:'omitted',reason:'not_requested'};
   if(request.robustness){try{const r=robustnessReport({xml:path.join(dir,'prototype.xml'),request,out:path.join(dir,'robustness'),budgetCalcs:request.robustness.budget_calcs,...(request.robustness.mandatory_scenarios?{mandatoryScenarios:request.robustness.mandatory_scenarios}:{})});report.robustness={status:r.status,overall:r.summary.overall,request_assessment:r.request_assessment,summary:r.summary,budget:r.budget,xml_sha256:r.xml_sha256,baseline:r.baseline,request:r.request};}catch(e){report.robustness={status:'failed',reason:e.message};}}
   report.coverage={replay:candidate.export_verification??{status:'unknown'},mechanics:state.checks?.mechanics??{status:'unknown'},scenarios:report.robustness,acquisition:state.checks?.acquisition??{status:'unknown'},request_fit:{status:candidate.prototype_gate.eligible?'pass':'unknown',gate:candidate.prototype_gate}};
-  const qr=quoteRequests([{...candidate,index:0,ledger:report.budget}]);atomicJson(path.join(dir,'quote-requests.json'),qr);atomicJson(path.join(dir,'quote-draft.json'),quoteDraft(qr,{league:request.league??null,platform:request.platform??null}));
+  // Informational poe.ninja references from the local snapshot (no network); never a quote or a budget pass.
+  const qr=marketReferences(quoteRequests([{...candidate,index:0,ledger:report.budget}]),{league:request.league??null,platform:request.platform??null});atomicJson(path.join(dir,'quote-requests.json'),qr);atomicJson(path.join(dir,'quote-draft.json'),quoteDraft(qr,{league:request.league??null,platform:request.platform??null}));
   report.status=report.stages.some(s=>s.status==='failed'||s.status==='partial')?'partial':'unconfirmed';
   if(result?.status==='done'&&result?.certified===true&&result?.selected===candidate.id&&report.robustness?.status==='done'&&report.robustness?.overall==='pass'&&robustnessMatches(report.robustness,fs.readFileSync(path.join(dir,'prototype.xml')),state)){report.selected='selected.xml';fs.copyFileSync(path.join(dir,'prototype.xml'),path.join(dir,'selected.xml'));report.certified=true;report.status='certified';}
   const build=readBuild(path.join(dir,'prototype.xml'));const main=build.groups.find(g=>g.index===build.main_socket_group);

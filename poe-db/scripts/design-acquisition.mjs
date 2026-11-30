@@ -17,6 +17,8 @@ let cached=null;const catalog=()=>cached??=loadCatalog();
 let benchIds=null;const benchOnly=id=>(benchIds??=new Set([...catalog().recipes.values()].map(r=>r.actions?.add_explicit_mod).filter(Boolean))).has(id)||catalog().mods.get(id)?.domain==='crafted';
 export const isRareText=text=>/^\s*Rarity:\s*RARE\s*$/im.test(text??'');
 const OMITTED=['probabilistic craft route and its cost (item acquire --estimate: craft-lab-v2 estimate only)','market availability of the exact variant','influenced, fractured, synthesised and corrupted acquisition paths'];
+// Highest item level of ordinary drops (level 83+ areas with bonus levels); no natural affix requires more.
+export const DROP_ITEM_LEVEL_CAP=86;
 const strip=line=>line.replace(/^(\{[^}]*\})+/,'').trim();
 
 // Acquisition operations of one delivered rare item text.
@@ -58,11 +60,15 @@ function acquisitionOf(text,slot){
  if(flaggedEldritch&&(a.item.influences.length||a.item.flags.includes('Synthesised Item')))structuralFailures.push('eldritch_influence_synthesis_conflict');
  if(eldritch.length&&(a.item.influences.length||a.item.flags.includes('Synthesised Item')))structuralFailures.push('eldritch_influence_synthesis_conflict');
  if(a.item.flags.includes('Synthesised Item')&&a.item.influences.length)structuralFailures.push('synthesis_influence_conflict');
- if(a.item.item_level==null)reasons.push('item_level_unknown');
+ // Item level is a free parameter of acquisition: a missing "Item Level:" line (PoB item builder) blocks
+ // structural legality only when some explicit modifier is not attainable at the highest drop item level.
+ // Higher requirements (Maven elevated, level 87+) keep it unknown.
+ const explicitLevel=Math.max(1,...a.mods.map(m=>m.required_level??1));
+ if(a.item.item_level==null&&(explicitLevel>DROP_ITEM_LEVEL_CAP||a.mods.some(m=>m.required_level==null)))reasons.push('item_level_unknown');
  if(ambiguous)reasons.push('structural_grouping_unknown');
  reasons.push(...structuralFailures);
  const minLevel=Math.max(1,...natural.map(m=>m.required_level??1));
- const ops=[{op:'base',base:a.item.base,item_class:a.item.item_class,item_level_min:minLevel,item_level_text:a.item.item_level}];
+ const ops=[{op:'base',base:a.item.base,item_class:a.item.item_class,item_level_min:minLevel,item_level_text:a.item.item_level,...(a.item.item_level==null?{item_level_basis:'unknown_in_text; any item level from item_level_min to '+DROP_ITEM_LEVEL_CAP+' satisfies the explicit modifiers'}:{})}];
  for(const m of natural)ops.push({op:'natural_affix',mod:m.id,type:m.type,side:m.side,tier:m.tier,tier_count:m.tier_count,tier_scope:m.tier_scope,required_level:m.required_level,spawn_weight:m.spawn_weight,in_base_pool:m.in_base_pool,essence_only:m.essence_only,fractured:!!m.fractured});
  for(const m of crafted)ops.push({op:'bench_craft',mod:m.id,type:m.type,side:m.side});
  for(const m of unmarked)ops.push({op:'unmarked_bench_mod',mod:m.id,type:m.type,side:m.side});

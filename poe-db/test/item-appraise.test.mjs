@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { parseItemText, pseudoTotals, appraiseItem, appraiseCommand, appraiseHelp } from '../scripts/item-appraise.mjs';
+import { parseItemText, pseudoTotals, appraiseItem, appraiseCommand, appraiseHelp, resolvePobRanges } from '../scripts/item-appraise.mjs';
 import { buildItem } from '../scripts/item-builder.mjs';
 import { agent } from '../scripts/agent.mjs';
 
@@ -135,4 +135,17 @@ test('--check measures build value in PoB', { skip: !cacheReady || !engineReady 
   assert.equal(result.build_value.slot, 'Helmet');
   assert.equal(result.build_value.ok, true);
   assert.ok(result.build_value.key_stats.Life.delta > 0);
+});
+
+test('PoB range syntax resolves to the rolled value inside its own range (pinned applyRange)', () => {
+  assert.equal(resolvePobRanges('+(23-37)% to Chaos Resistance', 0.5), '+30% to Chaos Resistance');
+  assert.equal(resolvePobRanges('(9-10)% increased Mana Reservation Efficiency of Skills', 1), '10% increased Mana Reservation Efficiency of Skills');
+  assert.equal(resolvePobRanges('Non-Channelling Skills have -(7-6) to Total Mana Cost', 0.5), 'Non-Channelling Skills have -7 to Total Mana Cost');
+  assert.equal(resolvePobRanges('Adds (10-15) to (20-25) Cold Damage', 0), 'Adds 10 to 20 Cold Damage');
+  assert.equal(resolvePobRanges('(0.4-0.6)% of Damage Leeched', 0.5), '0.5% of Damage Leeched');
+  const item = parseItemText('Rarity: RARE\nX\nAmethyst Ring\nImplicits: 0\n{range:0.5}+(23-37)% to Chaos Resistance');
+  assert.equal(item.mods[0].text, '+30% to Chaos Resistance');
+  // Game advanced text keeps the shown value and drops the range annotation.
+  const game = parseItemText('Item Class: Rings\nRarity: Rare\nX\nAmethyst Ring\n--------\n+30(23-37)% to Chaos Resistance');
+  assert.equal(game.mods[0].text, '+30% to Chaos Resistance');
 });

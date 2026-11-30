@@ -29,6 +29,20 @@ const NUM = /-?\d+(?:\.\d+)?/g;
 const template = line => String(line).toLowerCase().replace(NUM, '#').replace(/\s+/g, ' ').trim();
 const numbers = line => (String(line).match(NUM) ?? []).map(Number);
 // "+68(65-69) to maximum Life" (advanced copy) -> "+68 to maximum Life"; drop "— Unscalable Value" notes.
+// PoB item text writes a rolled value as "(min-max)" with the roll in a "{range:r}" prefix (default 0.5);
+// pinned ItemTools.lua applyRange: value = min + r * (max - min), a leading "-" negates it. Rounded to the
+// endpoints' precision, the value stays inside its own range, which is all tier matching needs. Game text
+// (Ctrl+Alt+C) instead shows "value(min-max)"; cleanLine below drops that annotation and keeps the value.
+export function resolvePobRanges(line, range = null) {
+  const r = Number.isFinite(range) ? Math.min(1, Math.max(0, range)) : 0.5;
+  return String(line).replace(/([+-]?)\((-?\d+(?:\.\d+)?)-(-?\d+(?:\.\d+)?)\)/g, (_, sign, a, b) => {
+    const min = Number(a), max = Number(b), places = Math.max(...[a, b].map(x => (x.split('.')[1] ?? '').length));
+    const scale = 10 ** places, lo = Math.min(min, max), hi = Math.max(min, max);
+    let value = Math.min(hi, Math.max(lo, Math.round((min + r * (max - min)) * scale) / scale));
+    if (sign === '-') value = -value;
+    return (sign === '+' && value > 0 ? '+' : '') + String(value);
+  });
+}
 const cleanLine = line => String(line).replace(/\((-?[\d.]+)-(-?[\d.]+)\)/g, '').replace(/\s+[—-]+\s+Unscalable Value$/i, '').trim();
 
 // ---------- parsing
@@ -84,13 +98,15 @@ export function parseItemText(raw) {
       if (format === 'pob' && /^[A-Za-z][A-Za-z ]*:\s/.test(line)) { item.skipped.push(line); continue; }
       if (format === 'pob' && /^\{(tags|range|variant):[^}]*\}/.test(line) && !/\}\s*\S/.test(line)) { item.skipped.push(line); continue; }
       // Mod line: markers "(implicit)" etc. in game text, "{crafted}" etc. in PoB text.
-      let body = line, marker = null;
+      let body = line, marker = null, range = null;
       for (;;) {
-        const pob = /^\{([a-z]+)(?::[^}]*)?\}/.exec(body);
+        const pob = /^\{([a-z]+)(?::([^}]*))?\}/.exec(body);
         if (!pob) break;
         if (MARKERS.includes(pob[1])) marker = pob[1];
+        if (pob[1] === 'range' && Number.isFinite(Number(pob[2]))) range = Number(pob[2]);
         body = body.slice(pob[0].length);
       }
+      if (format === 'pob') body = resolvePobRanges(body, range);
       const suffix = new RegExp(`\\s+\\((${MARKERS.join('|')})\\)$`).exec(body);
       if (suffix) { marker = suffix[1]; body = body.slice(0, suffix.index); }
       body = cleanLine(body);

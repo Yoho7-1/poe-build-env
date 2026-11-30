@@ -120,3 +120,10 @@ test('unmarked bench mod makes structure unknown; four real prefixes still fail'
  const w=rareAcquisition(wand,{slot:'Weapon 1'});
  assert.equal(w.structural.status,'fail');assert.deepEqual(w.structural.failures,['too_many_prefixes']);
 });
+
+test('a missing Item Level line is not a structural unknown when every explicit modifier drops by item level 86',()=>{
+ const text='Rarity: RARE\nX\nAmethyst Ring\nImplicits: 1\n{range:0.5}+(17-23)% to Chaos Resistance\n+40 to maximum Life\n+30% to Fire Resistance';
+ const a=rareAcquisition(text,{slot:'Ring 1'});
+ assert(!a.reasons.includes('item_level_unknown'),JSON.stringify(a.reasons));
+ assert.match(a.operations[0].item_level_basis,/item_level_min to 86/);
+});

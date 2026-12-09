@@ -2,6 +2,18 @@
 
 Новые записи сверху. Записи до 27.11.2026 — [archive/SYSTEM-PROGRESS-journal-20261127.md](archive/SYSTEM-PROGRESS-journal-20261127.md) и [archive/SYSTEM-PROGRESS-journal-20261125.md](archive/SYSTEM-PROGRESS-journal-20261125.md).
 
+## 09.12.2026 — волна 3: цены, легальность, ремонт seeds (G — приёмка идёт)
+
+Решения 09.12: подтверждённая цена — датированные строки poe.ninja (`market_snapshot_confirmed`); rare и крафтовые флаконы — верхняя граница полной оценки крафта (`craft_upper_bound_confirmed`, `k` assumed, видимая пометка); пользователь разрешил сеть и передал решения координатору.
+- H [отчёт](progress/legality-wave3-20261209.md), `9dcd163`: enchant-источники 3.30 по patch notes и PoE Wiki (Heist на Body Armour/оружии, Harvest alt quality, Talisman на своей базе — available; Scourge, Crucible, удалённые socket-enchant — unavailable); заголовок аффиксов PoB, вывод catalyst, legacy-диапазоны, заменённый base implicit. Активные rare волны 2: 74/14/0/0 → 79/7/2/0; задачи items pass 6 / unknown 2 / fail 2. Ложных pass нет.
+- I [отчёт](progress/seed-repair-wave3-20261209.md), `60e0fe7`: ограниченный ремонт отклонённого сильного seed до fallback (резерв min(16, 10%) расчётов, те же gates). Jugg 0.81M → 4.74M (контрольный generate, все gates), deadeye 31k → 8.1M / 1.88M офлайн; necro (ES cost) и saboteur (life cost при зарезервированной мане) не чинятся — нет составных ходов.
+- G (код готов, не закоммичен): `market_snapshot_confirmed` в ledger; исправлены ложный `inconsistent_currency_conversion` (сравнение с Currency-снимком расчётов) и сопоставление gem quality 0, links < 5, `Variant: Current`; 43 позиции «нет в feed» — крафтовые флаконы; `price refresh` с новыми категориями Essence 78 / Fossil 25 / Omen 12 / Resonator 4. Офлайн на волне 2: poe.ninja подтверждает 29 из 206 позиций; оценка крафта — 0/88 rare и 0/43 флаконов (`no_success_in_episodes`, `implicit_outside_route`, `structure_unknown`; флаконы — нет цены базы, только нижняя граница). Итоговый замер после refresh идёт.
+- Проводка координатора: `reference-store.mjs` (курс Divine как в расчётах, тест в `enrichment.test.mjs`), `design-workflow.mjs` (request в `marketReferences`, разбивка подтверждённой суммы в гайде). Полный `node --test` 648/648.
+
+## 09.12.2026 — волна 2b: регрессия slayer, fail-rare, предупреждения силы
+
+D+F [отчёт](progress/slayer-fix-wave2b-20261209.md), `e75e062`: `pob-worker.lua` после `replace_items` возвращает группу, выданную предметом, на её место и держит `mainSocketGroup` на той же группе; `ADAPTER_CONTRACT` v2 (кэш пересчитается). Slayer repro: 0 → 61.5M CombinedDPS, 5 supports. Rare с `fail` удаляются из неактивных наборов и сирот. E [отчёт](progress/strength-warning-wave2b-20261209.md), `1aef778`: информационное `strength_warnings` (выданное против лучшего seed и прошлого табло, порог 0.25, `--seed-scope fallback|all`); на волне 2 — ровно deadeye и slayer; gates не меняются. Тесты 631/631.
+
 ## 09.12.2026 — волна 2: приёмка на замороженном коде
 
 [Отчёт](progress/acceptance-wave2-20261209.md). Код `9ea902d`, fingerprint 02617a52, `task_set_sha256` 3f26f8b5. 10/10 replay-valid, 9 request-fit, 0 certified, QA 10/10 conditional, 10.9 мин, 2089 расчётов. items pass 4/10 (было 2), sockets unknown 0/10 (было 2), unavailable в активных наборах 0. Найдена регрессия волны 1 у slayer-cyclone (seeds теряют supports главного линка после легализации кольца с item-granted skill, выдан fallback 0.15M вместо 44M); deadeye честно отклонил seed с Ornate Quiver (fallback 31k вместо 2.2M). Главный блокер certification — budget 10/10 (206 `variant_quote_missing`).

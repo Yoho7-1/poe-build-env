@@ -2,25 +2,24 @@
 
 Состояние, волны и правила сессий — [NEXT-SESSION.md](NEXT-SESSION.md). Журнал — [SYSTEM-PROGRESS.md](SYSTEM-PROGRESS.md). Прежний план 30.11–09.12 с полными формулировками пп. 1–7 (детали 7c–7f) — [archive/SYSTEM-ROADMAP-20261130.md](archive/SYSTEM-ROADMAP-20261130.md).
 
-## Где мы (табло волны 2, 09.12.2026)
+## Где мы (09.12.2026, вечер: волны 2b и 3 в коде, приёмка 3b не проводилась)
 
-10 нейтральных задач (160 + 24 + 30 расчётов): 10/10 replay-valid, 9 request-fit, 0 certified, artifact QA 10/10 conditional. [Отчёт](progress/acceptance-wave2-20261209.md).
+Последнее табло — волна 2: 10/10 replay-valid, 9 request-fit, 0 certified. Офлайн-замеры волны 3 на артефактах волны 2:
 
-| Блокер | Задач | Что стоит за ним |
-|---|---|---|
-| budget unconfirmed | 10/10 | 206 позиций `variant_quote_missing`: нет датированных подтверждённых quotes. Craft estimate и market reference по правилам [LOCAL-PRICES](LOCAL-PRICES.md) не quote. Без решения пользователя об источнике quotes certified = 0 |
-| `items` unknown | 6/10 | `text_not_in_3_30`, `not_in_base_pool`, совпадения с bench-модами, `unique_modifier_on_rare`, неподтверждённые источники 3.30 (Talisman, Heist enchant, Harvest alt quality) |
-| request budget unknown | 1/10 | Saboteur 300c: нет цен Essence/Fossil, 4 rare без успехов крафта, 2 с eldritch implicit |
-| качество выдачи | 2/10 | slayer — регрессия волны 1 (чинится в волне 2b); deadeye — честный, но слабый fallback; request-fit падения силы не видит |
+| Блокер | Было (волна 2) | Сейчас (офлайн) | Что стоит за ним |
+|---|---|---|---|
+| budget unconfirmed | 10/10 | 10/10 | poe.ninja подтверждает 29/206 позиций; оценка крафта не закрывает ни одного rare (0/88) и флакона (0/43): `no_success_in_episodes`, `implicit_outside_route`, `structure_unknown`; у флаконов нет цены базы, enchant/quality — нижняя граница; 31 Tattoo (трансформации дерева) |
+| `items` unknown/fail | 6/10 unknown | 2 unknown, 2 fail | fail — доказанная недоступность (elem, necro), генератор должен заменять; unknown — 4 настоящих мода вне пула, формулировка Item Rarity, Lab enchant с нулевым весом |
+| качество выдачи | slayer, deadeye | исправлено в коде | slayer 61.5M repro, deadeye 8.1M и jugg 4.74M через ремонт seeds; necro, saboteur — нет составных ходов |
 
 ## Приоритеты
 
-1. **Исправления по приёмке (волна 2b, идёт).** Регрессия slayer; fail-предметы в неактивных наборах и сиротах; информационное предупреждение о падении силы. Затем повторная приёмка.
-2. **Подтверждённая цена (решено 09.12: poe.ninja).** Пакет G: точные датированные строки poe.ninja (≤7 дней, та же league/platform) — подтверждённая цена и доступность с отдельным классом `market_snapshot_confirmed`; estimated-строки остаются estimated; разобрать 43 позиции «нет в feed». Rare (119 из 206 в волне 2, есть в каждой задаче): по решению пользователя подтверждаются верхней границей полной оценки крафта с классом `craft_upper_bound_confirmed` и видимой пометкой; неполные оценки — unknown. Gates не ослаблять без явного решения.
-3. **Легальность, остаток.** Сверка доступности в 3.30 (Heist enchant, Harvest alt quality, Scourge, Crucible, Talisman, Lab enchant с нулевым весом) по патчноутам — сеть с согласия пользователя. Затем классы `text_not_in_3_30`, `not_in_base_pool`, bench-моды, `unique_modifier_on_rare`.
-4. **Цена крафта.** Категории poe.ninja Essence/Fossil/Resonator/Omen в fetch/refresh (`fetch-economy.mjs`, `prices-model.mjs`; refresh — сеть с согласия); цвета гнёзд только там, где цвет совпадает с камнем; калибровка `k` по quotes (без них `k` — `assumed`).
-5. **Обучение.** Прогон 7a (`learning effect`, 16 задач × 2 стороны, baseline `order-off`) на замороженном коде с согласия пользователя; затем `learning evaluate` по schema 4 и пересмотр 5 отклонённых кандидатов; 7c/7d/7f — по итогам 7a (формулировки в архивном плане).
-6. **Мелкое и открытые вопросы.** `dps_scope` у миньон-билдов (`analysis-encounter`); парный тест для общих метрик обучения (новая версия политики); Momentum не меняет `Speed` в PoB; Charged Traps снижает CritMultiplier без зарядов; польза Supports при сконфигурированных зарядах; применять ли бюджетные замены с потерей урона (решение пользователя).
+1. **Закрыть волну 3 (идёт).** Принять G, полный `node --test`, commit; приёмка 3b на замороженном коде (прогноз `research/lab/wave3-20261209/forecast.json`) с `--baseline` волны 2.
+2. **Охват модели крафта — главный блокер budget.** Rare: маршруты для `no_success_in_episodes` (essence/fossil по целевым модам, alt-regal, «купить базу с модом + доделать»), цена influence/eldritch implicit (`implicit_outside_route`), `structure_unknown`. Флаконы: база у NPC, quality — Glassblower's Bauble, enchant — Instilling Orb, моды — alteration/augment. Tattoo — цена из feed, если есть. Калибровка `k` без quotes невозможна — `k` остаётся assumed.
+3. **Генератор заменяет недоступные и unknown предметы в выдаче** (elem, necro fail; 4 настоящих unknown), чтобы items не блокировал certified.
+4. **Ремонт seeds, остаток.** Составные ходы: снять резерв ауры + убрать Lifetap (saboteur), источник ES cost (necro); несколько кандидатов на замену support; проверить сдвиг долей jobs из-за резерва.
+5. **Обучение.** 7a (`learning effect`) на замороженном коде, затем `learning evaluate` schema 4 и пересмотр 5 отклонённых кандидатов; 7c/7d/7f по итогам (формулировки в архивном плане).
+6. **Мелкое.** `dps_scope` у миньонов; парный тест общих метрик обучения; Momentum и `Speed` в PoB; Charged Traps без зарядов; польза Supports при сконфигурированных зарядах; бюджетные замены с потерей урона; формулировка Item Rarity (доказательства переименования нет).
 
 Протокол каждого пакета: прогноз до замера → целевые контроли → полный `node --test` → commit координатором → frozen acceptance из корня проекта → artifact QA. Негативные прогоны сохранять; не перезапускать тот же код до удачи; не менять gates и denominator ради цели.
 

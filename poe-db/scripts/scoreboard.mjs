@@ -13,6 +13,14 @@ import { workflow } from './design-workflow.mjs';
 import { validateRequest, assertSupportedCriteria, skillThemes } from './design-blueprint.mjs';
 import { classifyPair, summarizeComparison, DEFAULT_THRESHOLDS, EVIDENCE_TIERS } from './search-compare.mjs';
 import { atomicJson, readJson, flags, projectRoot } from './workspace.mjs';
+import { qaScoreboard, compactQa, budgetEstimate, countBudgetEstimates, craftEstimates, countCraftEstimates, QA_CALLS_PER_TASK } from './scoreboard-qa.mjs';
+
+// Stage handoffs and stored reports carry project-relative paths: run/QA from the project root.
+const samePath = (a, b) => process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+export function projectRootProblem(cwd = process.cwd()) {
+  return samePath(path.resolve(cwd), path.resolve(projectRoot)) ? null
+    : `Started from ${path.resolve(cwd)}, not the project root ${path.resolve(projectRoot)}; relative handoff paths resolve from the project root. Run: cd <project root> && node poe-db/scripts/agent.mjs scoreboard ...`;
+}
 
 const digest = v => createHash('sha256').update(JSON.stringify(v)).digest('hex');
 export const SCOREBOARD_SCHEMA = 'poe-scoreboard/1';
@@ -85,7 +93,7 @@ export function scoreTask(task, report, dir, { gems = loadGems(), policy = DEFAU
   const gate = report?.prototype_gate ?? null, m = report?.metrics ?? {};
   const valid = !!report?.prototype && report?.coverage?.replay?.valid === true;
   return { task: task.id, tier: task.tier, kind: task.kind, status: valid ? 'passed' : report?.prototype ? 'replay_unconfirmed' : 'no_prototype',
-    workflow_status: report?.status ?? null, certified: report?.certified === true, error,
+    workflow_status: report?.status ?? null, certified: report?.certified === true, error, budget_estimate: budgetEstimate(report), craft_estimates: craftEstimates(report),
     metrics: Object.fromEntries(['boss_dps', 'rare_dps', 'ehp', 'weakest_max_hit', 'life', 'mana_sustain'].map(k => [k, Number.isFinite(m[k]) ? m[k] : null])),
     constraints: { request_fit: fit }, criteria: list,
     unknowns: { mechanics: gate?.unknown_checks?.length ?? null, failed_checks: gate?.failed_checks?.length ?? null, price_requests: quotes?.requests?.length ?? null, feasibility_actions: quotes?.feasibility_actions?.length ?? null },
@@ -104,7 +112,10 @@ export function summarizeScoreboard(rows) {
     median: Object.fromEntries(['boss_dps', 'ehp', 'weakest_max_hit', 'mana_sustain'].map(k => [k, med(rows.map(r => r.metrics[k]))])),
     unknowns_total: Object.fromEntries(['mechanics', 'price_requests', 'feasibility_actions'].map(k => [k, rows.every(r => Number.isFinite(r.unknowns[k])) ? rows.reduce((s, r) => s + r.unknowns[k], 0) : null])),
     calculations_used: rows.every(r => Number.isFinite(r.calculations.used)) ? rows.reduce((s, r) => s + r.calculations.used, 0) : null,
-    wall_minutes: Math.round(rows.reduce((s, r) => s + (r.wall_ms ?? 0), 0) / 600) / 100 };
+    wall_minutes: Math.round(rows.reduce((s, r) => s + (r.wall_ms ?? 0), 0) / 600) / 100,
+    // Separate counter for a craft/acquisition budget estimate; it never changes the budget criterion. Absent -> no field.
+    ...(e => e ? { budget_estimate: e } : {})(countBudgetEstimates(rows.map(r => r.budget_estimate ?? null))),
+    ...(e => e ? { craft_estimates: e } : {})(countCraftEstimates(rows.map(r => r.craft_estimates ?? null))) };
 }
 
 // ---------- running ----------
@@ -171,9 +182,10 @@ export function compareScoreboards(a, b, thresholds = {}) {
 const compact = sb => ({ complete: !!sb.complete, fingerprint: sb.fingerprint, budget_per_task: sb.budget_per_task, summary: sb.summary,
   rows: sb.rows.map(r => ({ task: r.task, tier: r.tier, status: r.status, fit: tri(r.constraints.request_fit), boss_dps: r.metrics.boss_dps, ehp: r.metrics.ehp, max_hit: r.metrics.weakest_max_hit, mana: r.metrics.mana_sustain, calcs: r.calculations.used, min: Math.round((r.wall_ms ?? 0) / 600) / 100, error: r.error })) });
 export function scoreboardCommand(args) {
-  const [op, ...rest] = args, { options, positional } = flags(rest, ['out', 'tasks', 'generation-calcs', 'refinement-calcs', 'robustness-calcs'], []);
+  const [op, ...rest] = args, { options, positional } = flags(rest, ['out', 'dir', 'tasks', 'generation-calcs', 'refinement-calcs', 'robustness-calcs'], []);
   if (op === 'tasks') return { task_set_sha256: taskSetDigest(SCOREBOARD_TASKS), default_policy: DEFAULT_POLICY, budget_per_task: taskBudget(DEFAULT_POLICY), tasks: SCOREBOARD_TASKS.map(t => ({ id: t.id, tier: t.tier, kind: t.kind })) };
   if (op === 'run') {
+    const problem = projectRootProblem(); if (problem) throw Error('scoreboard run refused: ' + problem);
     const policy = { ...DEFAULT_POLICY };
     for (const k of ['generation', 'refinement', 'robustness']) if (options[`${k}-calcs`] != null) policy[`${k}_calcs`] = Number(options[`${k}-calcs`]);
     if (![policy.generation_calcs, policy.refinement_calcs].every(n => Number.isInteger(n) && n >= 4) || !(Number.isInteger(policy.robustness_calcs) && policy.robustness_calcs >= 3)) throw Error('Stage limits: generation/refinement >= 4, robustness >= 3');
@@ -182,12 +194,18 @@ export function scoreboardCommand(args) {
   if (op === 'rescore') { if (!positional[0]) throw Error('scoreboard rescore <dir>'); return compact(rescoreScoreboard(positional[0])); }
   if (op === 'show') { if (!positional[0]) throw Error('scoreboard show <dir>'); return compact(readJson(path.join(path.resolve(positional[0]), 'scoreboard.json'))); }
   if (op === 'compare') { if (positional.length < 2) throw Error('scoreboard compare <baseline dir> <candidate dir>'); return compareScoreboards(...positional.slice(0, 2).map(d => readJson(path.join(path.resolve(d), 'scoreboard.json')))); }
-  throw Error('Use scoreboard tasks|run|show|compare');
+  if (op === 'qa') {
+    const problem = projectRootProblem();
+    const qa = compactQa(qaScoreboard({ dir: options.dir ?? positional[0], out: options.out, only: options.tasks ? options.tasks.split(',') : null, fingerprint: runtimeFingerprint, notify: m => process.stderr.write(m + '\n') }));
+    return problem ? { warning: problem, ...qa } : qa;
+  }
+  throw Error('Use scoreboard tasks|run|show|rescore|compare|qa');
 }
 export const scoreboardHelp = {
   'scoreboard tasks': 'Frozen neutral end-to-end tasks (validation/independent tiers) and the default per-task workflow policy',
-  'scoreboard run --out <dir> [--tasks id,id] [--generation-calcs 160] [--refinement-calcs 24] [--robustness-calcs 30]': 'Run design workflow on every task and score delivery (valid replay, request fit, metrics, unknowns, calculations, time); resumable on the same code version; long CPU run under the operation lock, only with user consent',
+  'scoreboard run --out <dir> [--tasks id,id] [--generation-calcs 160] [--refinement-calcs 24] [--robustness-calcs 30]': 'Run design workflow on every task and score delivery (valid replay, request fit, metrics, unknowns, calculations, time); resumable on the same code version; refused outside the project root; long CPU run under the operation lock, only with user consent',
   'scoreboard show <dir>': 'Compact scorecard of a stored run',
   'scoreboard rescore <dir>': 'Re-score stored workflow reports with the current scorer (no engine runs); keeps the run fingerprint and records rescored_at',
+  'scoreboard qa --dir <scoreboard dir> [--out <dir>] [--tasks id,id]': `Artifact QA of delivered prototypes: share export/import round trip, fresh replay without cache, state key/main skill, ASCII Notes, RU guide, support evidence; classifies ready/conditional/no_delivery (qa_failed/unverified otherwise). Metered: ${QA_CALLS_PER_TASK} engine calls per delivered task; a run stopped by the limit is partial, not pass. Writes <out or dir/qa>/qa.json; run from the project root`,
   'scoreboard compare <baseline dir> <candidate dir>': 'Verdict between two stored runs of the same task set and policy (any regression blocks; improvement needs independent tasks)'
 };

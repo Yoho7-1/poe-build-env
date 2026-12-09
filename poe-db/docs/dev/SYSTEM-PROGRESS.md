@@ -2,6 +2,10 @@
 
 Новые записи сверху. Записи до 27.11.2026 — [archive/SYSTEM-PROGRESS-journal-20261127.md](archive/SYSTEM-PROGRESS-journal-20261127.md) и [archive/SYSTEM-PROGRESS-journal-20261125.md](archive/SYSTEM-PROGRESS-journal-20261125.md).
 
+## 09.12.2026 — пакет L и пересмотр плана
+
+[Отчёт L](progress/regressions-wave4-20261209.md), `9a7db15`: регрессии 3b вызваны резервом ремонта seeds, который урезал доли seed jobs (обрывался подбор supports). Резерв теперь оплачивают scratch jobs (`reserveLedger`, тест). Частичное табло на elem, necro, occultist: 3/3 valid, fit pass (прогноз 2–3). Тесты 650/650. План переписан: [SYSTEM-ROADMAP.md](SYSTEM-ROADMAP.md) — P0 smoke-табло перед commit, P1 дешёвые рычаги цены, P2 генератор выбирает оцениваемые предметы, P3 ограниченный охват крафта, P4 раздельные счётчики качества и бюджета, P5 приёмка 4b, P6 расширение набора задач, P7 обучение по критерию. Уборка: удалены промежуточные табло 25–30.11, бэкапы 26.11, устаревший архив данных 24b.
+
 ## 09.12.2026 — приёмка 3b
 
 [Отчёт](progress/acceptance-wave3-20261209.md). Код `3ed0b09`, 17.4 мин. 7/10 valid, 6 fit, 0 certified, QA 7/7 pass. Сила: slayer 0.15M → 44.2M, jugg 0.81M → 4.74M, deadeye 31k → 1.88M. Регрессии: elem, necro, occultist — `no_prototype`; `market_snapshot_confirmed` = 0, потому что ledger не берёт рынок из локальной базы при league = null.
@@ -16,19 +20,19 @@
 
 ## 09.12.2026 — волна 2b: регрессия slayer, fail-rare, предупреждения силы
 
-D+F [отчёт](progress/slayer-fix-wave2b-20261209.md), `e75e062`: `pob-worker.lua` после `replace_items` возвращает группу, выданную предметом, на её место и держит `mainSocketGroup` на той же группе; `ADAPTER_CONTRACT` v2 (кэш пересчитается). Slayer repro: 0 → 61.5M CombinedDPS, 5 supports. Rare с `fail` удаляются из неактивных наборов и сирот. E [отчёт](progress/strength-warning-wave2b-20261209.md), `1aef778`: информационное `strength_warnings` (выданное против лучшего seed и прошлого табло, порог 0.25, `--seed-scope fallback|all`); на волне 2 — ровно deadeye и slayer; gates не меняются. Тесты 631/631.
+D+F [отчёт](archive/progress-20261209/slayer-fix-wave2b-20261209.md), `e75e062`: `pob-worker.lua` после `replace_items` возвращает группу, выданную предметом, на её место и держит `mainSocketGroup` на той же группе; `ADAPTER_CONTRACT` v2 (кэш пересчитается). Slayer repro: 0 → 61.5M CombinedDPS, 5 supports. Rare с `fail` удаляются из неактивных наборов и сирот. E [отчёт](archive/progress-20261209/strength-warning-wave2b-20261209.md), `1aef778`: информационное `strength_warnings` (выданное против лучшего seed и прошлого табло, порог 0.25, `--seed-scope fallback|all`); на волне 2 — ровно deadeye и slayer; gates не меняются. Тесты 631/631.
 
 ## 09.12.2026 — волна 2: приёмка на замороженном коде
 
-[Отчёт](progress/acceptance-wave2-20261209.md). Код `9ea902d`, fingerprint 02617a52, `task_set_sha256` 3f26f8b5. 10/10 replay-valid, 9 request-fit, 0 certified, QA 10/10 conditional, 10.9 мин, 2089 расчётов. items pass 4/10 (было 2), sockets unknown 0/10 (было 2), unavailable в активных наборах 0. Найдена регрессия волны 1 у slayer-cyclone (seeds теряют supports главного линка после легализации кольца с item-granted skill, выдан fallback 0.15M вместо 44M); deadeye честно отклонил seed с Ornate Quiver (fallback 31k вместо 2.2M). Главный блокер certification — budget 10/10 (206 `variant_quote_missing`).
+[Отчёт](archive/progress-20261209/acceptance-wave2-20261209.md). Код `9ea902d`, fingerprint 02617a52, `task_set_sha256` 3f26f8b5. 10/10 replay-valid, 9 request-fit, 0 certified, QA 10/10 conditional, 10.9 мин, 2089 расчётов. items pass 4/10 (было 2), sockets unknown 0/10 (было 2), unavailable в активных наборах 0. Найдена регрессия волны 1 у slayer-cyclone (seeds теряют supports главного линка после легализации кольца с item-granted skill, выдан fallback 0.15M вместо 44M); deadeye честно отклонил seed с Ornate Quiver (fallback 31k вместо 2.2M). Главный блокер certification — budget 10/10 (206 `variant_quote_missing`).
 
 ## 09.12.2026 — волна 1: легальность, цена крафта, движок
 
-Отчёты: [legality](progress/legality-wave1-20261209.md), [price](progress/price-wave1-20261209.md), [engine](progress/engine-wave1-20261209.md). Коммиты af6f792, f0566f9, 4c68de2; tests 617/617. Все item sets в отчёте легальности, решатель гибридных merged lines, масштаб магнитуды, привязка enchant (85 rare: 57/21/7/0). Sockets/links/colours/quality в craft estimate, база по ilvl, kit-проверка бюджетных замен, легализация неактивных наборов; у Saboteur `craft_pricing: {routes: basic}`. Ключ кэша PoB по `ADAPTER_CONTRACT.version` (кэш не сброшен), encounter в процессе (3–5×), детерминированные `engine_warnings`, протокол 7a `learning effect`.
+Отчёты: [legality](archive/progress-20261209/legality-wave1-20261209.md), [price](archive/progress-20261209/price-wave1-20261209.md), [engine](archive/progress-20261209/engine-wave1-20261209.md). Коммиты af6f792, f0566f9, 4c68de2; tests 617/617. Все item sets в отчёте легальности, решатель гибридных merged lines, масштаб магнитуды, привязка enchant (85 rare: 57/21/7/0). Sockets/links/colours/quality в craft estimate, база по ilvl, kit-проверка бюджетных замен, легализация неактивных наборов; у Saboteur `craft_pricing: {routes: basic}`. Ключ кэша PoB по `ADAPTER_CONTRACT.version` (кэш не сброшен), encounter в процессе (3–5×), детерминированные `engine_warnings`, протокол 7a `learning effect`.
 
 ## 09.12.2026 — волна 0: пакеты параллельных сессий
 
-[Итог](progress/baseline-20261209.md). Коммиты 8b9fd06…fd25dfb; tests 588/588. Легальность шаг 2 ([отчёт](progress/item-legality-20261209.md)), sockets и обязательные сценарии ([отчёт](progress/sockets-scenarios-20261209.md)), полезность Supports ([отчёт](progress/support-utility-20261209.md)), обучение 7b/7e ([отчёт](progress/learning-speed-20261209.md)), цена rare через крафт ([отчёт](progress/craft-pricing-20261209.md)), замена rare ([отчёт](progress/rare-replacement-20261209.md)), `scoreboard qa` ([отчёт](progress/scoreboard-qa-20261209.md)). С этого дня главная сессия — координатор, исполнители — отдельные сессии (до 3).
+[Итог](archive/progress-20261209/baseline-20261209.md). Коммиты 8b9fd06…fd25dfb; tests 588/588. Легальность шаг 2 ([отчёт](archive/progress-20261209/item-legality-20261209.md)), sockets и обязательные сценарии ([отчёт](archive/progress-20261209/sockets-scenarios-20261209.md)), полезность Supports ([отчёт](archive/progress-20261209/support-utility-20261209.md)), обучение 7b/7e ([отчёт](archive/progress-20261209/learning-speed-20261209.md)), цена rare через крафт ([отчёт](archive/progress-20261209/craft-pricing-20261209.md)), замена rare ([отчёт](archive/progress-20261209/rare-replacement-20261209.md)), `scoreboard qa` ([отчёт](archive/progress-20261209/scoreboard-qa-20261209.md)). С этого дня главная сессия — координатор, исполнители — отдельные сессии (до 3).
 
 ## 09.12.2026 — курс Currency: биржа poe.ninja вместо stash currency/overview
 

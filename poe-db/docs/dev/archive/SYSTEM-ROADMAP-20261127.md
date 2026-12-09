@@ -16,7 +16,7 @@
 
 # План после проверенной стабилизации
 
-Актуальный код62daa96 и frozen fingerprint 4c2083c3351cb9528a5b2de1848aa21b4284feed135f53fe57f9c713963e32c8; результат и доказательства: [stabilization-resource-reservation](progress/stabilization-resource-reservation.md). Это действующее состояние, прежние S1 priorities являются историей.
+Актуальный код62daa96 и frozen fingerprint 4c2083c3351cb9528a5b2de1848aa21b4284feed135f53fe57f9c713963e32c8; результат и доказательства: [stabilization-resource-reservation](progress-20261126/stabilization-resource-reservation.md). Это действующее состояние, прежние S1 priorities являются историей.
 
 ## Принято и не принято
 

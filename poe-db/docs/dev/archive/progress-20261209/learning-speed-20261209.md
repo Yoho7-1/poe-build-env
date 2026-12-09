@@ -1,6 +1,6 @@
 # Обучение: скорость (7e) и честная приёмка (7b) — 09.12.2026
 
-Сделана только кодовая часть пунктов 7b и 7e из [SYSTEM-ROADMAP.md](../SYSTEM-ROADMAP.md). Долгих прогонов не было: `learning evaluate`, `compare run`, `corpus ablate-all` и табло не запускались. Активная модель `b5b35…` не менялась, коммитов нет. Прогноз записан до замеров: `research/lab/plan-20261209/learning-speed-forecast.json`. Результаты: `learning-speed-measured.json` рядом с ним.
+Сделана только кодовая часть пунктов 7b и 7e из [SYSTEM-ROADMAP.md](../../SYSTEM-ROADMAP.md). Долгих прогонов не было: `learning evaluate`, `compare run`, `corpus ablate-all` и табло не запускались. Активная модель `b5b35…` не менялась, коммитов нет. Прогноз записан до замеров: `research/lab/plan-20261209/learning-speed-forecast.json`. Результаты: `learning-speed-measured.json` рядом с ним.
 
 ## Что изменено
 

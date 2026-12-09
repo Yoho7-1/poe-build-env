@@ -194,7 +194,7 @@
 
 ## Пакет 11 — операции получения rare и распределение поиска с учётом цены (25.11.2026)
 
-- До правок: UI 4317 enabled, pending 0, active 0, search done, durable jobs не активны. Снимок s11-before.json. Automation выключен штатным API; очередь сохранена. Параллельно запущены две сессии в той же папке с непересекающимися файлами: S6 (design-robustness.mjs) и S7 (bench-design-search/learning/model-*). Их отчёты — docs/dev/progress/s6-robustness.md и s7-quality.md; в этот журнал они не пишут.
+- До правок: UI 4317 enabled, pending 0, active 0, search done, durable jobs не активны. Снимок s11-before.json. Automation выключен штатным API; очередь сохранена. Параллельно запущены две сессии в той же папке с непересекающимися файлами: S6 (design-robustness.mjs) и S7 (bench-design-search/learning/model-*). Их отчёты — docs/dev/progress-20261130/s6-robustness.md и s7-quality.md; в этот журнал они не пишут.
 - Новый модуль design-acquisition.mjs. rareAcquisition(text) разбирает поставляемый текст rare существующим item appraise на пулах Craft Lab v2: base и минимальный item level, natural affixes с типом/тиром/весом/required level, bench crafts, implicits с источником (base, eldritch по флагу строки PoB {exarch}/{eater}, иначе unverified), anoint (PoB хранит его строкой implicit), sockets/links, quality. Сценарий craftsim (target min_tier по типам) экспортируется для отдельной симуляции. probability и cost всегда null; неполный разбор (unmatched lines, вне пула, influence, fractured/synthesised/corrupted) даёт complete:false с причинами.
 - rareVariants: ограниченные соседи одного rare — снять один natural affix, понизить или повысить тир на одну ступень в том же base/ilvl (максимальный ролл нового тира). Правка построчная внутри explicit-блока, остальные байты (sockets, implicits, anoint) сохраняются. Каждый вариант повторно разбирается; неполные отклоняются с причиной, не чинятся. Пропущены: добавление bench crafts в открытые аффиксы, смена base, influenced/eldritch изменения. Разбор кэшируется (около 1 с на текст).
 - proposeBuildMoves получил опциональный параметр rares (по умолчанию выключен: стабильный поиск и обучение сохраняют прежний пул); при включении — до трёх rare-слотов за раунд с ротацией, по 2 варианта. Включён только в automaticLocalSearch.
@@ -208,7 +208,7 @@
 
 ## Пакет 11b — сведение параллельных сессий S6 и S7 (25.11.2026)
 
-Подробные отчёты сессий сохранены как приложения: [progress/s6-robustness.md](progress/s6-robustness.md), [progress/s7-quality.md](progress/s7-quality.md). Этот раздел — проверенная основной сессией сводка; при расхождении верен он.
+Подробные отчёты сессий сохранены как приложения: [progress-20261130/s6-robustness.md](progress-20261130/s6-robustness.md), [progress-20261130/s7-quality.md](progress-20261130/s7-quality.md). Этот раздел — проверенная основной сессией сводка; при расхождении верен он.
 
 - Проверка основной сессией: `node --check` четырёх модулей pass; design-robustness 2/2, search-compare + bench-design-search 3/3, learning 8/8 (включая rollback), training-recovery + training-ui 16/16 pass. Реальный `research/lab/learning/` не изменён (activation-history.json появится при следующей активации). Сессии не коммитили и не трогали чужие файлы по их отчётам; общий diff не аудировался построчно.
 - Подключение в agent.mjs (сделано основной сессией): `design robustness ...` (под общим operation lock, как generate), `compare verify|summary <dir>`, `learning history` и `learning rollback --to <id> --expected <active>` (существующий маршрут). `compare run` не реализован: реальное сравнение — отдельная задача с явного согласия (CPU).
@@ -223,11 +223,11 @@
 - Локальный generate/job (local_base_xml): поле request.robustness {budget_calcs >= 3, mandatory_scenarios?} запускает проверку на выбранном XML после выбора, с отдельным лимитом, не из бюджета поиска. Выбор не меняется; при отсутствии выбора или остановке — robustness.status omitted с причиной. В report: status, overall, criteria, stress_failed, map_mods_to_avoid, missing_mandatory, budget, путь к отчёту.
 - Проверки: design-robustness 2/2 (роли, stress unknown, режим all, missing_mandatory), новый local-packages тест (отказ budget_calcs 1; выбор local-1, лимит 4 → partial, minimum_boss_dps pass на map boss). Контрольная группа calculation-control, design-state-export, price-ledger, local-packages, design-jobs, design-robustness, design-acquisition: 16/16 pass.
 - Пересчёт прежнего вывода: на s11-rare/priced прежний fail по pinnacle/uber теперь относится к stress; итог по обязательным сценариям определяется map boss и rare.
-- Не сделано: этап в обычном generate (архитектуры с нуля); mana-метрики из analyzeEncounter; вывод по семантике max hit ждёт отчёта отдельной сессии (docs/dev/progress/maxhit-semantics.md).
+- Не сделано: этап в обычном generate (архитектуры с нуля); mana-метрики из analyzeEncounter; вывод по семантике max hit ждёт отчёта отдельной сессии (docs/dev/progress-20261130/maxhit-semantics.md).
 
 ## Пакет 12b — сведение сессий max hit и S8 (25.11.2026)
 
-Приложения: [progress/maxhit-semantics.md](progress/maxhit-semantics.md), [progress/s8-skills.md](progress/s8-skills.md).
+Приложения: [progress-20261130/maxhit-semantics.md](progress-20261130/maxhit-semantics.md), [progress-20261130/s8-skills.md](progress-20261130/s8-skills.md).
 
 - Max hit (10 PoB проб, engine_warnings и unparsed пусты): метрика верна, все пять модов применяются. weakest_max_hit — минимум по типам MaximumHitTaken на стороне игрока; моды, усиливающие врага (deadliness), его не меняют, а видны в hits_to_die/EHP; vulnerability/exposure/elemental-weakness снижают max hit своего типа, но не ниже Chaos 5701; profane снижает Chaos через Withered (ChaosBaseTakenHitMult 1.05 → 2.0). Фикс custom_mods da17ca3 подтверждён. Вывод: опасность мода судить по vs_clean (hits_to_die_pct, max_hit_pct/type, ehp_pct), а weakest_max_hit — как абсолютный порог билда.
 - Исправлено по находке: scenarioMetrics больше не копирует базовые hits_to_die_rare/hits_to_die_boss во все сценарии — значение берётся из строки сценария своего вида, иначе null. design-robustness 2/2 pass.
@@ -236,7 +236,7 @@
 
 ## Пакет 13 — завершение S6 и оценки крафта S3 (25.11.2026)
 
-- До правок: коммит 02172ed; UI enabled, pending 0, active 0, search done; снимок s13-before.json; automation выключен штатным API. Параллельно сессия S3 (craft-estimate.mjs, design-acquisition.mjs и их тесты), отчёт [progress/s3-craft-estimate.md](progress/s3-craft-estimate.md).
+- До правок: коммит 02172ed; UI enabled, pending 0, active 0, search done; снимок s13-before.json; automation выключен штатным API. Параллельно сессия S3 (craft-estimate.mjs, design-acquisition.mjs и их тесты), отчёт [progress-20261130/s3-craft-estimate.md](progress-20261130/s3-craft-estimate.md).
 - S6, восстановление: vs_clean.recovery_pct (life/ES regen + leech в секунду против чистого врага); sweepVerdict: ≤ −40% caution, ≤ −80% avoid; правило записано в thresholds.recovery как эвристика. Теперь smothering/stasis не получают ok при реальной потере восстановления.
 - S6, мана: defenceOf отдаёт mana {sustain, cost, unreserved} тем же чтением, что design metrics; scenarioMetrics берёт mana из строки сценария (mana_sustain_basis scenario), baseline — только если строка не дала значения и игрок не изменён.
 - S6, обычный generate: request.robustness {budget_calcs >= 3, max_prototypes 1..6, mandatory_scenarios?} проверяется до поиска (robustnessOptions); после поиска проверка идёт по первым прототипам Pareto front, у каждого свой лимит. При partial генерации — robustness omitted с причиной. Локальный путь использует ту же функцию.

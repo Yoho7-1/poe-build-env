@@ -1,8 +1,8 @@
 # План после architecture-retention acceptance
 
-Обновление 30.11.2026: код 2d1109d — 10/10 valid, 9 fit, 0 certified, artifact QA 10/10 ([отчёт](progress/metered-budget-acceptance.md)). Пункты ниже остаются evidence gaps для certification; Saboteur budget закрывается только пользовательскими quotes или будущей заменой author rares на оцениваемые предметы; ближайший кодовый пункт — utility трёх damage-non-positive Supports.
+Обновление 30.11.2026: код 2d1109d — 10/10 valid, 9 fit, 0 certified, artifact QA 10/10 ([отчёт](progress-20261130/metered-budget-acceptance.md)). Пункты ниже остаются evidence gaps для certification; Saboteur budget закрывается только пользовательскими quotes или будущей заменой author rares на оцениваемые предметы; ближайший кодовый пункт — utility трёх damage-non-positive Supports.
 
-Код4f5f10d: 7/10 replay-valid, 5 request-fit, 0 certified; tests516/516. [Поимённые результаты и причины](progress/architecture-boundary-retention.md). Прежние пять fits сохранены, два дополнительных не получены. Это bounded correctness/conditional delivery, не общий production upgrade.
+Код4f5f10d: 7/10 replay-valid, 5 request-fit, 0 certified; tests516/516. [Поимённые результаты и причины](progress-20261130/architecture-boundary-retention.md). Прежние пять fits сохранены, два дополнительных не получены. Это bounded correctness/conditional delivery, не общий production upgrade.
 
 1. ED/HFT: читать exact author/seed scope, неподтверждённый HFTTotems16/limit4 и сохранённые regen-only boundaries. Проверять paid refresh/placement и utility schedules с evidence. Continuous stress не заменять предположенной меньшей частотой.
 2. Champion: сохранять native Bladefall и измеренную Wand correction; разбирать active unparsed Dawnbreaker и остальные выбранные строки, exceptional gem acquisition, обязательные scenarios и providers. Не добавлять фиктивные Supports и не выключать gates ради request fit. Источник Earthshatter уже не проходит Life4000; это не потеря только от trim.

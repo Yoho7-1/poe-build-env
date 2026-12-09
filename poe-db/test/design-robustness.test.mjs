@@ -90,7 +90,7 @@ test('burst and no-flask boss scenarios are planned as stress; a build without f
 });
 
 // ---- S6 partial flask uptime (phase 2). Until design-robustness.mjs exports these, the tests are todo, not failures.
-// Rows mirror the proposed worker field result.flask_report (PoB ItemsTab tooltip; docs/dev/progress/s6-flask-uptime.md).
+// Rows mirror the proposed worker field result.flask_report (PoB ItemsTab tooltip; docs/dev/archive/progress-20261130/s6-flask-uptime.md).
 const R = await import('../scripts/design-robustness.mjs');
 const uptimeReady = typeof R.flaskUptime === 'function' ? false : 'phase 2: flaskUptime not implemented yet';
 const flask = extra => ({ slot: 'Flask 1', name: 'Granite Flask', base: 'Granite Flask', rarity: 'NORMAL', kind: 'utility', slot_active: true, env_active: true, constant: null,

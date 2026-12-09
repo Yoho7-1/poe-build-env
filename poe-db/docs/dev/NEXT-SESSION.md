@@ -4,56 +4,56 @@
 
 `AGENTS.md` → `node poe-db/scripts/agent.mjs bootstrap` → этот файл → `HANDOFF.local.md` (если есть) → [SYSTEM-ROADMAP.md](SYSTEM-ROADMAP.md). Карта документов — [HANDOFF.md](HANDOFF.md).
 
-Режим с 09.12: **координатор + исполнители.** Координатор читает отчёты, пишет прогнозы и планы, принимает пакеты, делает commit. Работу ведут отдельные сессии, **не больше 3 одновременно**, в общей папке (без worktree), каждая только в своих файлах (таблица волны ниже).
+**Режим: координатор + исполнители.** Главная сессия только координирует: пишет задания и прогнозы до замеров, читает отчёты, применяет мелкую проводку и документы, прогоняет полный `node --test`, делает commit. Работу ведут отдельные сессии, **не больше 3 одновременно**, в общей папке без worktree, каждая только в своих файлах.
 
 ## Состояние
 
-- Ветка `wp2-wp9-corpus-generator`; push/PR/merge не делались.
-- **Волна 0 принята (09.12):** 7 пакетов 09.12 (пп. 1–7 roadmap) и baseline закоммичены отдельными коммитами; тесты 588/588 (`node --test` из `poe-db`, ~50 с). Отчёты — `progress/*-20261209.md`, итог и остаток для волны 1 — [progress/baseline-20261209.md](progress/baseline-20261209.md).
-- **Волна 1 принята (09.12):** A, B, C закоммичены; тесты 617/617. Отчёты: `progress/legality-wave1-20261209.md`, `price-wave1-20261209.md`, `engine-wave1-20261209.md`.
-  - Легальность 85 rare: 57 pass / 21 unknown / 7 unavailable / 0 fail; неактивные наборы и предметы-сироты в выдаче генератора легализуются или убираются.
-  - Craft estimate включает sockets/links/colours/quality; у Saboteur в request `craft_pricing: {routes: basic}` (`task_set_sha256` 2715…→3f26…). Estimated-вердикта у Saboteur нет: в локальной базе нет цен Essence/Fossil, а `colours: exact` даёт огромную верхнюю границу.
-  - Кэш PoB по `ADAPTER_CONTRACT.version` (кэш не сброшен), `learning effect` (протокол 7a) готов.
-- Решения координатора: `colours: exact` остаётся (честно к варианту PoB); правильный путь — оценивать только цвета гнёзд, где цвет совпадает с камнем (задача волны 4). Опции задач табло до появления цен Essence/Fossil не менять (каждая смена меняет `task_set_sha256`).
-- **Волна 2 принята (09.12, код `9ea902d`, fingerprint 02617a52, `task_set_sha256` 3f26f8b5):** табло `research/lab/benchmarks/scoreboard-wave2-20261209` — 10/10 replay-valid, 9 request-fit, 0 certified, QA 10/10 conditional, 10.9 мин. Отчёт: [progress/acceptance-wave2-20261209.md](progress/acceptance-wave2-20261209.md).
-  - items pass 4/10 (было 2), sockets unknown 0/10 (было 2), unavailable в активных наборах 0.
-  - **Регрессия волны 1 (slayer-cyclone):** все Cyclone seeds отклонены с `main_skill_supports_below_minimum` — после легализации кольца с item-granted Vulnerability группа `Main` теряет supports, а `mainSocketGroup` указывает на другую группу; выдан fallback (Boss DPS 44.2M → 0.15M). Гипотеза по артефактам, не воспроизведена.
-  - deadeye: seed с Ornate Quiver честно отклонён, выдан слабый fallback (2.2M → 31k); request-fit падение силы не видит.
-  - **Главный блокер certification — budget 10/10:** все 206 позиций `variant_quote_missing`. Без датированных quotes certified = 0 при любом исходе items; источник quotes — решение пользователя.
-- Локальные цены poe.ninja свежие на 09.12 (Currency — exchange overview).
+- Ветка `wp2-wp9-corpus-generator`, код волн 0–2 и реорганизация документов закоммичены; push/PR/merge не делались. Тесты 617/617 (`node --test` из `poe-db`, ~50 с).
+- Табло волны 2 (код `9ea902d`): 10/10 replay-valid, 9 request-fit, 0 certified, QA 10/10 conditional. Главный блокер — budget 10/10 (нет подтверждённых quotes). Подробно — [SYSTEM-ROADMAP.md](SYSTEM-ROADMAP.md) «Где мы» и [progress/acceptance-wave2-20261209.md](progress/acceptance-wave2-20261209.md).
+- Цены poe.ninja свежие на 09.12 (Currency с биржи). Main build, профиль и активная модель не менялись.
 
-## План волн
+## Волна 2b — в работе на момент передачи
 
-Цель серии — первая certified задача на табло без ослабления gates. Волна начинается, когда координатор принял отчёты предыдущей.
+| Сессия | Задача | Свои файлы | Отчёт |
+|---|---|---|---|
+| D+F | Регрессия slayer-cyclone (seeds теряют supports главного линка и `mainSocketGroup` после легализации кольца с item-granted skill): воспроизвести, исправить, тест; убрать rare с `fail` из неактивных наборов и сирот | `rare-replacement.mjs`, `design-generate.mjs`, при необходимости `pob-edit`/`replace_items` (с подъёмом `ADAPTER_CONTRACT.version`) | `progress/slayer-fix-wave2b-20261209.md` |
+| E | Информационное `strength_warnings` на табло: выданный прототип против seeds и против прошлого табло; gates не меняются | `scoreboard.mjs`, `scoreboard-qa.mjs` | `progress/strength-warning-wave2b-20261209.md` |
 
-| Волна | Сессии | Что | Файлы (владение) | Готово, когда |
-|---|---|---|---|---|
-| 0 ✓ | 1: «Baseline» | Починить тест свежести цен; отчёт `progress/rare-replacement-20261209.md` по private-замерам; применить оставшиеся запросы на проводку из отчётов 09.12 (кроме движка и UI); полный `node --test` | все изменённые файлы 09.12 | полный набор зелёный, отчёт написан; commit делает координатор |
-| 1 ✓ | A: «Легальность, остаток» | Генератор больше не выдаёт legacy implicit (проверить, закрыл ли это `legalizeBuildItems`); решатель merged lines с гибридами; масштаб магнитуды (Simplex, Heist defence, catalyst); enchant без `{enchant}`; класс предмета у Lab enchant | `item-appraise.mjs`, `item-legality*.mjs`, `build-feasibility.mjs` + их тесты | unknown по 85 rare снижается без ложных pass; замер против прогноза |
-| 1 | B: «Цена и замена rare» | Bench-стоимость sockets/links/colours в craft estimate; база по ilvl; связать замену rare с craft estimate; счётчики табло и имена полей бюджета в QA; Saboteur получает estimated-вердикт или причину | `rare-craft-price.mjs`, `rare-replacement.mjs`, `craft-estimate.mjs`, `design-acquisition.mjs`, `design-generate.mjs`, `price-*.mjs`, `scoreboard*.mjs`, `experiments/craft-lab` | офлайн-замер Saboteur/jugg против прогноза; ни один estimate не стал confirmed |
-| 1 | C: «Движок и обучение, инфраструктура» | Детерминированный порядок `engine_warnings`; ключ кэша по версии контракта; encounter через постоянные хосты (с проверкой равенства результатов); подпись `deferred` в UI; скрипт протокола 7a (без долгого прогона) | `pob*.mjs`, `pob-worker.lua`, `learning*.mjs`, `search-compare.mjs`, `ui/*` | контрольный набор даёт те же числа до/после; протокол 7a готов к запуску |
-| 2 ✓ | 1: «Приёмка» (код заморожен) | Прогноз координатора → полный `node --test` → `scoreboard run` → `scoreboard qa` по 10 задачам | только запуск | результаты записаны против прогноза; долгий прогон — с согласия пользователя |
-| 2b | до 3 | Исправления по приёмке: D — регрессия slayer (воспроизвести на `cyclone--slayer--seed`, затем исправить сохранение групп и `mainSocketGroup` при замене предмета с item-granted skill; файлы `rare-replacement.mjs`, `design-generate.mjs`, при необходимости `pob-edit`/`replace_items`); E — предупреждение табло о падении силы выданного прототипа относительно seed и прошлого табло, без изменения gates (`scoreboard*.mjs`); F — удалять из выдаваемого XML rare с `fail` в неактивных наборах и сиротах | D: slayer seeds снова проходят, Boss DPS сопоставим с 30.11 на офлайн-воспроизведении; затем повторная приёмка (волна 2 ещё раз) |
-| 3 | 1–2 (код заморожен) | 7a: генератор с активной моделью против без модели; `learning evaluate` по schema 4 и пересмотр 5 отклонённых кандидатов | только запуск | решение по модели записано в lab; долгий прогон — с согласия пользователя |
-| 4 | до 3 | По итогам 2–3: следующий блокер табло; цены Essence/Fossil/Resonator/Omen в fetch/refresh (`fetch-economy.mjs`, `prices-model.mjs`); цвета гнёзд по камням; 7c/7d (цель обучения, решения модели) или 7f (данные); польза Supports при сконфигурированных зарядах | по новому плану | — |
+**Что сделать координатору, когда отчёты есть:**
+1. Если отчёта нет, а файлы изменены, — сессия оборвалась: проверить `git status`, прочитать private `research/lab/wave2b-20261209/`, решить, дописать или перезапустить пакет новой сессией.
+2. Прочитать отчёты, применить «Запросы на проводку», `node --check`, полный `node --test`, commit по пакетам.
+3. Записать прогноз в private `research/lab/wave2c-20261209/forecast.json` (ожидание: slayer снова выдаёт seed с Boss DPS порядка 25–54M; предупреждение силы у deadeye; остальное как в волне 2) и запустить повторную приёмку отдельной сессией: `scoreboard run --out research/lab/benchmarks/scoreboard-wave2c-<дата> --generation-calcs 160 --refinement-calcs 24 --robustness-calcs 30`, затем `scoreboard qa --dir …` (все 10) и `item legality …`. Согласие пользователя на эту повторную приёмку получено 09.12.
 
-Нужны решения пользователя: сеть для сверки доступности Heist enchant / Harvest alt quality / Scourge / Crucible / Talisman / Lab enchant с нулевым весом в 3.30 (патчноуты) и для `price refresh` с новыми категориями; согласие на волны 2–3; пользовательские quotes для калибровки `k` (иначе `k` остаётся `assumed`); применять ли бюджетные замены с потерей урона (Mon'tregul's Grasp −29.4%).
+## Волны
+
+| Волна | Статус | Итог / что делать |
+|---|---|---|
+| 0 Baseline | ✓ | 7 пакетов 09.12 закоммичены, 588/588 ([итог](progress/baseline-20261209.md)) |
+| 1 A/B/C | ✓ | Легальность, цена крафта, движок; 617/617 |
+| 2 Приёмка | ✓ | 10/10 valid, 9 fit, 0 certified; найдена регрессия slayer |
+| 2b D+F, E | идёт | см. выше |
+| 2c Повторная приёмка | после 2b | согласие есть |
+| 3 Обучение | ждёт согласия | `learning effect run` (7a, 16 задач × 2 стороны, оценка — несколько часов), затем `learning evaluate` schema 4 и пересмотр 5 отклонённых кандидатов; код заморожен |
+| 4 | по итогам | приоритеты 2–6 [SYSTEM-ROADMAP.md](SYSTEM-ROADMAP.md) |
+
+**Нужны решения пользователя:** источник подтверждённой цены (без него certified = 0); сеть для сверки по патчноутам 3.30 и для `price refresh` с категориями Essence/Fossil; quotes для калибровки `k`; применять ли бюджетные замены с потерей урона; согласие на волну 3.
 
 ## Правила для сессий-исполнителей
 
-- Менять только файлы своей строки; нужна правка чужого файла — раздел «Запросы на проводку» в отчёте с точной правкой.
-- Не делать commit, push, PR; не трогать git index. Commit делает координатор после приёмки.
-- Прогноз записать до замера: private `research/lab/plan-<дата>/<пакет>-forecast.json` (или `lab predict`).
-- Тесты: `node --check` и целевые тесты своих модулей; полный `node --test` — только в волнах 0 и 2.
-- Долгие прогоны (табло, `learning evaluate`, `corpus ablate-all`, большие generate) и сеть — только по поручению координатора с согласия пользователя.
-- Отчёт: `progress/<пакет>-<дата>.md` — что сделано, тесты, замер против прогноза, запросы на проводку, открытые вопросы.
+- Менять только файлы своей строки; правка чужого файла — раздел «Запросы на проводку» в отчёте с точной правкой.
+- Не делать commit, push, PR; не трогать git index.
+- Прогноз записать до замера: private `research/lab/<волна>-<дата>/<пакет>-forecast.json` (или `lab predict`).
+- Тесты: `node --check` и целевые тесты своих модулей; полный `node --test` делает координатор.
+- Долгие прогоны (табло, `learning evaluate`/`effect`, `corpus ablate-all`, большие generate) и сеть — только по поручению координатора с согласия пользователя.
+- Отчёт: `progress/<пакет>-<дата>.md` — что сделано, тесты, замер против прогноза, запросы на проводку, открытые вопросы. Сессия может оборваться на лимитах: отчёт писать по ходу, а не только в конце.
 
 ## Правила, которые легко нарушить
 
-- Табло и CLI запускать **из корня проекта**: `node poe-db/scripts/agent.mjs scoreboard run --out research/lab/benchmarks/<имя> --generation-calcs 160 --refinement-calcs 24 --robustness-calcs 30`. На время прогона код и данные не менять.
+- Табло и CLI запускать **из корня проекта**. На время прогона код и данные не менять (fingerprint охватывает `poe-db/scripts`, `poe-db/ui`, `poe-db/data/*.sqlite`).
+- Правка семантики `pob-worker.lua`/`pob-runtime.lua`/`pob-edit.lua`/сценариев/changes — поднять `ADAPTER_CONTRACT.version` в `pob.mjs` (кэш пересчитается).
 - Unknown не становится pass или нулём; market reference и craft estimate — не quote; positive damage Support — не «сильный Support».
-- Main build, профиль, активная модель и глобальные настройки не менять.
+- Main build, профиль, активная модель и глобальные настройки не менять. Commits законченных пакетов в текущую ветку разрешены; push/PR/merge — нет.
 
 ## Private evidence
 
-`research/lab/plan-20261209/` (прогнозы и замеры пакетов 09.12), `research/lab/request-fit-20261127/` (прогнозы, логи, `delivery-metered/manifest.json`), табло в `research/lab/benchmarks/scoreboard-item-legality-1-20261130`. Прежняя история: `research/lab/architecture-boundary-20261127/delivery-final/INDEX-RU.md`.
+`research/lab/benchmarks/scoreboard-wave2-20261209` (последнее табло), `research/lab/wave2-20261209/` (прогноз, QA, legality, логи), `research/lab/wave1-20261209/`, `research/lab/plan-20261209/` (прогнозы и замеры пакетов 09.12), `research/lab/benchmarks/scoreboard-item-legality-1-20261130` (табло 30.11 для сравнения). Прежняя история — `research/lab/request-fit-20261127/`, `research/lab/architecture-boundary-20261127/delivery-final/INDEX-RU.md`.

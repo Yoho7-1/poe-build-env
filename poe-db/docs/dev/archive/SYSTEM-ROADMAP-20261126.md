@@ -20,7 +20,7 @@
 
 - Пакеты29-30: knowledge index/source links, coverage 782 Bench recipes по девяти handler families, item-goal одноступенчатые Bench/Harvest probes, resource costs и bounded route samples. Не закрыты многошаговые маршруты, подключение к acquisition/search, unlock locations, неизвестные Lifeforce types и актуальность всех старых claims.
 - Пакет31 (8ef90ce): аудит обучающих evidence, eligibility/provenance новых snapshots, experimental contextual removal model и исправления descriptors. Saved-data study не доказал улучшения classification/top-3; challenger не активирован. Активная модель сохранена. Contextual31 final split уже использован: по нему не настраивать и не называть его новым независимым тестом.
-- Пакет32 (1e692a1): workflow operation lock, восстановление ссылки/данных durable partial report при исключении, вложенные mechanical unknown блокируют certified, priced selection при null budget, устранение stage robustness повторений, отдельный учёт stages/robustness, cache invalidation по gaps. Syntax и 14 targeted controls; реальный PoB smoke не выполнялся. Это часть A, не весь предыдущий большой пакет. Доказательства: progress/delivery-reliability.md.
+- Пакет32 (1e692a1): workflow operation lock, восстановление ссылки/данных durable partial report при исключении, вложенные mechanical unknown блокируют certified, priced selection при null budget, устранение stage robustness повторений, отдельный учёт stages/robustness, cache invalidation по gaps. Syntax и 14 targeted controls; реальный PoB smoke не выполнялся. Это часть A, не весь предыдущий большой пакет. Доказательства: progress-20261130/delivery-reliability.md.
 
 ### P1. Закончить достоверность и единый контракт
 
@@ -269,7 +269,7 @@ K0 -> K1 -> K2 -> K3/K4 небольшими законченными пакет
 
 ### Факт пакета29 (26.11.2026)
 
-K0 inventory и K1 typed index/source links доступны через knowledge CLI; K2 локальный Bench/Harvest catalog и costs/probes, K4 fixed-route resource samples реализованы частично. Новых внешних знаний не импортировано. Точный статус, tests и gaps: progress/s3-craft-routes.md. Ближайшее: сверка coverage Bench/Harvest, unlock sources, старых 3.29 claims и подключения links к поиску; не объявлять весь K0-K4 завершённым.
+K0 inventory и K1 typed index/source links доступны через knowledge CLI; K2 локальный Bench/Harvest catalog и costs/probes, K4 fixed-route resource samples реализованы частично. Новых внешних знаний не импортировано. Точный статус, tests и gaps: progress-20261130/s3-craft-routes.md. Ближайшее: сверка coverage Bench/Harvest, unlock sources, старых 3.29 claims и подключения links к поиску; не объявлять весь K0-K4 завершённым.
 
 После пакета33: local request policy, exact robustness binding, durable trajectories и bounded joint triples уже реализованы частично (9d0e154/b4fa8ab). Следующий большой пакет — cross-path completion и реальная проверка: scratch/multiple scopes policy, несколько архитектур до refinement, recovery/accounting, integrity trajectories и joint constructions на коротком реальном поиске, factual XML/guide. Не повторять разработку существующих частей и не объявлять их benefit доказанным.
 

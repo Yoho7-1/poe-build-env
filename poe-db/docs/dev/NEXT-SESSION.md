@@ -8,21 +8,21 @@
 
 ## Состояние
 
-- Ветка `wp2-wp9-corpus-generator`, код волн 0–2 и реорганизация документов закоммичены; push/PR/merge не делались. Тесты 617/617 (`node --test` из `poe-db`, ~50 с).
+- Ветка `wp2-wp9-corpus-generator`, волны 0–2b закоммичены; push/PR/merge не делались. Тесты 631/631 (`node --test` из `poe-db`, ~55 с).
 - Табло волны 2 (код `9ea902d`): 10/10 replay-valid, 9 request-fit, 0 certified, QA 10/10 conditional. Главный блокер — budget 10/10 (нет подтверждённых quotes). Подробно — [SYSTEM-ROADMAP.md](SYSTEM-ROADMAP.md) «Где мы» и [progress/acceptance-wave2-20261209.md](progress/acceptance-wave2-20261209.md).
 - Цены poe.ninja свежие на 09.12 (Currency с биржи). Main build, профиль и активная модель не менялись.
 
-## Волна 2b — в работе на момент передачи
+## Волна 3 — в работе (план 09.12 после закрытия 2b)
+
+2b принята: D+F `e75e062` (контракт PoB v2, кэш пересчитается; slayer repro 0 → 61.5M), E `1aef778` (`strength_warnings`: deadeye, slayer). Тесты 631/631.
 
 | Сессия | Задача | Свои файлы | Отчёт |
 |---|---|---|---|
-| D+F | Регрессия slayer-cyclone (seeds теряют supports главного линка и `mainSocketGroup` после легализации кольца с item-granted skill): воспроизвести, исправить, тест; убрать rare с `fail` из неактивных наборов и сирот | `rare-replacement.mjs`, `design-generate.mjs`, при необходимости `pob-edit`/`replace_items` (с подъёмом `ADAPTER_CONTRACT.version`) | `progress/slayer-fix-wave2b-20261209.md` |
-| E | Информационное `strength_warnings` на табло: выданный прототип против seeds и против прошлого табло; gates не меняются | `scoreboard.mjs`, `scoreboard-qa.mjs` | `progress/strength-warning-wave2b-20261209.md` |
+| G (идёт) | poe.ninja exact → `market_snapshot_confirmed`; rare → `craft_upper_bound_confirmed` (решения пользователя 09.12); 43 строки «нет в feed» | `price-*.mjs`, `prices-model.mjs`, `rare-craft-price.mjs`, `craft-estimate.mjs`, `design-acquisition.mjs`, `LOCAL-PRICES.md` | `progress/ninja-confirmed-20261209.md` |
+| H | Легальность, остаток: 14 unknown rare в активных наборах 6 задач волны 2 (`not_in_base_pool`, merged/structural, `text_not_in_3_30`, `unique_modifier_on_rare`); ложные unknown исправить в коде, настоящие — оставить; enchant-источники 3.30 требуют сети — не трогать | `item-legality*.mjs`, `item-appraise.mjs`, `build-feasibility.mjs` | `progress/legality-wave3-20261209.md` |
+| I | Спасение seeds: отклонённый по ресурсам/предмету seed (deadeye Ornate Quiver; jugg `mana_not_sustained` 7.1M против выданных 0.81M; seed_notes 6 задач) чинится ограниченными ходами до fallback; gates не меняются | `design-generate.mjs`, `rare-replacement.mjs`, новый `design-seed-repair.mjs` | `progress/seed-repair-wave3-20261209.md` |
 
-**Что сделать координатору, когда отчёты есть:**
-1. Если отчёта нет, а файлы изменены, — сессия оборвалась: проверить `git status`, прочитать private `research/lab/wave2b-20261209/`, решить, дописать или перезапустить пакет новой сессией.
-2. Прочитать отчёты, применить «Запросы на проводку», `node --check`, полный `node --test`, commit по пакетам.
-3. Записать прогноз в private `research/lab/wave2c-20261209/forecast.json` (ожидание: slayer снова выдаёт seed с Boss DPS порядка 25–54M; предупреждение силы у deadeye; остальное как в волне 2) и запустить повторную приёмку отдельной сессией: `scoreboard run --out research/lab/benchmarks/scoreboard-wave2c-<дата> --generation-calcs 160 --refinement-calcs 24 --robustness-calcs 30`, затем `scoreboard qa --dir …` (все 10) и `item legality …`. Согласие пользователя на эту повторную приёмку получено 09.12.
+**Затем (волна 3b):** приёмка на замороженном коде (согласие есть): прогноз в private `research/lab/wave3-20261209/forecast.json` → полный `node --test` → `scoreboard run --out research/lab/benchmarks/scoreboard-wave3-<дата> --generation-calcs 160 --refinement-calcs 24 --robustness-calcs 30 --baseline research/lab/benchmarks/scoreboard-wave2-20261209` → `scoreboard qa` → `item legality`. Ожидание: первые certified (бюджет на классах G), slayer 25–54M, deadeye выше 31k.
 
 ## Волны
 
@@ -31,12 +31,12 @@
 | 0 Baseline | ✓ | 7 пакетов 09.12 закоммичены, 588/588 ([итог](progress/baseline-20261209.md)) |
 | 1 A/B/C | ✓ | Легальность, цена крафта, движок; 617/617 |
 | 2 Приёмка | ✓ | 10/10 valid, 9 fit, 0 certified; найдена регрессия slayer |
-| 2b D+F, E | идёт | см. выше |
-| 2c Повторная приёмка | после 2b | согласие есть |
-| 3 Обучение | ждёт согласия | `learning effect run` (7a, 16 задач × 2 стороны, оценка — несколько часов), затем `learning evaluate` schema 4 и пересмотр 5 отклонённых кандидатов; код заморожен |
-| 4 | по итогам | приоритеты 2–6 [SYSTEM-ROADMAP.md](SYSTEM-ROADMAP.md) |
+| 2b D+F, E | ✓ | slayer, fail-rare, strength_warnings; 631/631 |
+| 3 G, H, I | идёт | цены, легальность, спасение seeds; затем приёмка 3b |
+| 4 Обучение | ждёт согласия | `learning effect run` (7a, 16 задач × 2 стороны, оценка — несколько часов), затем `learning evaluate` schema 4 и пересмотр 5 отклонённых кандидатов; код заморожен |
+| 5 | по итогам | приоритеты 2–6 [SYSTEM-ROADMAP.md](SYSTEM-ROADMAP.md) |
 
-**Решение пользователя 09.12:** источник подтверждённой цены — датированные цены poe.ninja (отдельный класс, не quote пользователя); пакет G после волны 2b (владеет `scoreboard*.mjs` после E). Замер волны 2: из 206 позиций poe.ninja покрывает 44 (unique/gem), 43 «нет в feed», 119 — rare/трансформации дерева без цены в любой задаче (7–38 на задачу), поэтому одно это решение certified не даёт.
+**Решение пользователя 09.12:** источник подтверждённой цены — датированные цены poe.ninja (отдельный класс, не quote пользователя); пакет G (волна 3). Замер волны 2: из 206 позиций poe.ninja покрывает 44 (unique/gem), 43 «нет в feed», 119 — rare/трансформации дерева без цены в любой задаче (7–38 на задачу), поэтому одно это решение certified не даёт.
 
 **Решение пользователя 09.12 (rare):** стоимость rare подтверждается верхней границей полной оценки крафта с отдельным классом и видимой пометкой в certified (явное ослабление gate; `k` пока `assumed`); неполные оценки остаются unknown. Входит в пакет G.
 

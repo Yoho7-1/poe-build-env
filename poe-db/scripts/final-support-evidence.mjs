@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {runPob} from './pob.mjs';
 import {readBuild} from './analysis-candidates.mjs';
 import {selectedDamage} from './analysis-core.mjs';
+import {supportUtility} from './support-utility.mjs';
 
 // Diagnostic only: positive damage is not a claim of strong or unconditional utility.
 export function finalSupportEvidence({xml,state,budgetCalcs=6,calculate=runPob}) {
@@ -27,6 +28,8 @@ export function finalSupportEvidence({xml,state,budgetCalcs=6,calculate=runPob})
     const same=JSON.stringify(base.main_skill)===JSON.stringify(r.main_skill)&&a.scope===b.scope&&a.basis===b.basis;
     probe.status=same&&a.value!=null&&b.value!=null?(a.value>b.value?'damage_positive_utility_unknown':'damage_nonpositive_utility_unknown'):'unknown';
     if(!same)probe.reason='selection_or_damage_basis_changed';
+    // Non-positive damage: record PoB-measured utility from the same two calculations (no extra call).
+    if(probe.status==='damage_nonpositive_utility_unknown')probe.utility=supportUtility({withOutput:base.output,withoutOutput:r.output,sameSelection:same});
    }catch(e){probe.reason=e.message;}
   }
   evidence.status='recorded';

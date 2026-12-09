@@ -11,3 +11,12 @@ test('final evidence hash changes with exact XML and records calculation contrac
  const a=finalSupportEvidence({xml,budgetCalcs:1,calculate}),b=finalSupportEvidence({xml:Buffer.concat([xml,Buffer.from('\n')]),budgetCalcs:1,calculate});
  assert.notEqual(a.xml_sha256,b.xml_sha256);assert.equal(a.baseline.contract,'contract');assert.equal(a.budget.used,1);
 });
+test('non-positive damage probe records PoB utility deltas without extra calls or strength claims',()=>{
+ let calls=0;const calculate=args=>{calls++;const w=!!args.changes;return {main_skill:{id:'Fireball'},output:{CombinedDPS:10,ManaCost:w?20:25,'MainHand:EnemyStunThresholdMod':w?0.75:0.56,Speed:2},applied_supports:[{name:'Spell Echo'}]};};
+ const withSupport=Buffer.from(xml.toString().replace(/(<Gem [^>]*nameSpec="Fireball"[^>]*>)/,'$1<Gem count="1" enabled="true" gemId="Metadata/Items/Gems/SupportGemEcho" level="20" nameSpec="Spell Echo" quality="0" skillId="SupportEcho" variantId="SupportEcho"/>'));
+ const r=finalSupportEvidence({xml:withSupport,state:{validation:{applied_supports:[{name:'Spell Echo'}]}},budgetCalcs:6,calculate});
+ const p=r.probes.find(x=>x.status==='damage_nonpositive_utility_unknown');
+ assert.ok(p,'probe recorded');
+ assert.equal(p.utility.status,'utility_measured');assert.deepEqual(p.utility.favourable,['MainHand:EnemyStunThresholdMod']);assert.deepEqual(p.utility.unfavourable,['ManaCost']);
+ assert.equal(p.utility.claims.strong,'unknown');assert.equal(calls,1+r.probes.filter(x=>x.without).length);
+});

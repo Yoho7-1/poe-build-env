@@ -13,7 +13,7 @@ import {rareConflictDrops} from './design-acquisition.mjs';
 import {architectureRepairPlans} from './design-architecture-repair.mjs';
 import {resourceModel} from './analysis-core.mjs';
 import {supportUtility} from './support-utility.mjs';
-import {legalizeBuildItems,rareSlotLegality,proposeRareReplacements,generatorItemLegality,legalizeInactiveItemSets,slotCandidates,legalizeItemText} from './rare-replacement.mjs';
+import {legalizeBuildItems,rareSlotLegality,proposeRareReplacements,generatorItemLegality,legalizeInactiveItemSets,slotCandidates,legalizeItemText,priceTieBreak,proposalConfirmed,confirmedPositions,TIE_BREAK_DEFAULTS} from './rare-replacement.mjs';
 import {triageSeed,repairMoves,mergeChanges,screenVerdict,requirementNames,repairReserve,reserveLedger,DEFAULTS as SEED_REPAIR_DEFAULTS,SCHEMA as SEED_REPAIR_SCHEMA} from './design-seed-repair.mjs';
 import {replacementCraftOptions,craftPriceFor,withCraftPrices} from './rare-craft-price.mjs';
 // WP5 Build Request Mode: request -> candidate architectures -> PoB prototypes -> hard filters -> Pareto front.
@@ -925,9 +925,13 @@ export const RARE_REPLACEMENT_RESERVE = 8;
 function replaceUnavailableRares({ id, dir, xml, final, request, budget, authorItems, legalization }) {
   const rows = rareSlotLegality(readBuild(xml)), unavailable = rows.filter(r => r.status === 'unavailable_in_league');
   const opt = request.rare_replacement ?? {}, budgetMode = !!authorItems && Number.isFinite(request.budget?.amount) && opt.budget !== false && rows.length > 0;
-  if (!unavailable.length && !budgetMode) return legalization?.slots?.length ? { schema: 'poe-rare-replacement/1', legalization: legalization.slots, slots: [], calcs: { used: 0, limit: 0 } } : null;
+  // Wave 4 (O): unknown-legality author rares of a seed (the generic kit is legal by construction) get a bounded
+  // replacement attempt within the tie threshold; request.rare_replacement.unknown=false turns it off.
+  const unknownRows = !budgetMode && authorItems && opt.unknown !== false ? rows.filter(r => r.status === 'unknown') : [];
+  const unknownCalcs = Math.min(opt.unknown_calcs ?? 2, unknownRows.length * 2, Math.max(0, budget.left() - RARE_REPLACEMENT_RESERVE - unavailable.length * 2));
+  if (!unavailable.length && !budgetMode && !unknownCalcs) return legalization?.slots?.length ? { schema: 'poe-rare-replacement/1', legalization: legalization.slots, slots: [], calcs: { used: 0, limit: 0 } } : null;
   // Budget mode: two single proposals plus one joint kit check (run only when the kit is fully priced and in budget).
-  const want = opt.max_calcs ?? (unavailable.length * 2 + (budgetMode ? 3 : 0));
+  const want = opt.max_calcs ?? (unavailable.length * 2 + (budgetMode ? 3 : 0) + unknownCalcs);
   const maxCalcs = Math.max(0, Math.min(want, budget.left() - RARE_REPLACEMENT_RESERVE));
   const original = fs.readFileSync(xml, 'utf8');
   const baselineFailures = calculatedState({ xml: original, run: final, scenario: 'sustained', authorItems }).validation.failures;
@@ -940,6 +944,7 @@ function replaceUnavailableRares({ id, dir, xml, final, request, budget, authorI
   // One option source with finalize: request.craft_pricing (or acquisition_mode / craft_estimates) or rare_replacement.craft_price.
   const craft = replacementCraftOptions(request);
   const go = (ctx, prices) => proposeRareReplacements({ file: xml, request: budgetMode ? request : { ...request, budget: null }, ctx, baseline: final, baselineFailures, evaluate, maxCalcs, applyBudget: opt.apply_budget === true,
+    unknownTargets: unknownCalcs > 0, unknownCalcs, maxLoss: request.price_tie_break?.threshold ?? TIE_BREAK_DEFAULTS.threshold,
     craftPrice: craft ? craftPriceFor(craft, prices) : null });
   const report = withPriceContext(ctx => craft ? withCraftPrices(prices => go(ctx, prices)) : go(ctx, null));
   const out = { ...report, legalization: legalization?.slots ?? [], final_artifact: report.final?.artifact ?? null };
@@ -1151,12 +1156,14 @@ export function repairSeed({ r, job, dir, request, gems, budget, concurrency, li
     const text = build.slots.get(slot); if (!text) return [];
     const s = slotCandidates({ file: xmlAbs, slot, text, legal: legalizeItemText(text, { slot }), ctx, budgetChaos, neighbourLimit: 1, uniqueLimit: 1, baseSwapLimit: 2 });
     record.steps.push({ step: 'item_pool', slot, candidates: s.candidates.map(c => ({ id: c.id, source: c.source, legality: c.legality })), omitted: s.omitted.filter(o => o.pool) });
-    return s.candidates.filter(c => !['unavailable_in_league', 'fail'].includes(c.legality));
+    return s.candidates.filter(c => !['unavailable_in_league', 'fail'].includes(c.legality)).map(c => ({ ...c, price_confirmed: proposalConfirmed(c.price) }));
   }, { platform: request.platform ?? undefined, league: request.league ?? undefined });
+  const tieThreshold = request.price_tie_break?.threshold ?? TIE_BREAK_DEFAULTS.threshold;
+  const isItemCode = c => c === 'item_unavailable_in_league' || c === 'item_legality_fail';
   const valueOfRun = run => metric === 'ehp' ? run.output?.TotalEHP ?? null : metric === 'weakest_max_hit' ? Math.min(...['Physical', 'Fire', 'Cold', 'Lightning', 'Chaos'].map(k => run.output?.[k + 'MaximumHitTaken'] ?? Infinity)) : selectedDamage(run).value ?? null;
   let acc = {}, last = null, n = 0;
   for (const code of triage.targets) {
-    for (const failure of r.failures.filter(f => f.code === code)) {
+    for (const failure of [...r.failures, ...(triage.synthetic_failures ?? [])].filter(f => f.code === code)) {
       const moves = repairMoves({ code, failure, build, gems, evidence: r.final_support_evidence, itemCandidates, limit: options.moves_per_code });
       if (!moves.length) { record.steps.push({ code, slot: failure.slot ?? null, outcome: 'no_moves' }); return done('no_moves:' + code); }
       const screened = [];
@@ -1174,10 +1181,15 @@ export function repairSeed({ r, job, dir, request, gems, budget, concurrency, li
         Object.assign(row, { calculation_id: run.calculation_id ?? null, passed: verdict.passed, reasons: verdict.reasons, damage: round(verdict.value), mana_sustain: verdict.mana_sustain != null ? round(verdict.mana_sustain, 1) : null });
         if (verdict.passed) screened.push({ move, changes, run, target, value: valueOfRun(run) });
       }
-      const pick = screened.sort((a, b) => (b.value ?? -Infinity) - (a.value ?? -Infinity))[0];
+      screened.sort((a, b) => (b.value ?? -Infinity) - (a.value ?? -Infinity));
+      // Wave 4 (O): item moves within the tie threshold prefer a replacement whose price can be confirmed (unique with a
+      // poe.ninja line, complete craft estimate); every option here already passed the screen.
+      const tie = move => move.detail?.price ? (proposalConfirmed(move.detail.price) ? 1 : 0) : null;
+      const tb = isItemCode(code) && screened.length > 1 ? priceTieBreak(screened, { metric, threshold: tieThreshold, valueOf: x => x.value, ehpOf: x => x.run.output?.TotalEHP ?? null, confirmedOf: x => tie(x.move), idOf: x => x.move.detail?.id ?? x.move.move }) : null;
+      const pick = tb ? tb.order[0] : screened[0];
       if (!pick) return done('no_passing_move:' + code);
       acc = pick.changes; last = pick;
-      record.chosen.push({ code, move: pick.move.move, detail: pick.move.detail, calculation_id: pick.run.calculation_id ?? null });
+      record.chosen.push({ code, move: pick.move.move, detail: pick.move.detail, calculation_id: pick.run.calculation_id ?? null, value: round(pick.value), strongest_value: round(screened[0].value), ...(tb ? { price_tie_break: tb.record } : {}) });
       // Later codes are judged against the state after this move.
       if (BEFORE_DEFICIT[code]) before.deficits.delete(BEFORE_DEFICIT[code]);
     }
@@ -1197,11 +1209,29 @@ export function repairSeed({ r, job, dir, request, gems, budget, concurrency, li
   const manaCond = manaCondition(finish.metrics?.mana_sustain, 0);
   record.calcs.used = budget.used;
   const ratio = (a, b) => Number.isFinite(a) && Number.isFinite(b) && b > 0 ? Math.round(a / b * 1000) / 1000 : null;
-  record.result = { id, status: finish.status, failures: finish.failures.map(f => f.code), metrics: { [metric]: finish.metrics?.[metric] ?? null, ehp: finish.metrics?.ehp ?? null }, ratio_to_seed: ratio(finish.metrics?.[metric], r.metrics?.[metric]) };
+  const pct = (a, b) => Number.isFinite(a) && Number.isFinite(b) && b > 0 ? Math.round((a / b - 1) * 1000) / 10 : null;
+  record.result = { id, status: finish.status, failures: finish.failures.map(f => f.code), metrics: { [metric]: finish.metrics?.[metric] ?? null, ehp: finish.metrics?.ehp ?? null }, ratio_to_seed: ratio(finish.metrics?.[metric], r.metrics?.[metric]),
+    // Wave 4 (O): what the repair cost against the rejected seed (percent, negative = weaker; visible field).
+    strength_cost: { metric, [metric + '_pct']: pct(finish.metrics?.[metric], r.metrics?.[metric]), ehp_pct: pct(finish.metrics?.ehp, r.metrics?.ehp) } };
   const result = { ...finish, blueprint: { ...structuredClone(r.blueprint), id }, seed: r.seed, layers: r.layers, config_reset: r.config_reset, conditions: manaCond ? [manaCond] : [], budget_steps: r.budget_steps, tree: r.tree,
     supports: { ...r.supports, chosen: chosenSupports, origin: 'seed_repair' }, utility: r.utility, repairs: [...(r.repairs ?? []), { code: 'seed_repair', from: r.id, moves: record.chosen }], kit_notes: [...(r.kit_notes ?? []), `seed repair of ${r.id}`],
     candidate: r.candidate, budget_share: { cap: budget.max, used: budget.used, metered: budget.spent() } };
   return { record, result };
+}
+
+// Wave 4 (O): price-class tie-break over the passing prototypes; the chosen one is moved to the head of the front
+// when it is a front member (a dominated prototype is reported, never promoted). Returns the report record or null.
+export function priceTieBreakReport(results, front, request) {
+  const opt = request.price_tie_break ?? {}, priority = request.preferences?.priority ?? 'boss_dps';
+  if (opt.enabled === false || priority === 'cost') return opt.enabled === false ? { applied: false, reason: 'disabled' } : { applied: false, reason: 'cost_priority' };
+  const passed = results.filter(r => r.status === 'passed' && r.metrics);
+  if (passed.length < 2) return { applied: false, reason: passed.length ? 'single_passing_prototype' : 'no_passing_prototype' };
+  const tb = priceTieBreak(passed, { metric: priority, threshold: opt.threshold ?? TIE_BREAK_DEFAULTS.threshold, valueOf: r => r.metrics?.[priority] ?? null, ehpOf: r => r.metrics?.ehp ?? null,
+    confirmedOf: r => confirmedPositions(r.budget?.complete_kit)?.confirmed ?? null });
+  const chosen = tb.order[0], inFront = front.front.findIndex(x => x.id === chosen.id);
+  if (tb.record.applied && inFront > 0) front.front.unshift(...front.front.splice(inFront, 1));
+  return { ...tb.record, front_head: front.front[0]?.id ?? null, chosen_in_front: inFront >= 0,
+    positions: passed.map(r => ({ id: r.id, ...(confirmedPositions(r.budget?.complete_kit) ?? { confirmed: null }) })) };
 }
 
 // ---------- run ----------
@@ -1447,7 +1477,7 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
         const xmlFile=r.xml?path.resolve(projectRoot,r.xml):null,stateFile=r.export_verification?.state_file?path.resolve(projectRoot,r.export_verification.state_file):null;
         const state=stateFile&&fs.existsSync(stateFile)?readJson(stateFile):null;
         const bound=state&&xmlFile&&fs.existsSync(xmlFile)&&state.xml===fs.readFileSync(xmlFile,'utf8');
-        const ledger=bound?quoteKit(kitManifest(xmlFile,{requiredWeaponSets:request.acquisition?.required_weapon_sets??[]}),localPrices,{request,budgetChaos:request.budget?.currency==='chaos'?request.budget.amount:null}):null;
+        const ledger=bound?quoteKit(kitManifest(xmlFile,{requiredWeaponSets:request.acquisition?.required_weapon_sets??[]}),localPrices,{request,craft:false,budgetChaos:request.budget?.currency==='chaos'?request.budget.amount:null}):null;
         r.delivery_gate=deliveryGate({state:bound?state:null,ledger,request,failures:r.failures});r.certified=r.delivery_gate.certified;
         if(ledger)r.budget={...r.budget,complete_kit:ledger};
         if(!r.delivery_gate.eligible){r.status='rejected';r.failures.push({code:'cached_delivery_not_verified'});}
@@ -1515,7 +1545,7 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
         r.failures=chosen.failures;r.status='passed';r.encounters=chosen.encounters;bindFinalMetadata(r);
       }else r.failures.push({code:'local_packages_unconfirmed',detail:packages.status});
     }
-    const ledger=quoteKit(kitManifest(path.resolve(projectRoot,r.xml),{requiredWeaponSets:request.acquisition?.required_weapon_sets??[]}),localPrices,{request,budgetChaos:budgetReq&&/^chaos$/i.test(budgetReq.currency)?budgetReq.amount:null});
+    const ledger=quoteKit(kitManifest(path.resolve(projectRoot,r.xml),{requiredWeaponSets:request.acquisition?.required_weapon_sets??[]}),localPrices,{request,craft:false,budgetChaos:budgetReq&&/^chaos$/i.test(budgetReq.currency)?budgetReq.amount:null});
     r.budget={...r.budget,complete_kit:ledger};
     const statePath=r.export_verification?.state_file;
     const savedDeliveryState=statePath&&fs.existsSync(path.resolve(projectRoot,statePath))?readJson(path.resolve(projectRoot,statePath)):null;
@@ -1547,6 +1577,10 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
   const front = B.paretoFront(passed, objectives);
   const priority=request.preferences?.priority;
   if(priority)front.front.sort((a,b)=>{const value=r=>{if(priority!=='cost')return r[priority]??null;const ledger=results.find(x=>x.id===r.id)?.budget?.complete_kit;return ['priced','within_budget'].includes(ledger?.status)?ledger.exact_chaos?.high??null:null;};const x=value(a),y=value(b);return x==null?y==null?0:1:y==null?-1:(priority==='cost'?1:-1)*(x-y);});
+  // Wave 4 (O, SYSTEM-ROADMAP P2): within request.price_tie_break.threshold (default 10% of the priority metric and
+  // of EHP) of the strongest passing prototype, the one with more confirmed price positions in its complete-kit ledger
+  // leads the front. Only passing prototypes take part (gates are never traded); the cost is reported.
+  const priceTie=priceTieBreakReport(results,front,request);
   // 5. lab: rejected prototypes become failure records
   const labRecords = [];
   if (lab) for (const r of results.filter(x => x.status === 'rejected')) {
@@ -1576,7 +1610,7 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
         life: r.metrics.life, energy_shield:r.metrics.energy_shield,max_hit:r.metrics.max_hit,hits_to_die_boss:r.metrics.hits_to_die_boss,dps_basis:r.metrics.dps_basis,mana_cost:r.metrics.mana_cost,mana_unreserved:r.metrics.mana_unreserved,mana_payable_pool:r.metrics.mana_payable_pool,resource_use_rate:r.metrics.resource_use_rate,mana_sustain_continuous:r.metrics.mana_sustain_continuous,life_cost_sustain:r.metrics.life_cost_sustain,es_cost_sustain:r.metrics.es_cost_sustain, resists: r.metrics.resists, mana_sustain: r.metrics.mana_sustain, buttons: r.metrics.buttons, clear_score: r.metrics.clear_score, explosions: r.metrics.explosions.map(explosionText) } } : r),
     coverage: request.classes.map(c => ({ ascendancy: c.ascendancy, screened: screened.filter(r => r.ascendancy === c.ascendancy).length, viable: viable.filter(r => r.ascendancy === c.ascendancy).length,
       evaluated: results.filter(r => r.metrics && r.blueprint?.ascendancy === c.ascendancy).length, not_evaluated: results.filter(r => !r.metrics && r.id.includes('--' + slug(c.ascendancy))).length })),
-    front: front.front.map(r => r.id), dominated: front.dominated, objectives, lab_failures: labRecords, seed_repairs: seedRepairs,
+    front: front.front.map(r => r.id), dominated: front.dominated, objectives, price_tie_break: priceTie, lab_failures: labRecords, seed_repairs: seedRepairs,
     priors: priors.map(p => ({ id: p.id, kind: p.kind, status: p.status, active: p.active, node: p.node ?? p.slot ?? null })),
     pricing: { budget: budgetReq, mode: budgetReq ? 'budget' : 'unpriced_comparison', note: budgetReq ? 'Selection by gain per chaos inside the request budget; exact and estimated costs kept apart; unknown prices listed, never free.' : 'Request without budget: variants compared by gain only, prices attached for information (explicitly unpriced).' },
     calculations: { used: control.used, budget: budgetCalcs, final_budget_checks: finalBudget.used, accounting:'reserved PoB evaluations including cache lookups, auxiliary calls and explicit variants; batch reservations retained on interruption', legacy_stage_used:budget.used+finalBudget.used }, timing_s: round((Date.now() - started) / 1000),

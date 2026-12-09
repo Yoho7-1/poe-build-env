@@ -13,6 +13,8 @@ export const SCHEMA = 'poe-seed-repair/1';
 // link keeps its support count; docs/BUILDING.md), so a swap is the only support move.
 export const MOVE_TABLE = Object.freeze({
   item_unavailable_in_league: ['item_slot_replacement'],
+  // Wave 4 (O): a rare whose legality is fail (cannot exist: affix conflict, too many affixes) in a known slot.
+  item_legality_fail: ['item_slot_replacement'],
   duplicate_enlighten: ['drop_duplicate_enlighten'],
   requirements_unmet: ['underlevel_utility_gem', 'drop_utility_gem'],
   mana_not_sustained: ['support_to_cost_support', 'aura_to_clarity', 'main_gem_level_down'],
@@ -21,11 +23,11 @@ export const MOVE_TABLE = Object.freeze({
   es_cost_not_sustained: ['cost_converter_swap', 'support_to_cost_support', 'main_gem_level_down'],
 });
 // Order of codes when one seed has several (an item changes stats, so it goes first; resources are judged last).
-const CODE_ORDER = ['item_unavailable_in_league', 'duplicate_enlighten', 'requirements_unmet', 'cannot_pay_cost', 'mana_not_sustained', 'life_cost_not_sustained', 'es_cost_not_sustained'];
+const CODE_ORDER = ['item_unavailable_in_league', 'item_legality_fail', 'duplicate_enlighten', 'requirements_unmet', 'cannot_pay_cost', 'mana_not_sustained', 'life_cost_not_sustained', 'es_cost_not_sustained'];
 // Codes that only restate another failure; they are re-judged by the gates after the repair.
 const DERIVED = new Set(['export_not_verified', 'delivery_gate_unconfirmed']);
 // Validation failures inside export_not_verified -> the failure code whose repair covers them.
-const VALIDATION_CODE = { item_unavailable_in_league: ['item_unavailable_in_league'], requirements: ['requirements_unmet'],
+const VALIDATION_CODE = { item_unavailable_in_league: ['item_unavailable_in_league'], item_structural_failure: ['item_legality_fail'], requirements: ['requirements_unmet'],
   resources: ['mana_not_sustained', 'cannot_pay_cost', 'life_cost_not_sustained', 'es_cost_not_sustained'] };
 // Support data the moves draw from (gem names; each is checked against the pinned gem table and the main skill types).
 export const COST_SUPPORTS = Object.freeze({ mana: ['Lifetap', 'Inspiration', 'Arcane Surge'], other: ['Inspiration', 'Arcane Surge'] });
@@ -41,7 +43,11 @@ export const requirementNames = detail => [...new Set(String(detail ?? '').split
 // Pure: which failure codes of a rejected seed the table covers, which block a repair, and whether the seed is strong
 // enough against the best prototype that passed so far. `best` = { id, value } or null (nothing passed).
 export function triageSeed(result, { best = null, priority = 'boss_dps', minRatio = DEFAULTS.min_ratio } = {}) {
-  const failures = result?.failures ?? [], codes = [...new Set(failures.map(f => f.code))];
+  // Wave 4 (O): item_structural_failure is repairable only when every structurally failing item is a legality fail of
+  // a known slot (result.item_legality.structural / failed); those slots become synthetic item_legality_fail failures.
+  const legality = result?.item_legality ?? {}, structural = legality.structural ?? null;
+  const legalityFails = structural?.length && structural.every(i => i.legality_status === 'fail' && i.slot) ? structural.map(i => ({ code: 'item_legality_fail', slot: i.slot, detail: (legality.failed ?? []).find(x => x.slot === i.slot)?.reasons?.join(', ') ?? 'legality fail' })) : [];
+  const failures = [...(result?.failures ?? []), ...legalityFails], codes = [...new Set(failures.map(f => f.code))];
   const targets = CODE_ORDER.filter(c => codes.includes(c)), blockers = [];
   for (const f of failures) {
     if (MOVE_TABLE[f.code]) continue;
@@ -54,7 +60,7 @@ export function triageSeed(result, { best = null, priority = 'boss_dps', minRati
   const value = result?.metrics?.[priority];
   const strength = { metric: priority, seed: Number.isFinite(value) ? value : null, best: best?.value ?? null, best_id: best?.id ?? null, ratio: null, min_ratio: minRatio };
   if (Number.isFinite(value) && Number.isFinite(best?.value) && best.value > 0) strength.ratio = Math.round(value / best.value * 100) / 100;
-  const base = { schema: SCHEMA, prototype: result?.id ?? null, codes, targets, blockers: [...new Set(blockers)], strength };
+  const base = { schema: SCHEMA, prototype: result?.id ?? null, codes, targets, blockers: [...new Set(blockers)], strength, ...(legalityFails.length ? { synthetic_failures: legalityFails } : {}) };
   if (!result?.seed) return { ...base, eligible: false, reason: 'not_a_corpus_seed' };
   if (result.status !== 'rejected') return { ...base, eligible: false, reason: 'not_rejected' };
   if (!targets.length) return { ...base, eligible: false, reason: 'no_repairable_code' };

@@ -10,6 +10,7 @@ import { analyzeAblation } from './analysis-ablation.mjs';
 import { corpusDirectory } from './corpus.mjs';
 import { cardDirectory } from './build-card.mjs';
 import { predictContextualTier } from './contextual-tier.mjs';
+import { ablationBudget, mapLimit, runJob } from './learning-jobs.mjs';
 
 export const ablationDirectory = () => path.join(corpusDirectory(), 'ablation');
 const tiers = ['core', 'major', 'minor', 'negligible', 'removal_improves'];
@@ -135,7 +136,9 @@ export function qualityAblationRows({ cards = cardDirectory(), minLevel = 80, ..
 
 // Ablate every corpus XML that has no stored ablation yet (resumable; PoB does the work). Without all=true only builds
 // whose card passes the quality filter are ablated (an XML without a card is skipped: nothing to judge it by).
-export function ablateCorpus({ limit = null, concurrency, scenario = 'sustained', all = false, minLevel = 80, cards = cardDirectory(), directory = corpusDirectory(), analyze = analyzeAblation } = {}) {
+// builds > 1: that many builds in flight, each in its own process (job(spec) -> report); returns a Promise then.
+// The set of ablated files and their reports are the same as with builds = 1; only the order of work differs.
+export function ablateCorpus({ limit = null, concurrency, scenario = 'sustained', all = false, minLevel = 80, cards = cardDirectory(), directory = corpusDirectory(), analyze = analyzeAblation, builds = 1, job = runJob } = {}) {
   const xmlDir = path.join(directory, 'xml');
   const out = path.join(directory, 'ablation');
   const cardList = all ? [] : readTrainingCards(cards);
@@ -143,20 +146,27 @@ export function ablateCorpus({ limit = null, concurrency, scenario = 'sustained'
   const withCard = new Set(cardList.map(cardStem)), withoutCard = [];
   fs.mkdirSync(out, { recursive: true });
   const files = fs.existsSync(xmlDir) ? fs.readdirSync(xmlDir).filter(f => f.endsWith('.xml')).sort() : [];
-  const done = [], failed = [], skipped = [];
+  const done = [], failed = [], skipped = [], todo = [];
   for (const f of files) {
     const target = path.join(out, f.replace(/\.xml$/, '.json'));
     if (quality && !quality.keep.has(stem(f))) { if (!withCard.has(stem(f))) withoutCard.push({ file: stem(f), reasons: ['no card'] }); continue; }
     if (fs.existsSync(target)) { skipped.push(f); continue; }
-    if (limit != null && done.length >= limit) break;
-    try {
-      const r = analyze({ file: path.join(xmlDir, f), scenario, ...(concurrency ? { concurrency } : {}) });
-      atomicJson(target, { ...r, rows: r.rows.map(({ deltas, ...x }) => x) });
-      done.push({ file: f, components: r.rows.length, core: r.summary.core.length });
-    } catch (e) { failed.push({ file: f, error: e.message.slice(0, 300) }); }
+    todo.push({ f, target });
   }
-  const report = quality ? filterReport({ ...quality, excluded: [...quality.excluded, ...withoutCard] }) : 'off (--all)';
-  return { ablated: done.length, already: skipped.length, failed, done, quality_filter: report };
+  const save = ({ f, target }, r) => { atomicJson(target, { ...r, rows: r.rows.map(({ deltas, ...x }) => x) }); return { file: f, components: r.rows.length, core: r.summary.core.length }; };
+  const args = f => ({ file: path.join(xmlDir, f), scenario, ...(concurrency ? { concurrency } : {}) });
+  const finish = () => ({ ablated: done.length, already: skipped.length, failed, done, quality_filter: quality ? filterReport({ ...quality, excluded: [...quality.excluded, ...withoutCard] }) : 'off (--all)', ...(builds > 1 ? { builds_in_flight: builds } : {}) });
+  if (builds <= 1) {
+    for (const t of todo) {
+      if (limit != null && done.length >= limit) break;
+      try { done.push(save(t, analyze(args(t.f)))); } catch (e) { failed.push({ file: t.f, error: e.message.slice(0, 300) }); }
+    }
+    return finish();
+  }
+  // Parallel: the first `limit` pending files (a failure does not pull in a replacement, unlike the serial loop).
+  const chosen = limit != null ? todo.slice(0, limit) : todo;
+  return mapLimit(chosen, builds, async t => { try { return { ok: save(t, await job({ type: 'ablation', args: args(t.f) })) }; } catch (e) { return { fail: { file: t.f, error: e.message.slice(0, 300) } }; } })
+    .then(rows => { for (const r of rows) r.ok ? done.push(r.ok) : failed.push(r.fail); return finish(); });
 }
 
 // "Build basics": statistics a model or person can read without rerunning anything.
@@ -181,10 +191,16 @@ export function corpusInsights(model, { minBuilds = 2, top = 15 } = {}) {
 }
 
 export function learnCommand(args) {
-  const { positional, options } = flags(args, ['limit', 'concurrency', 'min-builds', 'top', 'out', 'min-level'], ['all']);
+  const { positional, options } = flags(args, ['limit', 'concurrency', 'builds', 'min-builds', 'top', 'out', 'min-level'], ['all']);
   const minLevel = Number(options['min-level'] ?? 80);
   const [op] = positional;
-  if (op === 'ablate-all') return ablateCorpus({ limit: options.limit ? Number(options.limit) : null, concurrency: options.concurrency ? Number(options.concurrency) : undefined, all: !!options.all, minLevel });
+  if (op === 'ablate-all') {
+    // Default: PoB host budget (POB_HOSTS or min(8, CPUs - 2)) split into builds in flight x lanes per build;
+    // an explicit --concurrency alone keeps the former one-build-at-a-time run.
+    const budget = ablationBudget(), builds = options.builds ? Number(options.builds) : options.concurrency ? 1 : budget.builds;
+    if (!Number.isInteger(builds) || builds < 1 || builds > 16) throw new Error('--builds must be 1-16');
+    return ablateCorpus({ limit: options.limit ? Number(options.limit) : null, concurrency: options.concurrency ? Number(options.concurrency) : budget.concurrency, all: !!options.all, minLevel, builds });
+  }
   if (op === 'learn' || op === 'insights') {
     const training=readTrainingCards(),quality = options.all ? null : qualityFilter(training, { minLevel });
     const model = { ...trainTierModel(loadAblationRows({ keep: quality?.keep ?? new Set(training.map(cardStem)) })), quality_filter: quality ? { min_level: minLevel, kept: quality.kept, excluded: quality.excluded.length } : 'off except held-out reservations (--all)' };
@@ -195,9 +211,9 @@ export function learnCommand(args) {
     if (options.out) atomicJson(path.resolve(options.out), result);
     return result;
   }
-  throw new Error('Use corpus ablate-all [--limit N] [--all] | corpus learn [--all] | corpus insights [--min-builds 2] [--top 15] [--all] [--min-level 80]');
+  throw new Error('Use corpus ablate-all [--limit N] [--builds N] [--all] | corpus learn [--all] | corpus insights [--min-builds 2] [--top 15] [--all] [--min-level 80]');
 }
 export const learnHelp = {
-  'corpus ablate-all [--limit N] | corpus learn | corpus insights [--min-builds 2] [--top 15] [--out f.json] [--min-level 80] [--all]':
+  'corpus ablate-all [--limit N] [--builds N] [--concurrency N] | corpus learn | corpus insights [--min-builds 2] [--top 15] [--out f.json] [--min-level 80] [--all]':
     'Ablate every corpus build with PoB (resumable), train the empirical tier model (research/lab/corpus/tier-model.json), read build-basics statistics: supports/uniques/node types/assumptions that carry builds or are replaceable. Quality filter by default (level >= 80, an ascendancy, one card per signature; excluded builds listed with reasons); --all disables it'
 };

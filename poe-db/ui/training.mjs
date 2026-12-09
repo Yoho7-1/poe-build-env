@@ -1,13 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import {criticalBuildWarnings} from '../scripts/learning.mjs';
 import { inspectBuild } from '../scripts/pob.mjs';
 import { atomicJson } from '../scripts/workspace.mjs';
 import { readCards, qualityFilter } from '../scripts/corpus-learn.mjs';
+import { ablationBudget, mapLimit } from '../scripts/learning-jobs.mjs';
 
 // Uploads explicitly migrate supported older exports before this verified 3.30 pipeline.
-export async function trainBatch({ root, files, command, update, stopped = () => false, id }) {
+// budget: PoB hosts split into builds in flight x lanes per build (POB_HOSTS respected); default from this computer.
+export async function trainBatch({ root, files, command, update, stopped = () => false, id, budget = ablationBudget() }) {
   const dir = path.join(root, 'research/lab/ui/runs', id);
   fs.mkdirSync(dir, { recursive: true });
   const results = [], imported = [];
@@ -52,19 +53,19 @@ export async function trainBatch({ root, files, command, update, stopped = () =>
   const quality = qualityFilter(readCards(path.join(root, 'research/lab/cards')),{allowSimilar:true});
   const total = imported.length;
   let completed = 0;
-  emit('analyze', 'PoB определяет вклад компонентов по одному', { completed, total });
-  for (const r of imported) {
+  emit('analyze', `PoB определяет вклад компонентов по одному: билдов одновременно ${budget.builds}, потоков на билд ${budget.concurrency}`, { completed, total });
+  // Several builds in flight: each ablation is its own command and writes only its own files; results stay in upload order.
+  await mapLimit(imported, budget.builds, async r => {
     stop();
     const stem = path.basename(r.xml, '.xml');
-    if (!quality.keep.has(stem)) { r.status = 'excluded'; r.reason = quality.excluded.find(e => e.file === stem)?.reasons.join('; ') ?? 'Не прошёл фильтр качества корпуса'; completed++; emit('analyze', `Пропущен дубликат ${r.name}`, { completed, total, results: results.map(({ card, ...r }) => r) }); continue; }
+    if (!quality.keep.has(stem)) { r.status = 'excluded'; r.reason = quality.excluded.find(e => e.file === stem)?.reasons.join('; ') ?? 'Не прошёл фильтр качества корпуса'; completed++; emit('analyze', `Пропущен дубликат ${r.name}`, { completed, total, results: results.map(({ card, ...r }) => r) }); return; }
     try {
       r.status = 'analyzing';
       const plan = await command(['analyze', 'ablate', r.xml, '--plan']);
       r.planned_components = plan.components?.length ?? null;
       emit('analyze', `${r.name}: ${r.planned_components ?? '?'} компонентов`, { completed, total, results: results.map(({ card, ...r }) => r) });
       stop();
-      const concurrency=Math.max(1,Math.min(2,os.availableParallelism()-2,Number(process.env.POB_HOSTS)||2));
-      const args = ['analyze', 'ablate', r.xml, '--concurrency', String(concurrency), '--out', path.join(dir, `${r.upload}.ablation.json`)];
+      const args = ['analyze', 'ablate', r.xml, '--concurrency', String(budget.concurrency), '--out', path.join(dir, `${r.upload}.ablation.json`)];
       const selection = r.card.skills?.main_selection;
       if (selection && (selection.chosen_group??selection.chosen) !== (selection.saved_group??selection.saved)) {
         const changes = path.join(dir, `${r.upload}.changes.json`);
@@ -83,15 +84,25 @@ export async function trainBatch({ root, files, command, update, stopped = () =>
       completed++;
       emit('analyze', `Изучен ${r.name}: ${r.components} компонентов`, { completed, total, results: results.map(({ card, ...r }) => r) });
     } catch (e) { if (e.stopped) throw e; r.status = 'failed'; r.reason = e.message; completed++; emit('analyze', `Не удалось изучить ${r.name}: ${e.message}`, { completed, total, results: results.map(({ card, ...r }) => r) }); }
-  }
+  }, { stopWhen: e => !!e.stopped });
   stop();
   const successful = results.filter(r => r.status === 'done');
   if (!successful.length) return { status: 'no_data', results: results.map(({ card, ...r }) => r), model: null, note: 'Ни один новый билд не прошёл полный цикл. Модель не изменена.' };
   emit('learn', 'Создаём отдельную версию кандидата; активная модель сохраняется');
   const model = await command(['learning','candidate']);
   stop();
-  emit('validate_model', 'Проверяем прогнозы на фиксированной выборке и генератор на четырёх нейтральных запросах');
-  const evaluation = await command(['learning','evaluate',model.id]);
+  // Evaluation only after enough new eligible families since the last evaluation (learning trigger); otherwise the
+  // candidate stays a saved version and the reason is kept in the run history.
+  const trigger = await command(['learning','trigger',model.id]);
+  stop();
+  let evaluation;
+  if (trigger.evaluate) {
+    emit('validate_model', `Проверяем прогнозы на фиксированной выборке и генератор на четырёх нейтральных запросах. ${trigger.reason}`);
+    evaluation = { ...(await command(['learning','evaluate',model.id])), trigger };
+  } else {
+    evaluation = { baseline: baseline.id, candidate: model.id, decision: 'deferred', reasons: [trigger.reason], trigger };
+    emit('validate_model', trigger.reason, { evaluation });
+  }
   stop();
   emit('decision', 'Решаем, можно ли принять обновление', {evaluation});
   let activation=null;

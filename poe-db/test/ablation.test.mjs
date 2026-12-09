@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { planAblation, classifyRow, mergeChanges, extractSideEffects, ablationMarkdown, defaultThresholds, attachDependents } from '../scripts/analysis-ablation.mjs';
+import { planAblation, classifyRow, mergeChanges, extractSideEffects, ablationMarkdown, defaultThresholds, attachDependents, predictDependents } from '../scripts/analysis-ablation.mjs';
 import { agent } from '../scripts/agent.mjs';
 
 const gem = (index, name, skill_id, enabled = true) => ({ index, name, skill_id, enabled });
@@ -138,4 +138,19 @@ test('variant runner maps candidate changes to computed variants and reports ski
   assert.deepEqual(run({ variant: 'rm:1', base: {} }).output, { CombinedDPS: 1 });
   assert.throws(() => run({ variant: 'deps:1' }), /no_dependents/);
   assert.throws(() => run({ variant: 'zzz' }), /not computed/);
+});
+
+test('dependents are predicted from the tree graph: only bridge nodes get a "with dependents" variant', () => {
+  // start(1) - 2 - 3 - 4 and 2 - 5; a cycle 1 - 6 - 7 - 1; ascendancy start 20 - 21 - 22.
+  const node = (id, extra = {}) => [id, { id, type: 'notable', group: 1, ascendancy: null, eligibility: 'tree_defined', links: new Set(), ...extra }];
+  const nodes = new Map([node(1, { type: 'class_start' }), node(2), node(3), node(4), node(5), node(6), node(7), node(8),
+    node(20, { type: 'ascendancy_start', ascendancy: 'Asc' }), node(21, { ascendancy: 'Asc' }), node(22, { ascendancy: 'Asc' })]);
+  const link = (a, b) => { nodes.get(a).links.add(b); nodes.get(b).links.add(a); };
+  [[1, 2], [2, 3], [3, 4], [2, 5], [1, 6], [6, 7], [7, 1], [20, 21], [21, 22], [4, 8]].forEach(([a, b]) => link(a, b));
+  const tree = { nodes, classes: [{ name: 'Witch', start: 1 }], ascStarts: new Map([['Asc', 20]]) };
+  const build = { class: 'Witch', ascendancy: 'Asc', allocated: new Set(['2', '3', '4', '5', '6', '7', '21', '22']) };
+  assert.deepEqual([...predictDependents(tree, build, [2, 3, 4, 5, 6, 7, 21, 22])].sort((a, b) => a - b), [2, 3, 21]);
+  // Unknown class: every node keeps its deps variant (former behaviour); not allocated: never.
+  assert.equal(predictDependents(tree, { ...build, class: 'Nobody' }, [4, 5]).size, 2);
+  assert.equal(predictDependents(tree, build, [8]).size, 0);
 });

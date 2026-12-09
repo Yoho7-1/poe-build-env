@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { createTrainingServer, runCommand, buildLink } from '../ui/server.mjs';
 import { deflateSync } from 'node:zlib';
 import { trainBatch } from '../ui/training.mjs';
-import {ensureBaseline,snapshotModel,learningStatus} from '../scripts/learning.mjs';
+import {ensureBaseline,snapshotModel,learningStatus,evaluationTrigger} from '../scripts/learning.mjs';
 import { atomicJson } from '../scripts/workspace.mjs';
 import { loadAblationRows, trainTierModel } from '../scripts/corpus-learn.mjs';
 
@@ -237,7 +237,7 @@ test('automatic training UI: upload deduplication, origin gate, queue, safe stop
   } finally { release(); await new Promise(r => server.close(r)); fs.rmSync(root,{recursive:true,force:true}); }
 });
 
-function pipelineFixture(root, { errors = false, heldout = false } = {}) {
+function pipelineFixture(root, { errors = false, heldout = false, minNewFamilies = null } = {}) {
   const card = { identity:{ level:95,pob_sha256:'0123456789abcdef0123456789abcdef',file:'0123456789abcdef.xml' }, signature:'test-signature', features:{ ascendancy:'Elementalist',main_skill:'Fireball' }, skills:{ main_selection:{saved_group:1,chosen_group:2} }, quality:{engine_warnings:[],unparsed_item_modifiers:0} };
   if(heldout) atomicJson(path.join(root,'research/lab/corpus/heldout/cards/test.json'),card);
   const calls=[];
@@ -246,6 +246,7 @@ function pipelineFixture(root, { errors = false, heldout = false } = {}) {
     if(args[0]==='learning'){
       if(args[1]==='baseline')return {id:ensureBaseline(root)};
       if(args[1]==='candidate'){const v=snapshotModel(root);return {id:v.id,builds:v.model.builds,components:v.model.rows,keys:Object.keys(v.model.keys).length};}
+      if(args[1]==='trigger')return evaluationTrigger(args[2],{root,minNewFamilies});
       if(args[1]==='evaluate')return {decision:'insufficient_data',reasons:['Test has no held-out set']};
       if(args[1]==='status')return learningStatus(root);
       throw new Error('Unexpected learning operation');
@@ -275,15 +276,29 @@ function pipelineFixture(root, { errors = false, heldout = false } = {}) {
 test('automatic pipeline: full ablation becomes real training rows, selected main group is preserved', async()=>{
   const root=temporary();
   try{
-    const {command,calls}=pipelineFixture(root);
+    const {command,calls}=pipelineFixture(root,{minNewFamilies:1});
     const events=[];
-    const result=await trainBatch({root,files:[{id:'sample',name:'sample.xml',path:fixture}],id:'test-run',command,update:e=>events.push(e)});
+    const result=await trainBatch({root,files:[{id:'sample',name:'sample.xml',path:fixture}],id:'test-run',command,update:e=>events.push(e),budget:{hosts:8,concurrency:4,builds:2}});
+    assert.equal(result.evaluation.trigger.new_families,1);
+    assert.equal(calls.find(c=>c[0]==='analyze'&&!c.includes('--plan'))[calls.find(c=>c[0]==='analyze'&&!c.includes('--plan')).indexOf('--concurrency')+1],'4');
     assert.equal(result.status,'done');assert.equal(result.candidate_model.builds,1);assert.equal(result.candidate_model.components,1);assert.equal(result.model.builds,0);assert.equal(result.evaluation.decision,'insufficient_data');
     assert.deepEqual([...new Set(events.map(e=>e.stage))],['snapshot','validate','import','analyze','learn','validate_model','decision','summary']);
     const analyze=calls.find(c=>c[0]==='analyze'&&!c.includes('--plan'));
     assert.equal(analyze.includes('--limit'),false);
     const changes=JSON.parse(fs.readFileSync(analyze[analyze.indexOf('--changes')+1],'utf8'));
     assert.equal(changes.selection.main_socket_group,2);
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('automatic pipeline: a candidate with too few new families is not evaluated; the reason is kept',async()=>{
+  const root=temporary();
+  try{
+    const {command,calls}=pipelineFixture(root);
+    const result=await trainBatch({root,files:[{id:'sample',name:'sample.xml',path:fixture}],id:'test-run',command,update:()=>{}});
+    assert.equal(result.evaluation.decision,'deferred');
+    assert.equal(calls.some(c=>c[0]==='learning'&&c[1]==='evaluate'),false);
+    assert.match(result.evaluation.reasons[0],/1 из 5/);
+    assert.equal(result.activation,null);assert.equal(learningStatus(root).active.id,result.evaluation.baseline);
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 

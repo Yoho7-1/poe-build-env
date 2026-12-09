@@ -9,9 +9,24 @@ import {decodeBuild} from './pob.mjs';
 import {trainContextualTier} from './contextual-tier.mjs';
 import {evidenceDataset} from './learning-data.mjs';
 
-export const POLICY = Object.freeze({ schema:3, validation_builds:10, validation_components_per_kind:3, min_components:100, max_kind_regression:0,
+// Acceptance policy. Schema 4 (09.12.2026, SYSTEM-ROADMAP 7b): stratified seeded validation components, paired
+// per-kind regression test tolerant to small n, symmetric generator constraint check, generator in the delivery
+// protocol. Reports of earlier schemas keep their own rules when re-checked (policyRules); see LEGACY_POLICY_V3.
+export const POLICY = Object.freeze({ schema:4, validation_builds:10, validation_components_per_kind:3,
+  validation_selection:Object.freeze({method:'stratified_seeded',seed:'poe-learning-validation-1',strata:'per kind: tree node type (keystone/notable/mastery/ascendancy), item rarity, config value type; strata and members ordered by sha256(seed|build|key), round-robin over strata'}),
+  min_components:100,
+  kind_regression:Object.freeze({method:'paired_sign_test',alpha:0.05,min_effect:0.05,note:'Regression of a kind only when the candidate loses significantly more paired components than it wins (one-sided exact sign test on discordant pairs) and the net loss is at least min_effect of the kind'}),
   generator_ascendancies:['Juggernaut','Elementalist','Necromancer','Deadeye'], generator_skills:{Juggernaut:'Ground Slam',Elementalist:'Fireball',Necromancer:'Summon Raging Spirit',Deadeye:'Barrage'}, generator_calculations:400, generator_screen:6, generator_limit:1,
+  generator_protocol:Object.freeze({seed:'both',joint_search:true,novelty:false,concurrency:1,note:'Delivery defaults of design generate (corpus seeds and scratch, joint search on); novelty off because it is a corpus-dependent axis; concurrency 1 inside a run keeps each run deterministic, runs execute in parallel'}),
+  generator_constraints:'symmetric',
   keep_ratio:1, improvement_ratio:1.01, exploration_fraction:0.2 });
+export const LEGACY_POLICY_V3 = Object.freeze({ schema:3, validation_builds:10, validation_components_per_kind:3, min_components:100, max_kind_regression:0,
+  generator_ascendancies:['Juggernaut','Elementalist','Necromancer','Deadeye'], generator_skills:POLICY.generator_skills, generator_calculations:400, generator_screen:6, generator_limit:1,
+  keep_ratio:1, improvement_ratio:1.01, exploration_fraction:0.2 });
+// Rules a stored report was decided with: its own policy when it has the schema-4 fields, otherwise the schema-3 rules.
+export const policyRules = policy => policy?.schema>=4&&policy.kind_regression?policy:{...LEGACY_POLICY_V3,...(policy??{}),schema:policy?.schema??3};
+// When the UI evaluates a new candidate: only after enough new eligible families since the last evaluation.
+export const EVALUATION_TRIGGER = Object.freeze({ schema:1, min_new_families:5, env:'POE_EVAL_MIN_NEW_FAMILIES' });
 export const criticalBuildWarnings = warnings => (warnings??[]).filter(w=>/do not meet|too many gems|not enough sockets|main skill.*disabled/i.test(typeof w==='string'?w:w.detail??w.code??''));
 const metadataCache=new Map();
 function versionMetadata(file){const st=fs.statSync(file),key=st.mtimeMs+':'+st.size,old=metadataCache.get(file);if(old?.key===key)return old.value;const v=readJson(file),value={id:v.id,created_at:v.created_at,builds:v.model.builds,components:v.model.rows,keys:Object.keys(v.model.keys).length,dataset_sha256:v.dataset_sha256};metadataCache.set(file,{key,value});return value;}
@@ -31,6 +46,13 @@ export function learningStatus(root=projectRoot) {
   const evaluations=fs.existsSync(evalDir)?fs.readdirSync(evalDir).filter(f=>/^[a-f0-9]{24}\.json$/.test(f)).map(f=>{const e=readJson(path.join(evalDir,f));return {id:f.slice(0,-5),baseline:e.baseline,candidate:e.candidate,decision:e.decision,at:e.at,policy_schema:e.policy?.schema};}).sort((a,b)=>b.at.localeCompare(a.at)).slice(0,10):[];
   return {active,versions:versions.sort((a,b)=>b.created_at.localeCompare(a.created_at)),evaluations,policy:POLICY};
 }
+// Code hash recorded in a model version (provenance.code_sha256) and re-checked by activate: scripts (.mjs/.lua/.ps1)
+// and ui (.mjs/.js). Same files and digest as before; activate no longer rebuilds a snapshot to get it.
+export function codeFingerprint(){
+  const code=fs.readdirSync(path.join(dbRoot,'scripts')).filter(f=>/\.(mjs|lua|ps1)$/.test(f)).sort().map(f=>[f,hashFile(path.join(dbRoot,'scripts',f))]);
+  for(const f of fs.readdirSync(path.join(dbRoot,'ui')).filter(f=>/\.(mjs|js)$/.test(f)).sort())code.push(['ui/'+f,hashFile(path.join(dbRoot,'ui',f))]);
+  return digest(code);
+}
 export function snapshotModel(root=projectRoot,{contextual=false}={}) {
   const trainingDir=path.join(root,'research/lab/cards'),reserved=readCards(path.join(root,'research/lab/corpus/heldout/cards'));
   const split=trainingSplit(readCards(trainingDir),reserved);
@@ -42,9 +64,7 @@ export function snapshotModel(root=projectRoot,{contextual=false}={}) {
   const rows=evidence.rows;
   if(contextual&&!rows.length)throw new Error('No eligible removal evidence');
   const model=contextual?trainContextualTier(rows):trainTierModel(rows);
-  const code=fs.readdirSync(path.join(dbRoot,'scripts')).filter(f=>/\.(mjs|lua|ps1)$/.test(f)).sort().map(f=>[f,hashFile(path.join(dbRoot,'scripts',f))]);
-  for(const f of fs.readdirSync(path.join(dbRoot,'ui')).filter(f=>/\.(mjs|js)$/.test(f)).sort())code.push(['ui/'+f,hashFile(path.join(dbRoot,'ui',f))]);
-  const provenance={environment:readJson(path.join(dbRoot,'environment.lock.json')),code_sha256:digest(code),norms_sha256:digest(cards),reports,signatures:cards.map(c=>c.signature).sort(),split:{schema:1,reserved:reserved.map(c=>({sha256:c.identity.pob_sha256,signature:c.signature})),excluded:split.excluded}};
+  const provenance={environment:readJson(path.join(dbRoot,'environment.lock.json')),code_sha256:codeFingerprint(),norms_sha256:digest(cards),reports,signatures:cards.map(c=>c.signature).sort(),split:{schema:1,reserved:reserved.map(c=>({sha256:c.identity.pob_sha256,signature:c.signature})),excluded:split.excluded}};
   const dataset_sha256=digest(reports),id=digest({dataset_sha256,provenance,model,policy:POLICY}).slice(0,24);
   const v={schema:1,id,created_at:new Date().toISOString(),dataset_sha256,model_sha256:digest(model),model,provenance,
     norm_cards:cards, training_hashes:[...new Set(rows.map(r=>r.build))].sort(),training_signatures:[...new Set(cards.map(c=>c.signature))].sort(),policy:POLICY};
@@ -95,8 +115,8 @@ export function activate(id,{expected,root=projectRoot,rollback=false,to=false}=
     else if(rollback){if(current.previous!==id)throw new Error('Rollback target must be the previous active model');basis={...(acceptanceBasis(id,root)??{kind:'previous_active'}),via:'rollback'};}
     else {
       const report=readJson(path.join(dir,'evaluations',`${id}.json`));
-      if(report.decision!=='accepted'||decideUpdate(report.validation,report.generator).decision!=='accepted'||report.baseline!==expected||report.candidate!==id||report.model_sha256!==v.model_sha256)throw new Error('Candidate has no matching accepted evaluation');
-      const currentCode=snapshotModel(root).provenance.code_sha256;
+      if(report.decision!=='accepted'||decideUpdate(report.validation,report.generator,policyRules(report.policy)).decision!=='accepted'||report.baseline!==expected||report.candidate!==id||report.model_sha256!==v.model_sha256)throw new Error('Candidate has no matching accepted evaluation');
+      const currentCode=codeFingerprint();
       if(report.code_sha256!==currentCode)throw new Error('Code changed after evaluation: re-evaluation required');
       if(report.runtime_sha256!==runtimeFingerprint())throw new Error('Runtime/data changed after evaluation: re-evaluation required');
       basis={kind:'accepted_evaluation',evaluation_sha256:hashFile(path.join(dir,'evaluations',`${id}.json`)),baseline:report.baseline,at:report.at};
@@ -122,12 +142,41 @@ export function scoreModel(model,cases,{side=null}={}) {
   const f1=tiers.filter(t=>all.some(x=>x.truth===t)).map(t=>{const tp=all.filter(x=>x.truth===t&&x.predicted===t).length,fp=all.filter(x=>x.truth!==t&&x.predicted===t).length,fn=all.filter(x=>x.truth===t&&x.predicted!==t).length;return 2*tp/(2*tp+fp+fn||1);});
   return {components:all.length,builds:cases.length,accuracy:accuracy(all),macro_f1:f1.length?f1.reduce((a,b)=>a+b)/f1.length:null,by_kind:Object.fromEntries([...groups].map(([k,v])=>[k,{n:v.length,accuracy:accuracy(v)}])),per_build:perBuild};
 }
+// Paired per-kind counts on the same components: baseline_only = baseline right, candidate wrong; candidate_only the
+// reverse. Reports without stored pairs (older schemas) get the least favourable pairing from the accuracies.
+export function pairedByKind(cases){
+  const out={};
+  for(const c of cases)for(const r of c.rows.filter(r=>!r.error&&r.tier!=='error')){
+    const a=c.predictions?.baseline?.[r.id],b=c.predictions?.candidate?.[r.id];if(a==null||b==null)throw new Error('Missing frozen prediction');
+    const k=out[r.kind]??={n:0,baseline_only:0,candidate_only:0};k.n++;if(a===r.tier&&b!==r.tier)k.baseline_only++;if(b===r.tier&&a!==r.tier)k.candidate_only++;
+  }
+  return out;
+}
+function pairedKind(validation,kind){
+  const p=validation.paired?.[kind];if(p)return p;
+  const a=validation.baseline.by_kind[kind],b=validation.candidate.by_kind[kind],n=a?.n??0;
+  if(b==null||b.accuracy==null)return {n,baseline_only:n,candidate_only:0};
+  return {n,baseline_only:Math.max(0,Math.round((a.accuracy-b.accuracy)*n)),candidate_only:0};
+}
+// One-sided exact sign test: P(X >= losses) for X ~ Binomial(losses + wins, 1/2). 1 when there are no discordant pairs.
+export function signTestP(losses,wins){
+  const n=losses+wins;if(!n)return 1;
+  let logC=0,p=0;const lc=[0];for(let k=1;k<=n;k++){logC+=Math.log(n-k+1)-Math.log(k);lc.push(logC);}
+  for(let k=losses;k<=n;k++)p+=Math.exp(lc[k]-n*Math.LN2);
+  return Math.min(1,p);
+}
 export function decideUpdate(validation,generator,policy=POLICY) {
   const reasons=[];
   if(!hasQualityProof(generator.quality))return {decision:'insufficient_data',reasons:['Нет успешного обязательного регрессионного контроля дерева, Masteries, предметов, links и Jewels/Clusters']};
   if(validation.candidate.builds<policy.validation_builds||validation.candidate.components<policy.min_components)return {decision:'insufficient_data',reasons:['Недостаточно независимых проверочных билдов или компонентов']};
   for(const key of ['accuracy','macro_f1'])if(validation.candidate[key]==null||validation.baseline[key]==null||validation.candidate[key]+1e-9<validation.baseline[key])reasons.push(`Метрика ${key} ухудшилась или неизвестна`);
-  for(const [kind,v]of Object.entries(validation.baseline.by_kind))if(v.n>=10&&((validation.candidate.by_kind[kind]?.accuracy??-1)<v.accuracy-policy.max_kind_regression))reasons.push(`Снизилась точность для ${kind}`);
+  if(policy.kind_regression){
+    for(const kind of Object.keys(validation.baseline.by_kind)){
+      const p=pairedKind(validation,kind),r=policy.kind_regression,pValue=signTestP(p.baseline_only,p.candidate_only),effect=p.n?(p.baseline_only-p.candidate_only)/p.n:0;
+      if(p.n&&effect>=r.min_effect&&pValue<r.alpha)reasons.push(`Снизилась точность для ${kind}: −${p.baseline_only} / +${p.candidate_only} из ${p.n} (p=${pValue.toFixed(3)})`);
+    }
+  }
+  else for(const [kind,v]of Object.entries(validation.baseline.by_kind))if(v.n>=10&&((validation.candidate.by_kind[kind]?.accuracy??-1)<v.accuracy-policy.max_kind_regression))reasons.push(`Снизилась точность для ${kind}`);
   if(generator.pairs.length!==policy.generator_ascendancies.length||new Set(generator.pairs.map(p=>p.ascendancy)).size!==policy.generator_ascendancies.length||generator.pairs.some(p=>!policy.generator_ascendancies.includes(p.ascendancy))||generator.pairs.some(p=>p.status==='unknown'))return {decision:reasons.length?'rejected':'insufficient_data',reasons:[...reasons,'Сравнение генератора неполно или нет корректного эталонного билда']};
   for(const p of generator.pairs)if(p.status==='regressed')reasons.push(`Ухудшение генератора: ${p.ascendancy}`);
   if(reasons.length)return {decision:'rejected',reasons};
@@ -150,13 +199,39 @@ export function validateValidationManifest(manifest,cards,models,directory){
   }
   return {builds:manifest.builds.length,manifest_sha256:digest(manifest)};
 }
-export async function evaluateCandidate(id,{root=projectRoot,notify=()=>{},force=false}={}) {
+// Validation components of one build: per kind, structural strata (tree node type, item rarity, config value type);
+// strata and their members are ordered by sha256(seed|build|key) and taken round-robin, so every stratum present gets
+// a share before any stratum gets a second one. Independent of either model; deterministic for a seed and a build.
+export const componentStratum=c=>c.kind==='tree'?(c.target?.ascendancy?'ascendancy':c.target?.type??'node'):c.kind==='items'?String(c.target?.rarity??'unknown').toLowerCase():c.kind==='config'?typeof c.target?.value:c.kind;
+export function selectValidationComponents(components,{seed=POLICY.validation_selection.seed,build='',perKind=POLICY.validation_components_per_kind,kinds=['supports','skills','items','tree','config']}={}){
+  const h=v=>createHash('sha256').update(seed+'|'+build+'|'+v).digest('hex');
+  const ids=[];
+  for(const kind of kinds){
+    const strata=new Map();
+    for(const c of components.filter(c=>c.kind===kind)){const k=componentStratum(c);if(!strata.has(k))strata.set(k,[]);strata.get(k).push(c);}
+    const ordered=[...strata].sort((x,y)=>h(kind+'#'+x[0]).localeCompare(h(kind+'#'+y[0]))).map(([,list])=>list.sort((x,y)=>h(x.id).localeCompare(h(y.id))));
+    const picked=[];for(let round=0;picked.length<perKind&&ordered.some(l=>l.length>round);round++)for(const l of ordered)if(l[round]&&picked.length<perKind)picked.push(l[round].id);
+    ids.push(...picked);
+  }
+  return ids;
+}
+const validationOnly=(plan,sha,policy)=>policy.validation_selection?selectValidationComponents(plan.components,{seed:policy.validation_selection.seed,build:sha,perKind:policy.validation_components_per_kind})
+  :['supports','skills','items','tree','config'].flatMap(kind=>plan.components.filter(x=>x.kind===kind).sort((x,y)=>x.id.localeCompare(y.id)).slice(0,policy.validation_components_per_kind).map(x=>x.id));
+// Generator request of an evaluation run: the delivery protocol (policy.generator_protocol) or, for schema 3, the
+// former stable protocol (seed none, no joint search).
+export function generatorRun(ascendancy,policy=POLICY){
+  const proto=policy.generator_protocol??{seed:'none',joint_search:false,novelty:false,concurrency:1};
+  const request={schema:'poe-design-request/1',classes:[{ascendancy}],themes:[],avoid_themes:[],level:95,map_tier:16,assumptions:['Frozen neutral learning comparison; no personal profile or budget'],...(proto.joint_search?{}:{joint_search:false})};
+  return {request,skill:policy.generator_skills[ascendancy],args:{request,limit:policy.generator_limit,screen:policy.generator_screen,budgetCalcs:policy.generator_calculations,concurrency:proto.concurrency,lab:false,seed:proto.seed,novelty:proto.novelty}};
+}
+export async function evaluateCandidate(id,{root=projectRoot,notify=()=>{},force=false,budget=null,runJob=null}={}) {
   const baseline=ensureBaseline(root),a=readVersion(baseline,root),b=readVersion(id,root);
   const runtime_sha256=runtimeFingerprint();
   const dir=path.join(learningDirectory(root),'evaluations');fs.mkdirSync(dir,{recursive:true});
   if(!force&&a.model_sha256===b.model_sha256)return {baseline,candidate:id,decision:'unchanged',reasons:['Данные и прогнозы модели не изменились']};
   const {analyzeAblation}=await import('./analysis-ablation.mjs');
-  const {generate,loadGems}=await import('./design-generate.mjs');
+  const jobs=await import('./learning-jobs.mjs');
+  const run=runJob??jobs.runJob,limits=budget??jobs.ablationBudget();
   const heldout=readCards(path.join(root,'research/lab/corpus/heldout/cards')).filter(c=>!criticalBuildWarnings(c.quality?.engine_warnings).length);
   const manifestFile=path.join(learningDirectory(root),'validation-manifest-v2.json');
   let manifest;
@@ -169,79 +244,106 @@ export async function evaluateCandidate(id,{root=projectRoot,notify=()=>{},force
   }
   const preflight=validateValidationManifest(manifest,heldout,[a,b],path.join(root,'research/lab/corpus/heldout/xml'));
   atomicJson(path.join(dir,id+'.preflight.json'),{...preflight,baseline:a.id,candidate:b.id,runtime_sha256,made_at:new Date().toISOString(),scope:'Fixed reused validation; no independent final-test claim'});
-  const cases=[],excluded=[];
+  // Phase 1 (serial, cheap): plan and frozen predictions of every build are written before any truth is computed.
+  const planned=[];
   for(const c of manifest.builds){
     const file=path.join(root,'research/lab/corpus/heldout/xml',c.file);
     if(!fs.existsSync(file))continue;
-    notify(`Validation: ${c.file}`);
+    notify('Validation plan: '+c.file);
     const card=heldout.find(h=>h.identity.pob_sha256===c.sha256),group=card.skills?.main_selection?.chosen_group??card.skills?.main_selection?.chosen;
     const base=group?{selection:{main_socket_group:group}}:{};
     const plan=analyzeAblation({file,scenario:'sustained',plan:true,base});
-    const only=['supports','skills','items','tree','config'].flatMap(kind=>plan.components.filter(x=>x.kind===kind).sort((x,y)=>x.id.localeCompare(y.id)).slice(0,POLICY.validation_components_per_kind).map(x=>x.id));
+    const only=validationOnly(plan,c.sha256,POLICY);
     if(!only.length)continue;
     const selected=plan.components.filter(c=>only.includes(c.id));
     const predictions={baseline:Object.fromEntries(selected.map(c=>[c.id,predictTier(a.model,{...c,context:card.features}).tier])),candidate:Object.fromEntries(selected.map(c=>[c.id,predictTier(b.model,{...c,context:card.features}).tier]))};
-    atomicJson(path.join(dir,id+'-'+c.sha256.slice(0,16)+'.predictions.json'),{made_at:new Date().toISOString(),baseline:a.id,candidate:b.id,manifest_sha256:digest(manifest),predictions});
-    const report=analyzeAblation({file,scenario:'sustained',only,concurrency:1,base});
-    if(report.rows.some(r=>r.error||r.tier==='error'))throw new Error('Validation contains engine errors; active model retained');
-    atomicJson(path.join(dir,`${id}-${c.sha256.slice(0,16)}.json`),report);
-    if(report.contract?.input_sha256!==c.sha256)throw new Error('Validation XML checksum changed');
-    const critical=criticalBuildWarnings(report.baseline?.engine_warnings);
-    if(critical.length){excluded.push({file:c.file,reasons:critical});continue;}
-    cases.push({file:c.file,rows:report.rows,predictions});
+    atomicJson(path.join(dir,id+'-'+c.sha256.slice(0,16)+'.predictions.json'),{made_at:new Date().toISOString(),baseline:a.id,candidate:b.id,manifest_sha256:digest(manifest),selection:POLICY.validation_selection,predictions});
+    planned.push({c,file,base,only,predictions});
   }
-  const validation={excluded,manifest_sha256:digest(manifest),baseline:scoreModel(a.model,cases,{side:'baseline'}),candidate:scoreModel(b.model,cases,{side:'candidate'})};
+  // Phase 2 (parallel, bounded by the PoB host budget): ablation truth; results are used in manifest order.
+  const reports=await jobs.mapLimit(planned,limits.builds,p=>{notify('Validation: '+p.c.file);return run({type:'ablation',args:{file:p.file,scenario:'sustained',only:p.only,concurrency:limits.concurrency,base:p.base}});});
+  const cases=[],excluded=[];
+  planned.forEach((p,i)=>{
+    const report=reports[i];
+    if(report.rows.some(r=>r.error||r.tier==='error'))throw new Error('Validation contains engine errors; active model retained');
+    atomicJson(path.join(dir,id+'-'+p.c.sha256.slice(0,16)+'.json'),report);
+    if(report.contract?.input_sha256!==p.c.sha256)throw new Error('Validation XML checksum changed');
+    const critical=criticalBuildWarnings(report.baseline?.engine_warnings);
+    if(critical.length){excluded.push({file:p.c.file,reasons:critical});return;}
+    cases.push({file:p.c.file,rows:report.rows,predictions:p.predictions});
+  });
+  const validation={excluded,manifest_sha256:digest(manifest),baseline:scoreModel(a.model,cases,{side:'baseline'}),candidate:scoreModel(b.model,cases,{side:'candidate'}),paired:pairedByKind(cases)};
+  const head={schema:2,baseline,candidate:id,model_sha256:b.model_sha256,code_sha256:b.provenance.code_sha256,runtime_sha256,policy:POLICY,parallel:limits};
   if(!force&&(validation.candidate.builds<POLICY.validation_builds||validation.candidate.components<POLICY.min_components)){
     const generator={pairs:[],policy:POLICY},result=decideUpdate(validation,generator);
-    const report={schema:1,baseline,candidate:id,model_sha256:b.model_sha256,code_sha256:b.provenance.code_sha256,runtime_sha256,policy:POLICY,validation,generator,...result,at:new Date().toISOString()};
+    const report={...head,validation,generator,...result,at:new Date().toISOString()};
     atomicJson(path.join(dir,id+'.json'),report);return report;
   }
-  const pairs=[];
-  const selectedBefore=process.env.POE_LEARNING_MODEL;
-  try{for(const ascendancy of POLICY.generator_ascendancies){
-    const request={schema:'poe-design-request/1',classes:[{ascendancy}],themes:[],avoid_themes:[],level:95,map_tier:16,assumptions:['Frozen neutral learning comparison; no personal profile or budget'],joint_search:false}; // stable generator for model evaluation, comparable with earlier accepted evaluations
-    const runs=[];
-    for(const v of [a,b]){
-      process.env.POE_LEARNING_MODEL=versionFile(v.id,root);notify(`Generator: ${ascendancy} / ${v.id}`);
-      const out=path.join(dir,`${id}-${ascendancy}-${v.id}`);
-      const skill=POLICY.generator_skills[ascendancy],gem=[...loadGems().values()].find(g=>g.name===skill&&!g.is_support);
-      if(!gem)throw new Error('Missing neutral fixture skill '+skill);
-      const report=generate({request,onlyGems:[gem.id],limit:POLICY.generator_limit,screen:POLICY.generator_screen,budgetCalcs:POLICY.generator_calculations,concurrency:1,out,lab:false,seed:'none',novelty:false});
-      atomicJson(path.join(out,'learning-input.json'),{model:v.id,policy:POLICY,request});
-      runs.push(report);
-    }
-    pairs.push(compareGeneratorReports(ascendancy,runs[0],runs[1]));
-  }}finally{if(selectedBefore===undefined)delete process.env.POE_LEARNING_MODEL;else process.env.POE_LEARNING_MODEL=selectedBefore;}
+  // Generator pairs: every (ascendancy, model) run in its own process with its own POE_LEARNING_MODEL, in parallel.
+  const runs=POLICY.generator_ascendancies.flatMap(ascendancy=>[a,b].map(v=>({ascendancy,v,...generatorRun(ascendancy,POLICY)})));
+  const generated=await jobs.mapLimit(runs,limits.hosts,r=>{
+    notify('Generator: '+r.ascendancy+' / '+r.v.id);
+    const out=path.join(dir,id+'-'+r.ascendancy+'-'+r.v.id);
+    fs.mkdirSync(out,{recursive:true});atomicJson(path.join(out,'learning-input.json'),{model:r.v.id,policy:POLICY,request:r.request});
+    return run({type:'generate',skill:r.skill,args:{...r.args,out}},{env:{POE_LEARNING_MODEL:versionFile(r.v.id,root)}});
+  });
+  const pairs=POLICY.generator_ascendancies.map((ascendancy,i)=>compareGeneratorReports(ascendancy,generated[2*i],generated[2*i+1]));
   const generator={pairs,policy:POLICY,quality:runQualitySuite()},decision=decideUpdate(validation,generator);
   if(runtimeFingerprint()!==runtime_sha256)throw new Error('Code or data changed during evaluation; active version retained');
-  const report={schema:1,baseline,candidate:id,model_sha256:b.model_sha256,code_sha256:b.provenance.code_sha256,runtime_sha256,policy:POLICY,validation,generator,...decision,at:new Date().toISOString()};
-  atomicJson(path.join(dir,`${id}.json`),report);return report;
+  const report={...head,validation,generator,...decision,at:new Date().toISOString()};
+  atomicJson(path.join(dir,id+'.json'),report);return report;
 }
-export function compareGeneratorReports(ascendancy,a,b){
+// UI trigger: evaluate a candidate only after enough new eligible families (training signatures) since the last
+// evaluated candidate (or the active model when nothing was evaluated). Manual 'learning evaluate' is unaffected.
+export function evaluationTrigger(id,{root=projectRoot,minNewFamilies=null}={}){
+  const env=Number(process.env[EVALUATION_TRIGGER.env]);
+  const min=minNewFamilies??(Number.isInteger(env)&&env>=0?env:EVALUATION_TRIGGER.min_new_families);
+  const s=learningStatus(root),candidate=readVersion(id,root);
+  const last=s.evaluations.find(e=>e.candidate!==id&&fs.existsSync(versionFile(e.candidate,root)));
+  const referenceId=last?.candidate??s.active?.id??null,reference=referenceId?readVersion(referenceId,root):null;
+  const known=new Set(reference?.training_signatures??[]),fresh=candidate.training_signatures.filter(x=>!known.has(x));
+  const evaluate=candidate.model_sha256!==reference?.model_sha256&&fresh.length>=min;
+  const basis=last?'последней оценки ('+referenceId+')':'активной модели';
+  return {evaluate,new_families:fresh.length,min_new_families:min,reference:referenceId,
+    reason:evaluate?'Новых семейств с '+basis+': '+fresh.length+' (порог '+min+'): кандидат проверяется':candidate.model_sha256===reference?.model_sha256?'Модель совпадает с '+basis+': проверка не нужна':'Новых семейств с '+basis+': '+fresh.length+' из '+min+'. Проверка кандидата отложена до накопления данных; активная модель сохранена'};
+}
+// Generator pair. Constraint checks (mana sustain >= 0, elemental resists >= 75) are symmetric: a check both best
+// prototypes fail is recorded (shared_failures) and is no regression, but the pair cannot be 'improved' then; a check
+// only the candidate fails is a regression. A metric unknown for the candidate only is a regression; unknown for both
+// leaves the pair unknown.
+export function compareGeneratorReports(ascendancy,a,b,policy=POLICY){
   const pa=a.prototypes.filter(p=>p.status==='passed'),pb=b.prototypes.filter(p=>p.status==='passed');
-  const validMetrics=p=>['boss_dps','weakest_max_hit','ehp','mana_sustain'].every(k=>Number.isFinite(p.metrics?.[k]))&&p.metrics.mana_sustain>=0&&['fire','cold','lightning'].every(k=>Number.isFinite(p.metrics.resists?.[k])&&p.metrics.resists[k]>=75);
+  const metricKeys=['boss_dps','weakest_max_hit','ehp'];
+  const constraintFailures=p=>[...(!Number.isFinite(p.metrics?.mana_sustain)||p.metrics.mana_sustain<0?['mana_sustain']:[]),...['fire','cold','lightning'].filter(k=>!Number.isFinite(p.metrics?.resists?.[k])||p.metrics.resists[k]<75).map(k=>k+'_resist')];
+  const validMetrics=p=>metricKeys.every(k=>Number.isFinite(p.metrics?.[k]))&&!constraintFailures(p).length;
+  const calculations={baseline:a.calculations,candidate:b.calculations};
   if(!pa.length&&pb.length&&!pb.every(validMetrics))return {ascendancy,status:'unknown',reasons:['Не подтверждены ресурсы или метрики нового прототипа'],baseline:{valid:0,metrics:null},candidate:{valid:0,metrics:null}};
   const best=ps=>[...ps].sort((x,y)=>(y.metrics.boss_dps??-1)-(x.metrics.boss_dps??-1))[0];
-  const x=best(pa),y=best(pb);let status='same',reasons=[];
-  if(x&&y&&!validMetrics(x)&&!validMetrics(y))return {ascendancy,status:'unknown',reasons:['Обе версии не проходят проверку ресурсов или метрик'],baseline:{valid:0,metrics:x.metrics},candidate:{valid:0,metrics:y.metrics},calculations:{baseline:a.calculations,candidate:b.calculations}};
+  const x=best(pa),y=best(pb);let status='same';const reasons=[];
   if(!x)status=pb.length?'improved':'unknown';
   else if(!y||pb.length<pa.length){status='regressed';reasons.push('Fewer valid generated builds');}
   else {
-    for(const key of ['boss_dps','weakest_max_hit','ehp'])if(!Number.isFinite(x.metrics[key])||!Number.isFinite(y.metrics[key])||y.metrics[key]<x.metrics[key]*POLICY.keep_ratio)reasons.push(`${key} regressed or unknown`);
-    if(!Number.isFinite(y.metrics.mana_sustain)||y.metrics.mana_sustain<0||['fire','cold','lightning'].some(k=>!Number.isFinite(y.metrics.resists?.[k])||y.metrics.resists[k]<75))reasons.push('Resource or resistance constraint not met');
-    if(reasons.length)status='regressed';else if(y.metrics.boss_dps>=x.metrics.boss_dps*POLICY.improvement_ratio)status='improved';
+    const unknownBoth=metricKeys.filter(k=>!Number.isFinite(x.metrics[k])&&!Number.isFinite(y.metrics[k]));
+    if(unknownBoth.length)return {ascendancy,status:'unknown',reasons:['Метрика неизвестна в обеих версиях: '+unknownBoth.join(', ')],baseline:{valid:pa.length,metrics:x.metrics},candidate:{valid:pb.length,metrics:y.metrics},calculations};
+    for(const key of metricKeys)if(!Number.isFinite(y.metrics[key])||Number.isFinite(x.metrics[key])&&y.metrics[key]<x.metrics[key]*policy.keep_ratio)reasons.push(`${key} regressed or unknown`);
+    const fx=constraintFailures(x),fy=constraintFailures(y),newly=fy.filter(k=>!fx.includes(k)),shared=fy.filter(k=>fx.includes(k));
+    if(newly.length)reasons.push('Resource or resistance constraint not met: '+newly.join(', '));
+    if(reasons.length)status='regressed';
+    else if(!shared.length&&y.metrics.boss_dps>=x.metrics.boss_dps*policy.improvement_ratio)status='improved';
+    if(shared.length)return {ascendancy,status,reasons,shared_failures:shared,baseline:{valid:pa.length,metrics:x.metrics},candidate:{valid:pb.length,metrics:y.metrics},calculations};
   }
-  return {ascendancy,status,reasons,baseline:{valid:pa.length,metrics:x?.metrics??null},candidate:{valid:pb.length,metrics:y?.metrics??null},calculations:{baseline:a.calculations,candidate:b.calculations}};
+  return {ascendancy,status,reasons,baseline:{valid:pa.length,metrics:x?.metrics??null},candidate:{valid:pb.length,metrics:y?.metrics??null},calculations};
 }
 export async function learningCommand(args){
-  const {positional,options}=flags(args,['expected','to'],['verify']);const [op,id]=positional;
+  const {positional,options}=flags(args,['expected','to','min-new-families'],['verify']);const [op,id]=positional;
   if(op==='status')return learningStatus();
   if(op==='baseline')return {id:ensureBaseline()};
   if(op==='candidate'||op==='contextual-candidate'){const v=snapshotModel(projectRoot,{contextual:op==='contextual-candidate'});return {id:v.id,kind:v.model.kind,builds:v.model.builds,components:v.model.rows,keys:Object.keys(v.model.keys).length};}
   if(op==='evaluate')return evaluateCandidate(id,{force:!!options.verify});
+  if(op==='trigger')return evaluationTrigger(id,{minNewFamilies:options['min-new-families']!=null?Number(options['min-new-families']):null});
   if(op==='accept')return activate(id,{expected:options.expected});
   if(op==='history')return {active:learningStatus().active?.id??null,entries:activationHistory()};
   if(op==='rollback'){if(options.to)return rollbackTo(options.to,{expected:options.expected});const s=learningStatus();return activate(s.active.previous,{expected:options.expected,rollback:true});}
-  throw new Error('Use learning status|history|baseline|candidate|contextual-candidate|evaluate <id>|accept <id> --expected id|rollback [--to id] --expected id');
+  throw new Error('Use learning status|history|baseline|candidate|contextual-candidate|evaluate <id>|trigger <id> [--min-new-families N]|accept <id> --expected id|rollback [--to id] --expected id');
 }
-export const learningHelp={'learning status|history|baseline|candidate|contextual-candidate|evaluate <id>|accept <id> --expected id|rollback [--to id] --expected id':'Frozen models (contextual-candidate is experimental removal evidence), validation and neutral generator comparison; activation gates, history and rollback (--to needs a recorded acceptance). Evaluation is a bounded PoB job.'};
+export const learningHelp={'learning status|history|baseline|candidate|contextual-candidate|evaluate <id>|trigger <id> [--min-new-families N]|accept <id> --expected id|rollback [--to id] --expected id':'Frozen models (contextual-candidate is experimental removal evidence), validation and neutral generator comparison (policy schema 4: stratified validation, paired per-kind test, symmetric constraints, delivery generator protocol; runs in parallel within the PoB host budget); trigger says whether enough new families arrived since the last evaluation (UI rule); activation gates, history and rollback (--to needs a recorded acceptance). Evaluation is a bounded PoB job.'};

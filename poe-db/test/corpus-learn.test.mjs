@@ -116,3 +116,26 @@ test('training rows and corpus ablation follow the quality filter; all=true disa
     assert.deepEqual(qualityAblationRows({ directory: ablation, cards }).map(x => x.build), ['good.xml']);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('corpus ablate-all with several builds in flight ablates the same files with the same stored rows', async () => {
+  const fs = (await import('node:fs')).default, os = (await import('node:os')).default, path = (await import('node:path')).default;
+  const { ablateCorpus } = await import('../scripts/corpus-learn.mjs');
+  const make = () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'poe-parallel-')), corpus = path.join(dir, 'corpus');
+    for (const d of [path.join(corpus, 'xml'), path.join(corpus, 'ablation')]) fs.mkdirSync(d, { recursive: true });
+    for (const f of ['a', 'b', 'c', 'd', 'e']) fs.writeFileSync(path.join(corpus, 'xml', `${f}.xml`), '<PathOfBuilding/>');
+    fs.writeFileSync(path.join(corpus, 'ablation', 'c.json'), '{}');
+    return { dir, corpus };
+  };
+  const result = file => ({ contract: { input_sha256: path.basename(file) }, rows: [{ kind: 'supports', label: path.basename(file), tier: 'core', deltas: { dps: 1 } }], summary: { core: [1] } });
+  const serial = make(), parallel = make();
+  try {
+    const s = ablateCorpus({ directory: serial.corpus, all: true, limit: 3, analyze: ({ file }) => { if (file.endsWith('b.xml')) throw new Error('boom'); return result(file); } });
+    let peak = 0, active = 0;
+    const p = await ablateCorpus({ directory: parallel.corpus, all: true, limit: 3, builds: 2, job: async ({ type, args }) => { assert.equal(type, 'ablation'); active++; peak = Math.max(peak, active); await new Promise(r => setTimeout(r, 5)); active--; if (args.file.endsWith('b.xml')) throw new Error('boom'); return result(args.file); } });
+    assert.equal(peak, 2);
+    assert.deepEqual(p.failed, [{ file: 'b.xml', error: 'boom' }]); assert.deepEqual(p.done.map(d => d.file), ['a.xml', 'd.xml']);
+    assert.deepEqual(s.done.map(d => d.file).slice(0, 2), ['a.xml', 'd.xml']);
+    for (const f of ['a', 'd']) assert.equal(fs.readFileSync(path.join(parallel.corpus, 'ablation', `${f}.json`), 'utf8'), fs.readFileSync(path.join(serial.corpus, 'ablation', `${f}.json`), 'utf8'));
+  } finally { for (const x of [serial, parallel]) fs.rmSync(x.dir, { recursive: true, force: true }); }
+});

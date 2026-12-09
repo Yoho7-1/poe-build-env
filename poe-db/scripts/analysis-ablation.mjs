@@ -18,7 +18,7 @@ import { runPob, newPob } from './pob.mjs';
 import { runBatch, batchRunner, runVariants, variantRunner, defaultConcurrency } from './analysis-engine.mjs';
 import { evaluateCandidates, AnalysisCache, effectiveDps } from './analysis-core.mjs';
 import { readBuild, pobGems } from './analysis-candidates.mjs';
-import { loadTree } from './tree-graph.mjs';
+import { loadTree, connectedSet } from './tree-graph.mjs';
 
 export const ablationKinds = ['supports', 'skills', 'items', 'tree', 'config'];
 // Keys that describe the encounter, not a build assumption; they are set by scenarios and encounter analysis.
@@ -186,6 +186,30 @@ export function attachDependents(row, depRow, thresholds = defaultThresholds) {
   return out;
 }
 
+// Tree nodes that other allocated nodes depend on, decided from the pinned tree graph before any engine run:
+// removing the node disconnects another allocated node from the class (or ascendancy) start. Only these get a
+// "with dependents" variant. The prediction is checked against PoB's own node.depends after the run (rows report
+// dependents); a node PoB reports as a bridge that the graph missed gets its variant in a follow-up run, so the
+// result never depends on the prediction. A node without dependents is the same as before: PoB skipped its
+// deps variant (no_dependents) and only the plain removal was used.
+export function predictDependents(tree, build, nodeIds) {
+  const out = new Set();
+  if (!tree || !build?.allocated) return out;
+  const allocated = new Set([...build.allocated].map(Number).filter(id => tree.nodes.has(id)));
+  const cls = tree.classes.find(c => c.name === build.class) ?? null;
+  const ascStart = build.ascendancy ? tree.ascStarts.get(build.ascendancy) ?? null : null;
+  if (!cls) { for (const id of nodeIds) out.add(id); return out; } // unknown class: run every deps variant (as before)
+  const reach = set => { const r = connectedSet(tree, cls.start, set); if (ascStart != null) for (const id of connectedSet(tree, ascStart, set)) r.add(id); return r; };
+  const full = reach(allocated);
+  for (const id of nodeIds) {
+    if (!allocated.has(id)) continue;
+    const without = new Set(allocated); without.delete(id);
+    const r = reach(without);
+    for (const other of full) if (other !== id && allocated.has(other) && !r.has(other)) { out.add(id); break; }
+  }
+  return out;
+}
+
 // ---------- engine-backed ----------
 export function analyzeAblation({ file, scenario = 'sustained', kinds = ablationKinds, base = {}, limit = null, thresholds = defaultThresholds, concurrency = defaultConcurrency, plan = false, only = null } = {}) {
   const started = Date.now();
@@ -211,8 +235,11 @@ export function analyzeAblation({ file, scenario = 'sustained', kinds = ablation
   const cache = new AnalysisCache();
   // Tree nodes: PoB comparison variants (alone and with node.depends) in a few processes; other kinds: one run each.
   const treeComps = components.filter(c => c.kind === 'tree'), otherComps = components.filter(c => c.kind !== 'tree');
+  // "deps" variants only for nodes the tree graph says others depend on (see predictDependents).
+  const predicted = predictDependents(tree, build, treeComps.map(c => c.target.node));
+  const depsVariant = node => ({ id: `deps:${node}`, remove_nodes: [{ node, with_dependents: true }] });
   const vr = treeComps.length ? runVariants({ file, scenario, base, concurrency, variants: treeComps.flatMap(c => [
-    { id: `rm:${c.target.node}`, remove_nodes: [{ node: c.target.node }] }, { id: `deps:${c.target.node}`, remove_nodes: [{ node: c.target.node, with_dependents: true }] }]) }) : null;
+    { id: `rm:${c.target.node}`, remove_nodes: [{ node: c.target.node }] }, ...(predicted.has(c.target.node) ? [depsVariant(c.target.node)] : [])]) }) : null;
   const batch = otherComps.length ? runBatch({ file, scenario, changesList: otherComps.map(c => c.changes), concurrency, full: true }) : { runs: 0, elapsed_ms: 0, concurrency, results: new Map() };
   const evaluatedOther = evaluateCandidates({ baseline, candidates: otherComps.map(c => ({ id: c.id, label: c.label, changes: c.changes, meta: { kind: c.kind, target: c.target } })),
     runner: batchRunner(batch), metricsWanted, cache, kind: 'ablation-v2', extract: extractSideEffects });
@@ -237,8 +264,12 @@ export function analyzeAblation({ file, scenario = 'sustained', kinds = ablation
   });
   // Nodes that others depend on: the same node removed with node.depends (PoB tooltip "and dependents").
   const bridges = rows.filter(r => r.kind === 'tree' && !r.error && r.dependents > 0);
+  // PoB's node.depends is authoritative: bridges the graph did not predict get their variant now.
+  const missed = bridges.filter(r => !predicted.has(r.target.node));
+  const extra = missed.length ? runVariants({ file, scenario, base, concurrency, variants: missed.map(r => depsVariant(r.target.node)) }) : null;
+  const depsRunner = extra ? changes => (extra.results.has(changes.variant) ? variantRunner(extra) : variantRunner(vr))(changes) : vr ? variantRunner(vr) : null;
   if (bridges.length) {
-    const ev = evaluateCandidates({ baseline, candidates: bridges.map(r => ({ id: r.id, label: r.label, changes: { variant: `deps:${r.target.node}`, base } })), runner: variantRunner(vr),
+    const ev = evaluateCandidates({ baseline, candidates: bridges.map(r => ({ id: r.id, label: r.label, changes: { variant: `deps:${r.target.node}`, base } })), runner: depsRunner,
       metricsWanted, cache, kind: 'ablation-dependents-v2', extract: extractSideEffects });
     const depRows = new Map(ev.rows.map(x => [x.id, x]));
     rows = rows.map(r => depRows.has(r.id) ? attachDependents(r, depRows.get(r.id), thresholds) : r);
@@ -256,7 +287,8 @@ export function analyzeAblation({ file, scenario = 'sustained', kinds = ablation
       'Tree tiers are the node alone (PoB removeNodes); with_dependents is the cost of losing its whole branch.',
       'Single removals are not additive; confirm a package change with one combined pob run.'
     ],
-    engine: { runs: batch.runs, elapsed_ms: batch.elapsed_ms, concurrency: batch.concurrency, cache: evaluated.cache, tree_variants: vr ? { runs: vr.runs, elapsed_ms: vr.elapsed_ms, variants: vr.variants } : null }, timing: { total_ms: Date.now() - started } };
+    engine: { runs: batch.runs, elapsed_ms: batch.elapsed_ms, concurrency: batch.concurrency, cache: evaluated.cache, tree_variants: vr ? { runs: vr.runs + (extra?.runs ?? 0), elapsed_ms: vr.elapsed_ms + (extra?.elapsed_ms ?? 0), variants: vr.variants + (extra?.variants ?? 0),
+      dependents_predicted: predicted.size, bridges: bridges.length, dependents_missed_by_graph: missed.length } : null }, timing: { total_ms: Date.now() - started } };
 }
 
 // ---------- report ----------

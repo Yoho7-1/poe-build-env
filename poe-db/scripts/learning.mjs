@@ -335,6 +335,7 @@ export function compareGeneratorReports(ascendancy,a,b,policy=POLICY){
   return {ascendancy,status,reasons,baseline:{valid:pa.length,metrics:x?.metrics??null},candidate:{valid:pb.length,metrics:y?.metrics??null},calculations};
 }
 export async function learningCommand(args){
+  if(args[0]==='effect')return (await import('./learning-effect.mjs')).learningEffectCommand(args.slice(1));
   const {positional,options}=flags(args,['expected','to','min-new-families'],['verify']);const [op,id]=positional;
   if(op==='status')return learningStatus();
   if(op==='baseline')return {id:ensureBaseline()};
@@ -344,6 +345,7 @@ export async function learningCommand(args){
   if(op==='accept')return activate(id,{expected:options.expected});
   if(op==='history')return {active:learningStatus().active?.id??null,entries:activationHistory()};
   if(op==='rollback'){if(options.to)return rollbackTo(options.to,{expected:options.expected});const s=learningStatus();return activate(s.active.previous,{expected:options.expected,rollback:true});}
-  throw new Error('Use learning status|history|baseline|candidate|contextual-candidate|evaluate <id>|trigger <id> [--min-new-families N]|accept <id> --expected id|rollback [--to id] --expected id');
+  throw new Error('Use learning status|history|baseline|candidate|contextual-candidate|evaluate <id>|trigger <id> [--min-new-families N]|accept <id> --expected id|rollback [--to id] --expected id|effect plan|run|summary');
 }
-export const learningHelp={'learning status|history|baseline|candidate|contextual-candidate|evaluate <id>|trigger <id> [--min-new-families N]|accept <id> --expected id|rollback [--to id] --expected id':'Frozen models (contextual-candidate is experimental removal evidence), validation and neutral generator comparison (policy schema 4: stratified validation, paired per-kind test, symmetric constraints, delivery generator protocol; runs in parallel within the PoB host budget); trigger says whether enough new families arrived since the last evaluation (UI rule); activation gates, history and rollback (--to needs a recorded acceptance). Evaluation is a bounded PoB job.'};
+export const learningHelp={'learning status|history|baseline|candidate|contextual-candidate|evaluate <id>|trigger <id> [--min-new-families N]|accept <id> --expected id|rollback [--to id] --expected id':'Frozen models (contextual-candidate is experimental removal evidence), validation and neutral generator comparison (policy schema 4: stratified validation, paired per-kind test, symmetric constraints, delivery generator protocol; runs in parallel within the PoB host budget); trigger says whether enough new families arrived since the last evaluation (UI rule); activation gates, history and rollback (--to needs a recorded acceptance). Evaluation is a bounded PoB job.',
+  'learning effect plan|run --out <new dir>|summary <dir> [--only ids] [--heldout N] [--calcs G,R,RB] [--baseline order-off|model-none]':'7a: generator with the active model vs without its probe ordering (or without any model) on the scoreboard delivery path, equal PoB budget per side, scoreboard tasks plus held-out families, tiers and inconclusive. run is long (2 workflows per task): frozen code and user consent only'};

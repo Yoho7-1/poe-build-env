@@ -22,9 +22,12 @@ export function selectedModel({ file = process.env.POE_LEARNING_MODEL, root = pr
   if (record.id !== id) throw new Error('Active model identity mismatch');
   return record;
 }
+// POE_LEARNING_ORDER=off keeps the selected model (corpus norms still use its cards) but leaves the generator's probe
+// order as without a model: the baseline side of the 7a comparison (learning-effect.mjs) isolates the ordering use.
+export const modelOrderEnabled = () => process.env.POE_LEARNING_ORDER !== 'off';
 // Model orders probes only. One in five slots explores the original pool in stable hash order.
 export function orderByModel(pool, describe, { limit = pool.length, version = selectedModel() } = {}) {
-  if (!version) return pool.slice(0, limit);
+  if (!version || !modelOrderEnabled()) return pool.slice(0, limit);
   const weight = { core:4, major:3, minor:2, negligible:0, removal_improves:-1 };
   const rows = pool.map((value,index) => ({value,index,pred:predictTier(version.model,describe(value)), key:createHash('sha256').update(JSON.stringify(describe(value))).digest('hex')}));
   const score=p=>p.expected_weight??weight[p.tier]??0;
@@ -36,4 +39,4 @@ export function orderByModel(pool, describe, { limit = pool.length, version = se
   }
   return out;
 }
-export function modelProvenance() { const v=selectedModel();return v?{id:v.id,kind:v.model.kind,trained_task:'removal',ranking_use:'salience proxy, not predicted addition or replacement gain',dataset_sha256:v.dataset_sha256,exploration_fraction:0.2}:null; }
+export function modelProvenance() { const v=selectedModel();return v?{id:v.id,kind:v.model.kind,trained_task:'removal',ranking_use:'salience proxy, not predicted addition or replacement gain',dataset_sha256:v.dataset_sha256,exploration_fraction:0.2,...(modelOrderEnabled()?{}:{ordering:'off (POE_LEARNING_ORDER=off): pool order without the model'})}:null; }

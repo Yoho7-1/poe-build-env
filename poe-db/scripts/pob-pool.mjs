@@ -3,7 +3,8 @@
 // request at a time (~0.1-1 s), returning to PoB's start-up state between requests (AGENT_RESET in pob-worker.lua).
 // runPob stays synchronous: the client talks to a host through files in the host directory and waits with
 // Atomics.wait. Hosts live in the pinned PoB source directory as `.agent-host-<contract>-<id>` (relative paths keep
-// Lua file access ASCII), are keyed by the calculation contract, and exit after POB_HOST_IDLE_S seconds without work.
+// Lua file access ASCII), are keyed by the files they execute (hostKey in pob.mjs; the runPersistent `contract`
+// argument), not by the cache contract, and exit after POB_HOST_IDLE_S seconds without work.
 // Any host-level failure (cannot start, crash, hang, protocol error) kills that host, prints a warning and the
 // calculation falls back to the single-shot path (one PoB process per calculation). PoB/Lua errors of a request are
 // ordinary calculation errors, as in the single-shot path.

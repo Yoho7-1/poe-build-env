@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { runBatch, defaultConcurrency } from './analysis-engine.mjs';
+import { runPob, isCalculationCached } from './pob.mjs';
 import { canonicalJson, effectiveDps, metrics as coreMetrics,resourceModel } from './analysis-core.mjs';
 import { buildEncounter, cleanSpec, mergeChanges, parseEnemy, isBossOnly } from './encounter.mjs';
 import { loadEnemyDb, bandOfTier, enemyLife } from './enemy-db.mjs';
@@ -157,24 +158,48 @@ function summarize(encounter, result, clean) {
 }
 
 // ---------- Engine plumbing ----------
-function runAll({ file, scenario, jobs, base, concurrency }) {
-  const changesList = jobs.map(j => mergeChanges(base, j.changes));
+// inProcess: true runs every calculation here through runPob (persistent PoB hosts, no Node child process); false
+// uses runBatch (child Node process with worker threads, parallel lanes); 'auto' (default) runs here when at most
+// IN_PROCESS_MAX_MISSES calculations are not cached, otherwise in the batch. Both paths call the same runPob with
+// the same changes (JSON round trip as in the batch) and give identical rows; only wall time differs.
+export const IN_PROCESS_MAX_MISSES = 4; // measured 09.12: batch start ~1.8 s vs ~0.2-0.45 s per cold calculation here
+function runAll({ file, scenario, jobs, base, concurrency, inProcess = 'auto' }) {
+  const changesList = jobs.map(j => JSON.parse(JSON.stringify(mergeChanges(base, j.changes))));
+  const started = Date.now();
+  let here = inProcess === true;
+  if (inProcess === 'auto') {
+    const input = fs.readFileSync(path.resolve(file));
+    const unique = [...new Map(changesList.map(c => [canonicalJson(c), c])).values()];
+    here = unique.filter(changes => !isCalculationCached({ input, scenario, changes })).length <= IN_PROCESS_MAX_MISSES;
+  }
+  if (here) {
+    const input = fs.readFileSync(path.resolve(file)), done = new Map();
+    const results = changesList.map(changes => {
+      const key = canonicalJson(changes);
+      if (!done.has(key)) {
+        try { done.set(key, JSON.parse(JSON.stringify(runPob({ input, scenario, changes, full: true, timeout: 240000 })))); }
+        catch (error) { throw new Error(`Encounter calculation failed: ${error.message}`); }
+      }
+      return done.get(key);
+    });
+    return { results, runs: done.size, elapsed_ms: Date.now() - started, path: 'in_process' };
+  }
   const batch = runBatch({ file, scenario, changesList, concurrency, full: true });
   const get = changes => { const r = batch.results.get(canonicalJson(changes)); if (!r || r.error) throw new Error(`Encounter calculation failed: ${r?.error ?? 'missing'}`); return r; };
-  return { results: changesList.map(get), runs: batch.runs, elapsed_ms: batch.elapsed_ms };
+  return { results: changesList.map(get), runs: batch.runs, elapsed_ms: batch.elapsed_ms, path: 'batch' };
 }
 function contextOf(spec) { return { db: loadEnemyDb(), bosses: loadBossScenarios(), spec }; }
 const header = (file, scenario, extra = {}) => ({ game: 'poe1', patch: '3.30', build_file: path.basename(file), scenario, ...extra });
 
-export function analyzeEncounter({ file, scenario = 'sustained', spec, base = {}, concurrency = defaultConcurrency }) {
+export function analyzeEncounter({ file, scenario = 'sustained', spec, base = {}, concurrency = defaultConcurrency, inProcess = 'auto' }) {
   const { db, bosses } = contextOf(spec);
   const encounter = buildEncounter(db, bosses, spec);
   const hasMods = (spec.mods ?? []).length || spec.map_mod_effect || spec.delirium;
   const clean = hasMods ? buildEncounter(db, bosses, cleanSpec(spec)) : null;
   const jobs = [encounter, ...(clean ? [clean] : [])];
-  const run = runAll({ file, scenario, jobs, base, concurrency });
+  const run = runAll({ file, scenario, jobs, base, concurrency, inProcess });
   return { ...header(file, scenario, { analysis: 'encounter' }), ...summarize(encounter, run.results[0], clean ? run.results[1] : null),
-    changes: encounter.changes, thresholds, timing: { engine_runs: run.runs, batch_elapsed_ms: run.elapsed_ms }, disclaimer };
+    changes: encounter.changes, thresholds, timing: { engine_runs: run.runs, batch_elapsed_ms: run.elapsed_ms, path: run.path }, disclaimer };
 }
 
 export function sweepVerdict(row) {
@@ -202,7 +227,7 @@ export function sweepVerdict(row) {
   return { verdict: 'ok', reasons: [] };
 }
 
-export function analyzeMapModSweep({ file, scenario = 'sustained', tier = 16, enemy = 'rare', base = {}, concurrency = defaultConcurrency, include = 'combat' }) {
+export function analyzeMapModSweep({ file, scenario = 'sustained', tier = 16, enemy = 'rare', base = {}, concurrency = defaultConcurrency, include = 'combat', inProcess = 'auto' }) {
   const db = loadEnemyDb(), bosses = loadBossScenarios();
   const band = bandOfTier(tier);
   const mods = Object.values(db.map_mods).filter(m => m.tiers[band] && (include === 'all' || m.tiers[band].engine.method !== 'no_combat_effect'));
@@ -213,7 +238,7 @@ export function analyzeMapModSweep({ file, scenario = 'sustained', tier = 16, en
   const specFor = m => (isBossOnly(m.tiers[band]) && !isBossEnemy ? bossSpec : spec);
   const clean = buildEncounter(db, bosses, spec), bossClean = buildEncounter(db, bosses, bossSpec);
   const encounters = mods.map(m => ({ boss: specFor(m) === bossSpec, e: buildEncounter(db, bosses, { ...specFor(m), mods: [m.id] }) }));
-  const run = runAll({ file, scenario, jobs: [clean, bossClean, ...encounters.map(x => x.e)], base, concurrency });
+  const run = runAll({ file, scenario, jobs: [clean, bossClean, ...encounters.map(x => x.e)], base, concurrency, inProcess });
   const rows = encounters.map(({ e, boss }, i) => {
     const row = summarize(e, run.results[i + 2], run.results[boss ? 1 : 0]);
     return { id: e.modifiers[0].id, name: e.modifiers[0].name, text: e.modifiers[0].text, method: e.modifiers[0].method, compared_against: boss ? 'map_boss' : enemy, ...sweepVerdict(row),
@@ -225,7 +250,7 @@ export function analyzeMapModSweep({ file, scenario = 'sustained', tier = 16, en
   return { ...header(file, scenario, { analysis: 'map_mod_sweep', tier, band, enemy }),
     clean: { label: cleanRow.label, damage: cleanRow.damage, defence: cleanRow.defence },
     counts: Object.fromEntries(Object.keys(order).map(k => [k, rows.filter(r => r.verdict === k).length])),
-    mods: rows, thresholds, timing: { engine_runs: run.runs, batch_elapsed_ms: run.elapsed_ms },
+    mods: rows, thresholds, timing: { engine_runs: run.runs, batch_elapsed_ms: run.elapsed_ms, path: run.path },
     note: 'Each map mod alone against the clean enemy of the same tier. Combinations are not additive; check the actual map with analyze encounter.', disclaimer };
 }
 

@@ -350,3 +350,11 @@ test('link import: cached-source contract, compressed PoB decoding, provenance a
     assert.equal(saved.trim(),xml.trim());
   }finally{await new Promise(r=>server.close(r));fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('UI decision dictionaries label a deferred evaluation', () => {
+  const app = fs.readFileSync(fileURLToPath(new URL('../ui/app.js', import.meta.url)), 'utf8');
+  for (const fn of ['function evaluationPanel', 'function evaluationsList']) {
+    const body = app.slice(app.indexOf(fn), app.indexOf('\nfunction ', app.indexOf(fn) + 1));
+    assert.match(body, /deferred:'Отложено до новых данных'/, fn);
+  }
+});

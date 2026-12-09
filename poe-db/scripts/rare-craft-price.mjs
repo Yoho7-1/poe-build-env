@@ -5,7 +5,9 @@
 //     simulated inside the route) taken at its upper bound (p90 of bootstrap spend per success)
 //   + socket count/links/colours and armour/weapon quality (socket-craft-price.mjs; exact colours in the upper
 //     bound only, or not at all with request.craft_pricing.colours:'any', recorded as variant_difference).
-// Non-base implicits, anoint, enchant, jewellery quality and anything the finish model cannot price are listed in
+//   + eldritch implicits (Ember/Ichor tier 1-4): p90 spend of applying that currency until the exact implicit, per side,
+//     summed (eldritchImplicitPrice); tier 5-6 implicits need Orb of Conflict and stay implicit_outside_route.
+// Anoint, enchant, jewellery quality and anything the finish model cannot price are listed in
 // excluded_operations and make the figure a lower bound for that item (never a pass).
 // Results are cost_class `craft_estimated` (or unknown with a reason): never a quote, never `within_budget`,
 // never certified. Kit verdicts are `estimated_within_budget` / `estimated_over_budget` / `unknown`, separate
@@ -36,7 +38,7 @@ export function craftPricingOptions(request){
  if(mode!==null&&!MODES.includes(mode))throw Error('request.acquisition_mode must be craft, buy or null');
  const raw=request?.craft_pricing??null;
  if(raw!==null&&(typeof raw!=='object'||Array.isArray(raw)))throw Error('request.craft_pricing must be an object or null');
- for(const key of Object.keys(raw??{}))if(!['k','base_cost','routes','episodes','seed','max_steps','colours'].includes(key))throw Error('Unknown request.craft_pricing field '+key);
+ for(const key of Object.keys(raw??{}))if(!['k','base_cost','routes','episodes','seed','max_steps','colours','escalate'].includes(key))throw Error('Unknown request.craft_pricing field '+key);
  const colours=raw?.colours??'exact';
  if(!COLOUR_POLICIES.includes(colours))throw Error('request.craft_pricing.colours must be '+COLOUR_POLICIES.join('|'));
  let k={...DEFAULT_K};
@@ -53,17 +55,19 @@ export function craftPricingOptions(request){
  const routes=raw?.routes??'basic';
  if(!Object.hasOwn(ROUTE_SETS,routes))throw Error('request.craft_pricing.routes must be '+Object.keys(ROUTE_SETS).join('|'));
  const int=(v,d,lo,hi,name)=>{if(v==null)return d;if(!Number.isInteger(v)||v<lo||v>hi)throw Error(`request.craft_pricing.${name} must be an integer ${lo}..${hi}`);return v;};
- return {mode,k,base_cost,routes,colours,episodes:int(raw?.episodes,40,1,2000,'episodes'),seed:int(raw?.seed,1,0,0xffffffff,'seed'),max_steps:int(raw?.max_steps,50,1,500,'max_steps')};
+ // escalate: re-run a low_sample rare once at the craft-lab step limit (episodes = 20000 / max_steps). Opt-in: ~10x time.
+ if(raw?.escalate!=null&&typeof raw.escalate!=='boolean')throw Error('request.craft_pricing.escalate must be boolean');
+ return {mode,k,base_cost,routes,colours,escalate:raw?.escalate===true,episodes:int(raw?.episodes,40,1,2000,'episodes'),seed:int(raw?.seed,1,0,0xffffffff,'seed'),max_steps:int(raw?.max_steps,50,1,500,'max_steps')};
 }
 // The one place request options become a per-rare price function (finalize, generator rare replacement, item acquire).
 // Memoised per acquisition content + options + price snapshot (the generator prices the same neighbour for several
 // prototypes; one simulation is tens of seconds).
 const memo=new Map();
 export function craftPriceFor(o,prices,price=rareCraftPrice){
- const opts={prices,routes:o.routes,episodes:o.episodes,seed:o.seed,max_steps:o.max_steps,base_cost:o.base_cost,colours:o.colours??'exact'};
+ const opts={prices,routes:o.routes,episodes:o.episodes,seed:o.seed,max_steps:o.max_steps,base_cost:o.base_cost,colours:o.colours??'exact',escalate:o.escalate===true};
  if(price!==rareCraftPrice)return acquisition=>price(acquisition,opts);
  return acquisition=>{
-  const key=JSON.stringify([acquisition?.slot,acquisition?.operations,acquisition?.craftsim_scenario,opts.routes,opts.episodes,opts.seed,opts.max_steps,opts.base_cost,opts.colours,prices?.key??'none']);
+  const key=JSON.stringify([acquisition?.slot,acquisition?.operations,acquisition?.craftsim_scenario,opts.routes,opts.episodes,opts.seed,opts.max_steps,opts.base_cost,opts.colours,opts.escalate,prices?.key??'none']);
   if(!memo.has(key)){if(memo.size>256)memo.clear();memo.set(key,price(acquisition,opts));}
   return memo.get(key);
  };
@@ -152,6 +156,35 @@ function excludedOperations(acquisition,finish=null){
  }
  return out;
 }
+// Eldritch implicits as their own route: each side is rerolled alone by its currency (rule eldritch.implicits), so the
+// cost is the spend of repeating the Ember (exarch) or Ichor (eater) of the implicit's tier on the base until that exact
+// implicit appears. Implicit id suffix = currency tier (Lesser..Exceptional = 1..4); 5-6 only through Orb of Conflict.
+// Sides are independent of the explicit craft and of each other: totals are sums (p90s summed: conservative bound).
+export const ELDRITCH_CURRENCY_TIERS=Object.freeze(['Lesser','Greater','Grand','Exceptional']);
+export function eldritchImplicitPrice(acquisition,{prices=null,episodes=40,seed=1,max_steps=50,estimate=craftEstimate}={}){
+ const ops=(acquisition?.operations??[]).filter(o=>o.op==='implicit'&&o.source!=='base');
+ const sides=[],reasons=[];
+ for(const o of ops){
+  const side=o.source==='eldritch_exarch'?'exarch':o.source==='eldritch_eater'?'eater':null;
+  const tier=Number(String(o.mod).match(/EldritchImplicit([0-9])$/)?.[1]);
+  if(!side){reasons.push('implicit_source_not_eldritch:'+o.source+':'+o.mod);continue;}
+  if(!(tier>=1&&tier<=4)){reasons.push('eldritch_tier_needs_conflict:'+o.mod);continue;}
+  const currency=ELDRITCH_CURRENCY_TIERS[tier-1]+' Eldritch '+(side==='exarch'?'Ember':'Ichor');
+  let est;try{est=estimate(acquisition,{episodes,seed,max_steps,prices,policy:[{action:currency}],target:{implicits:[o.mod]},keep_episodes:true});}
+  catch(e){reasons.push('eldritch_route_error:'+o.mod+': '+String(e.message).slice(0,100));continue;}
+  const chaos=est?.cost?.chaos,wins=est?.simulation?.outcomes?.success??0;
+  if(est?.status!=='estimated'){reasons.push('eldritch_no_success:'+o.mod);continue;}
+  if(!Number.isFinite(chaos?.chaos)){reasons.push((chaos?.reason??'currency_price_unknown')+':'+currency);continue;}
+  if(wins<MIN_SUCCESSES){reasons.push('eldritch_low_sample:'+o.mod);continue;}
+  const unit={'Chaos Orb':1,...Object.fromEntries((chaos.basis??[]).map(b=>[b.currency,b.chaos_each]))};
+  sides.push({side,mod:o.mod,tier,currency,successes:wins,episodes,spend:spendPerSuccess(est.simulation.episode_spend,unit,{seed}),price_dates:chaos.dates??[]});
+ }
+ const head={method:'per side: renewal/bootstrap spend of repeating the Ember/Ichor of the implicit tier until the exact implicit (craft-lab-v2 rule eldritch.implicits); sides summed',model:'craft-lab-v2',game_validated:false};
+ if(!ops.length)return null;
+ if(reasons.length)return {...head,status:'unknown',reason:reasons[0].replace(/:.*/,''),reasons,sides};
+ const sum=k=>round2(sides.reduce((a,x)=>a+x.spend[k],0));
+ return {...head,status:'estimated',sides,total:{low:sum('p10'),mean:sum('renewal_mean'),high:sum('p90')},price_dates:[...new Set(sides.flatMap(x=>x.price_dates))].sort()};
+}
 function routeRow(r){
  const est=r.estimate??{},sim=est.simulation??{},chaos=est.cost?.chaos??null;
  return {policy:r.policy,family:r.family??null,status:r.status,successes:sim.outcomes?.success??null,episodes:est.episodes??null,success_rate:r.success_rate,low_sample:r.low_sample,
@@ -159,16 +192,26 @@ function routeRow(r){
 }
 // rareCraftPrice(acquisition,{prices,routes,episodes,seed,max_steps,base_cost,compare})
 // prices: adapter (craft-estimate priceAdapter() or adapterFromContext()); null keeps Chaos unknown.
-export function rareCraftPrice(acquisition,{prices=null,routes='basic',episodes=40,seed=1,max_steps=50,base_cost='snapshot',colours='exact',compare=compareCraftPolicies}={}){
+export function rareCraftPrice(acquisition,{prices=null,routes='basic',episodes=40,seed=1,max_steps=50,base_cost='snapshot',colours='exact',compare=compareCraftPolicies,escalate=false}={}){
+ // Escalation (opt-in): a low_sample result (some route succeeded, none 5 times) is re-run once at the craft-lab step
+ // limit. Measured on wave-2 rares 09.12.2026: 8 of 13 low_sample rows became complete at 400x50.
+ const limit=Math.floor(20000/max_steps);
+ if(escalate&&episodes<limit){
+  const first=rareCraftPrice(acquisition,{prices,routes,episodes,seed,max_steps,base_cost,colours,compare});
+  if(first.reason!=='low_sample')return first;
+  const again=rareCraftPrice(acquisition,{prices,routes,episodes:limit,seed,max_steps,base_cost,colours,compare});
+  return {...again,escalation:{from_episodes:episodes,to_episodes:limit,first_reason:first.reason}};
+ }
  const head={schema:SCHEMA,slot:acquisition?.slot??null,base:acquisition?.base??null,model:'craft-lab-v2',game_validated:false,options:{routes,episodes,seed,max_steps,base_cost,colours},never:NEVER};
  const out=(status,reason,extra={})=>({...head,status,cost_class:status==='estimated'?'craft_estimated':'unknown',reason,...extra});
  if(acquisition?.schema!=='poe-rare-acquisition/1')return out('not_estimable','no_rare_acquisition');
  if(acquisition.structural?.status==='fail')return out('not_estimable','item_structurally_impossible',{reasons:acquisition.structural.failures??[]});
  if(!acquisition.complete)return out('not_estimable',[...new Set((acquisition.reasons??[]).map(classify))].join(',')||'acquisition_incomplete',{reasons:acquisition.reasons??[]});
- const eldritch=(acquisition.operations??[]).filter(o=>o.op==='implicit'&&o.source!=='base');
- if(eldritch.length)return out('not_estimable','implicit_outside_route',{reasons:eldritch.map(o=>'implicit:'+o.source+':'+o.mod)});
  if(!acquisition.craftsim_scenario?.target?.all?.length)return out('not_estimable','no_tiered_natural_target');
  if(!Object.hasOwn(ROUTE_SETS,routes))throw Error('routes must be '+Object.keys(ROUTE_SETS).join('|'));
+ // Eldritch implicits first (cheap): any side outside the Ember/Ichor route keeps the rare implicit_outside_route.
+ const eldritch=eldritchImplicitPrice(acquisition,{prices,episodes,seed,max_steps});
+ if(eldritch&&eldritch.status!=='estimated')return out('not_estimable','implicit_outside_route',{reasons:eldritch.reasons,eldritch_component:eldritch});
  const finish=finishPrice(acquisition,{prices,seed,colours});
  const excluded=excludedOperations(acquisition,finish),base=basePrice(acquisition,{prices,base_cost});
  const cmp=compare(acquisition,{episodes,seed,max_steps,prices,keep_episodes:true,...ROUTE_SETS[routes]});
@@ -180,8 +223,8 @@ export function rareCraftPrice(acquisition,{prices=null,routes='basic',episodes=
   const spend=spendPerSuccess(est.simulation.episode_spend,unit,{seed});
   if(spend)candidates.push({policy:r.policy,family:r.family??null,spend,price_dates:chaos.dates??[]});
  }
- const common={base_component:base,finish_component:finish,excluded_operations:excluded,routes:rows,omitted_routes:cmp.omitted??[],
-  coverage:{bench:'simulated inside the route',implicits:'base implicits only',sockets_quality:finish?(finish.complete?'modelled (socket-craft-price; colours in the upper bound only)':'partly modelled: '+(finish.missing??[]).join(',')):'none required',
+ const common={base_component:base,finish_component:finish,...(eldritch?{eldritch_component:eldritch}:{}),excluded_operations:excluded,routes:rows,omitted_routes:cmp.omitted??[],
+  coverage:{bench:'simulated inside the route',implicits:eldritch?'base implicits + eldritch implicits (Ember/Ichor route, p90 per side summed)':'base implicits only',sockets_quality:finish?(finish.complete?'modelled (socket-craft-price; colours in the upper bound only)':'partly modelled: '+(finish.missing??[]).join(',')):'none required',
    sockets_quality_anoint_enchant:excluded.length?'excluded (lower bound): '+excluded.map(e=>e.op).join(','):'none excluded'}};
  if(!candidates.length){
   const reasons=new Set();
@@ -192,19 +235,21 @@ export function rareCraftPrice(acquisition,{prices=null,routes='basic',episodes=
   }
   // Primary blocker: prices when some route has enough successes, else the sample.
   const enough=rows.find(r=>r.status==='estimated'&&r.successes>=MIN_SUCCESSES&&r.chaos_reason);
-  const reason=enough?enough.chaos_reason:rows.some(r=>r.status==='estimated')?'low_sample':rows.length?'no_success_in_episodes':'no_route';
+  // A route that could not run (error, unresolved base) is not a zero-success simulation.
+  const reason=enough?enough.chaos_reason:rows.some(r=>r.status==='estimated')?'low_sample':rows.some(r=>r.status==='unknown')?'no_success_in_episodes':rows.length?'route_not_estimable':'no_route';
   return out('unknown',reason,{reasons:[...reasons],...common});
  }
  candidates.sort((a,b)=>a.spend.p90-b.spend.p90||(a.policy<b.policy?-1:1));
  const best=candidates[0],baseChaos=base.status==='estimated'?base.chaos:0;
  const missing=[...(base.status==='unknown'?['base']:[]),...excluded.map(e=>e.op)];
  // Finish (sockets/links/colours/quality): known components are added; colours enter the upper side only.
- const fin=finish?.total??{low:0,mean:0,high:0};
- const total={low:round2(best.spend.p10+baseChaos+fin.low),mean:round2(best.spend.renewal_mean+baseChaos+fin.mean),high:round2(best.spend.p90+baseChaos+fin.high),
+ const fin=finish?.total??{low:0,mean:0,high:0},eld=eldritch?.total??{low:0,mean:0,high:0};
+ const total={low:round2(best.spend.p10+baseChaos+fin.low+eld.low),mean:round2(best.spend.renewal_mean+baseChaos+fin.mean+eld.mean),high:round2(best.spend.p90+baseChaos+fin.high+eld.high),
+  ...(eldritch?{eldritch_included:eldritch.total}:{}),
   budget_value:'high (p90)',base_included:base.status==='estimated',base_omitted_by_request:base.status==='omitted',finish_included:finish?{low:fin.low,mean:fin.mean,high:fin.high,complete:!!finish.complete}:null,
   complete:missing.length===0,lower_bound_only_for:missing,variant_difference:finish?.variant_difference??[]};
  return out('estimated',null,{best_route:best.policy,best_family:best.family,route_selection:'lowest p90 among routes with >= '+MIN_SUCCESSES+' successes and fresh Currency prices; an unresolved route can only lower the true cost',
-  spend_per_success:best.spend,price_dates:best.price_dates,total,...common});
+  spend_per_success:best.spend,price_dates:[...new Set([...best.price_dates,...(eldritch?.price_dates??[])])].sort(),total,...common});
 }
 
 // Interval per acquisition mode; buy = craft x k with k from the request or the assumed default.
@@ -216,7 +261,7 @@ export function modeIntervals(price,k=DEFAULT_K){
 
 // ---------- quote-request rows ----------
 const cache=new Map();
-const cacheKey=(r,o,prices)=>[r.id,r.variant,o.routes,o.episodes,o.seed,o.max_steps,o.base_cost,o.colours??'exact',prices?.key??'none'].join('|');
+const cacheKey=(r,o,prices)=>[r.id,r.variant,o.routes,o.episodes,o.seed,o.max_steps,o.base_cost,o.colours??'exact',o.escalate===true,prices?.key??'none'].join('|');
 export const clearCraftPriceCache=()=>{cache.clear();memo.clear();};
 // Attaches craft_price (+ mode intervals) to rare rows of a poe-quote-requests document. Cached per
 // id+variant+options+snapshot, so repeated persist() calls do not re-simulate. At most `limit` new rows.
@@ -235,7 +280,7 @@ export function priceCraftRequests(doc,{options,prices=null,limit=12,price=rareC
   const p=cache.get(key);
   return {...r,craft_price:{...p,modes:modeIntervals(p,o.k)}};
  });
- return {...doc,requests,craft_pricing:{mode:o.mode,k:o.k,options:{routes:o.routes,episodes:o.episodes,seed:o.seed,max_steps:o.max_steps,base_cost:o.base_cost,colours:o.colours??'exact'},
+ return {...doc,requests,craft_pricing:{mode:o.mode,k:o.k,options:{routes:o.routes,episodes:o.episodes,seed:o.seed,max_steps:o.max_steps,base_cost:o.base_cost,colours:o.colours??'exact',escalate:o.escalate===true},
   note:'craft_price is a craft-lab-v2 model estimate (cost_class craft_estimated). It is not a quote, never confirms within_budget and is never added to market_reference.'}};
 }
 

@@ -11,6 +11,9 @@
 import {createHash} from 'node:crypto';
 import {loadCatalog} from '../experiments/craft-lab/v2/catalog.mjs';
 import {createSession,step,meets,validateCondition,model} from '../experiments/craft-lab/v2/session.mjs';
+import {baseOf} from '../experiments/craft-lab/v2/catalog.mjs';
+import {pool,tierInfo,essenceEquivalentTier} from '../experiments/craft-lab/v2/draw.mjs';
+import {itemTags} from '../experiments/craft-lab/v2/item.mjs';
 import {normalizeAction} from '../experiments/craft-lab/v2/actions.mjs';
 import {rules} from '../experiments/craft-lab/v2/rules.mjs';
 import {benchFinish,withBenchFinish,craftRoutes} from '../experiments/craft-lab/v2/routes.mjs';
@@ -24,6 +27,41 @@ export const LIMITS=Object.freeze({episodes:[1,2000],max_steps:[1,500],total_ste
 const SCHEMA='poe-craft-estimate/1';
 const INTERPRETATION='Conditional Monte Carlo under the declared craft-lab-v2 model; not a game test. Natural targets use min_tier by type, not exact rolls. Required bench crafts are simulated with affix compatibility/capacity rules; no arithmetic bench surcharge. Market availability and a complete delivered-item price are not established.';
 
+// Simulation scenario of an acquisition:
+// 1. the base name resolved to a catalog id when it is ambiguous (legacy and current quivers share a name): the base
+//    implicits listed by the acquisition pick the id; unresolved ambiguity throws;
+// 2. natural targets moved to the scale of craft-lab min_tier. Appraisal numbers tiers among the tiers the base can
+//    roll at the delivered item level (tier_scope base_ilvl); meets() numbers them on the item-level-100 ladder. Below
+//    the top tier's level the two differ (T1 at ilvl 84 is T2 at 100), and the raw number asks for a mod the item
+//    cannot roll. The target becomes the delivered mod's own position on the 100 ladder: "at least as good as
+//    delivered". targetScale() lists the translation.
+export const resolvedScenario=(acquisition,cat=catalog())=>scenarioOf(acquisition,cat).scenario;
+export const targetScale=(acquisition,cat=catalog())=>scenarioOf(acquisition,cat).moved;
+function scenarioOf(acquisition,cat){
+ let sc=acquisition?.craftsim_scenario;if(!sc?.item?.base)return {scenario:sc,moved:[]};
+ let ambiguous=false;try{baseOf(cat,sc.item.base);}catch(e){if(!/Ambiguous base name/.test(e.message))throw e;ambiguous=true;}
+ if(ambiguous){
+  const want=(acquisition.operations??[]).filter(o=>o.op==='implicit'&&o.source==='base').map(o=>o.mod).sort().join('|');
+  const name=String(sc.item.base).toLowerCase(),cls=(acquisition.operations??[]).find(o=>o.op==='base')?.item_class;
+  const hits=[...cat.bases.values()].filter(b=>b.name.toLowerCase()===name&&(!cls||b.item_class===cls)&&[...(b.implicits??[])].sort().join('|')===want);
+  if(hits.length!==1)throw Error('Ambiguous base name; implicits do not pick one id: '+sc.item.base);
+  sc={...sc,item:{...sc.item,base:hits[0].id}};
+ }
+ const natural=(acquisition.operations??[]).filter(o=>o.op==='natural_affix'&&o.tier_scope==='base_ilvl'&&o.tier!=null);
+ if(!natural.length||!sc.target?.all?.length)return {scenario:sc,moved:[]};
+ let item;try{item=createSession(cat,{item:sc.item,seed:1}).item;}catch{return {scenario:sc,moved:[]};}
+ const tags=itemTags(cat,item),moved=[];
+ const all=sc.target.all.map(entry=>{
+  if(!entry.min_tier)return entry;
+  return {...entry,min_tier:entry.min_tier.map(t=>{
+   const op=t.type&&natural.find(o=>o.type===t.type&&o.tier===t.tier),mod=op&&cat.mods.get(op.mod);
+   const at100=mod?tierInfo(cat,item,mod,tags,100).tier:null;
+   if(at100==null||at100===t.tier)return t;
+   moved.push({type:t.type,mod:op.mod,tier_base_ilvl:t.tier,tier_ilvl100:at100});return {...t,tier:at100};
+  })};
+ });
+ return {scenario:moved.length?{...sc,target:{...sc.target,all}}:sc,moved};
+}
 const quantile=(sorted,q)=>sorted.length?sorted[Math.min(sorted.length-1,Math.ceil(sorted.length*q)-1)]:null;
 function spread(rows,names){
  const out={};for(const n of names){const v=rows.map(r=>r[n]??0).sort((a,b)=>a-b);out[n]={mean:v.reduce((a,b)=>a+b,0)/Math.max(1,v.length),p50:quantile(v,0.5),p95:quantile(v,0.95),max:v.at(-1)??null};}
@@ -64,8 +102,9 @@ export function craftEstimate(acquisition,{episodes=40,seed=1,policy=null,max_st
  const bad=reason=>({...head,status:'not_estimable',reason,success_rate:null,cost:{class:'unknown',reason}});
  if(!acquisition?.craftsim_scenario)return bad('no_craftsim_scenario');
  if(!acquisition.complete)return bad('acquisition_incomplete');
- const sc=acquisition.craftsim_scenario;
- if(!sc.target?.all?.length)return bad('no_tiered_natural_target');
+ if(!acquisition.craftsim_scenario.target?.all?.length)return bad('no_tiered_natural_target');
+ let sc;try{sc=resolvedScenario(acquisition);}catch(e){return bad('base_unresolved: '+e.message);}
+ const moved=targetScale(acquisition);if(moved.length)head.target_scale={from:'base_ilvl',to:'item level 100 ladder (craft-lab min_tier)',moved};
  for(const [v,[lo,hi],name] of [[episodes,LIMITS.episodes,'episodes'],[max_steps,LIMITS.max_steps,'max_steps']])if(!Number.isInteger(v)||v<lo||v>hi)throw Error(`${name} must be ${lo}..${hi}`);
  if(!Number.isInteger(seed)||seed<0||seed>0xffffffff)throw Error('seed must be 0..4294967295');
  if(episodes*max_steps>LIMITS.total_steps)throw Error(`episodes*max_steps must be <= ${LIMITS.total_steps}`);
@@ -105,6 +144,8 @@ export function craftEstimate(acquisition,{episodes=40,seed=1,policy=null,max_st
  const names=[...new Set(episodesOut.flatMap(e=>Object.keys(e.spent)))].sort();
  const total=Object.fromEntries(names.map(n=>[n,episodesOut.reduce((a,e)=>a+(e.spent[n]??0),0)]));
  const wins=episodesOut.filter(e=>e.outcome==='success');
+ // Essence-only mods count for min_tier through their essence-equivalent tier (craft-lab rule tier.essence_equivalent).
+ if(pol.rules.some(r=>r.action?.type==='essence'))used.add('tier.essence_equivalent');
  const ruleRows=[...used].sort().map(id=>({id,confidence:rules[id]?.conf??'unregistered',patch:rules[id]?.patch??null}));
  const byConf={};for(const r of ruleRows)byConf[r.confidence]=(byConf[r.confidence]??0)+1;
  const bench={rows:[],total:{},complete:true,note:benchIds.length?'bench crafts simulated by the route':'no bench crafts required'};
@@ -162,19 +203,28 @@ export function attachCraftEstimates(doc,{episodes=40,seed=1,policy=null,max_ste
  return {...doc,requests,craft_estimate_note:'craft_estimate is a craft-lab-v2 model estimate (cost class estimated/unknown); it never prices the delivered item. A dated quote of the exact variant is still required.'};
 }
 
-// Essence routes for a rare: for each target natural affix type, the highest-level essence that
-// guarantees a mod of that type on this item class at this item level. Only data lookups; the route's
-// success and spend still come from the simulation.
+// Essence routes for a rare: for each target natural affix type, the highest-level essence whose guaranteed mod on
+// this item class at this item level meets the target tier (essence-only mods through their essence-equivalent tier;
+// a forced mod below the target tier blocks that type for the whole route). Types are taken hardest first: lowest
+// share of acceptable tiers in the pool of a fresh item. Only data lookups; success and spend come from the simulation.
 export function essencePolicies(acquisition,{limit=2}={}){
  const cat=catalog(),base=acquisition?.operations?.find(o=>o.op==='base'),ilvl=acquisition?.craftsim_scenario?.item?.item_level??100;
  if(!base||limit<=0)return [];
- const want=new Set((acquisition.craftsim_scenario?.target?.all??[]).flatMap(t=>t.min_tier??[]).map(t=>t.type));
+ const entries=(acquisition.craftsim_scenario?.target?.all??[]).flatMap(t=>t.min_tier??[]).filter(t=>t.type);
+ const want=new Map();for(const t of entries)want.set(t.type,Math.min(want.get(t.type)??99,t.tier));
+ let item=null,tags=null,share=()=>1;
+ try{const sc=resolvedScenario(acquisition,cat);item=createSession(cat,{item:sc.item,seed:1}).item;tags=itemTags(cat,item);
+  const p=pool(cat,item,{ignore_capacity:true});const tot=p.total_weight||1;
+  share=type=>p.rows.filter(r=>{const m=cat.mods.get(r.id);if(m?.type!==type)return false;const t=tierInfo(cat,item,m,tags,100).tier;return t!==null&&t<=want.get(type);}).reduce((s,r)=>s+r.weight,0)/tot;}
+ catch{item=null;}
+ const tierOk=(mod,type)=>{if(!item)return true;const t=tierInfo(cat,item,mod,tags,100).tier??essenceEquivalentTier(cat,item,mod,tags);return t!==null&&t<=want.get(type);};
+ const order=[...want.keys()].map(type=>({type,share:share(type)})).sort((x,y)=>x.share-y.share||(x.type<y.type?-1:1));
  const out=[];
- for(const type of want){
-  const rows=[...cat.essences.values()].filter(e=>{const mod=cat.mods.get(e.mods?.[base.item_class]);return mod?.type===type&&(e.item_level_restriction==null||ilvl<=e.item_level_restriction||e.level>=6);})
+ for(const {type,share:sh} of order){
+  const rows=[...cat.essences.values()].filter(e=>{const mod=cat.mods.get(e.mods?.[base.item_class]);return mod?.type===type&&(e.item_level_restriction==null||ilvl<=e.item_level_restriction||e.level>=6)&&tierOk(mod,type);})
    .sort((a,b)=>b.level-a.level||(a.name<b.name?-1:1));
   const e=rows[0];if(!e)continue;
-  out.push({id:'essence:'+e.name,guarantees:type,essence:e.name,essence_level:e.level,rules:[{action:{type:'essence',essence:e.name}}]});
+  out.push({id:'essence:'+e.name,guarantees:type,target_share:Math.round(sh*1e6)/1e6,essence:e.name,essence_level:e.level,rules:[{action:{type:'essence',essence:e.name}}]});
   if(out.length>=limit)break;
  }
  return out;
@@ -198,7 +248,7 @@ export function fossilPolicies(acquisition,{limit=1}={}){
 export function compareCraftPolicies(acquisition,{episodes=40,seed=1,max_steps=50,prices=null,essences=2,fossils=1,routes={harvest_tags:1,augments:1,fossil_pairs:1},assume=null,keep_episodes=false}={}){
  // Craft-lab v2 routes: Harvest reforge/augment/(swap with assume), fossil pairs, bench finish with multimod.
  let extra={routes:[],omitted:[]};
- if(routes&&acquisition?.craftsim_scenario?.target?.all?.length){try{extra=craftRoutes(catalog(),acquisition.craftsim_scenario,{...routes,assume,bench:(acquisition.operations??[]).filter(o=>o.op==='bench_craft').map(o=>o.mod)});}catch(e){extra={routes:[],omitted:[{family:'routes',status:'omitted',reason:'error: '+e.message}]};}}
+ if(routes&&acquisition?.craftsim_scenario?.target?.all?.length){try{extra=craftRoutes(catalog(),resolvedScenario(acquisition),{...routes,assume,bench:(acquisition.operations??[]).filter(o=>o.op==='bench_craft').map(o=>o.mod)});}catch(e){extra={routes:[],omitted:[{family:'routes',status:'omitted',reason:'error: '+e.message}]};}}
  const candidates=[{id:'alch_chaos',rules:null},...essencePolicies(acquisition,{limit:essences}),...fossilPolicies(acquisition,{limit:fossils}),
   ...extra.routes.map(r=>({id:r.id,family:r.family,rules:r.policy,target:r.target??null,route_confidence:r.confidence,assumptions:r.assumptions}))];
  const rows=candidates.map(c=>{let est;try{est=craftEstimate(acquisition,{episodes,seed,max_steps,prices,policy:c.rules??'alch_chaos',target:c.target??null,keep_episodes});}catch(e){est={status:'not_estimable',reason:'error: '+e.message,cost:{class:'unknown'}};}

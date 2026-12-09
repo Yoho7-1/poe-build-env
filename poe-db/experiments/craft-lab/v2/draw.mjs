@@ -11,6 +11,21 @@ export function tierInfo(catalog, item, mod, tags = itemTags(catalog, item), ite
   const index = rows.findIndex(row => row.id === mod.id);
   return { tiers: rows, tier: index < 0 ? null : index + 1, count: rows.length };
 }
+// Tier of an essence-only mod measured on the natural ladder of its type (rule tier.essence_equivalent): the best
+// natural tier whose every stat minimum is not above the essence mod's minimum of the same stat. Null for other mods,
+// for stat sets that differ, and for negative ranges (direction unknown).
+export function essenceEquivalentTier(catalog, item, mod, tags = itemTags(catalog, item)) {
+  if (!mod?.is_essence_only || !mod.stats?.length) return null;
+  const { tiers } = tierInfo(catalog, item, mod, tags, 100);
+  const own = new Map(mod.stats.map(s => [s.id, s]));
+  for (let i = 0; i < tiers.length; i++) {
+    const stats = tiers[i].stats ?? [];
+    if (stats.length && stats.length === own.size && stats.every(s => own.has(s.id) && s.min >= 0 && own.get(s.id).min >= s.min)) return i + 1;
+  }
+  return null;
+}
+// Tier used by target conditions: natural ladder position, else the essence equivalent.
+export const conditionTier = (catalog, item, mod, tags = itemTags(catalog, item)) => tierInfo(catalog, item, mod, tags, 100).tier ?? essenceEquivalentTier(catalog, item, mod, tags);
 // Memory Strand / Foulborn cut (rules strands.cut, strands.foulborn). Returns null for no cut.
 export function cutDenominator(item, foulborn = false) {
   const s = item.memory_strands;

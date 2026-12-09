@@ -16,6 +16,7 @@ export const rules = Object.freeze({
   'pool.level_gate': r('wiki', REF('affix_pool'), '3.29', 'A random mod needs required level <= item level.'),
   'pool.values_uniform': r('model', REF('affix_pool'), '3.29', 'Each stat of a drawn mod rolls a uniform integer in its range, independently of other stats.'),
   'tier.numbering': r('coe', REF('mod_tier'), '3.29', 'Tiers are counted per mod type, side and domain among mods that can spawn on the base; tier 1 has the highest required level.'),
+  'tier.essence_equivalent': r('model', REF('mod_tier'), '3.30', 'An essence-only mod has no natural tier; target conditions (min_tier) rank it as the best natural tier of its type whose stat minimums it meets or exceeds (same stats, non-negative ranges).'),
   // ---- affix counts
   'count.magic': r('model', REF('magic_orbs'), '3.29', 'Transmutation/Alteration give 1 or 2 mods with chance 1/2 each; kept mods count inside the total.', { 1: 1, 2: 1 }),
   'count.rare': r('wiki', 'https://www.poewiki.net/wiki/Chaos_Orb#Mechanics', '3.29', 'Chaos/Alchemy-type reforges give 4, 5 or 6 mods at 8:3:1; kept and forced mods count inside the total.', { 4: 8, 5: 3, 6: 1 }),

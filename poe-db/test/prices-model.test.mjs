@@ -151,3 +151,23 @@ test('stale snapshots cannot be high confidence', () => {
   assert.equal(lineConfidence({ variant: { count: 40 } }, { stale: true }), 'medium');
   assert.equal(lineConfidence({ variant: {} }, { stale: false }), 'low');
 });
+
+test('feed conventions: absent gemQuality is quality 0, absent links is under 5, PoB "Current" matches an unlabelled unique', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prices-model-conventions-'));
+  const file = path.join(dir, 'workbench.sqlite');
+  const write = referenceDb(file);
+  // SYNTHETIC lines shaped like the feed: quality 0 and <5 links are not written.
+  importPrices(snapshot('SkillGem', [{ name: 'Test Gem', chaosValue: 7, gemLevel: 20, corrupted: true, count: 40 }, { name: 'Test Gem', chaosValue: 30, gemLevel: 20, gemQuality: 20, count: 40 }]), write);
+  importPrices(snapshot('UniqueArmour', [{ name: 'Test Boots', chaosValue: 2, baseType: 'Strapped Boots', count: 40 }, { name: 'Test Robe', chaosValue: 50, baseType: 'Simple Robe', links: 6, count: 40 }]), write);
+  write.close();
+  const db = referenceDb(file, { readOnly: true });
+  try {
+    const ctx = priceContext({ db, now: NOW });
+    const g = quoteComponent({ kind: 'gem', name: 'Test Gem', gem_level: 20, gem_quality: 0 }, ctx);
+    assert.equal(g.cost_class, 'exact'); assert.equal(g.chaos, 7);
+    assert.equal(quoteComponent({ kind: 'unique', name: 'Test Boots', base_type: 'Strapped Boots', links: 2, corrupted: false, variant: 'Current' }, ctx).cost_class, 'exact');
+    assert.equal(quoteComponent({ kind: 'unique', name: 'Test Boots', base_type: 'Strapped Boots', variant: 'Pre 3.23.0' }, ctx).cost_class, 'estimated');
+    assert.equal(quoteComponent({ kind: 'unique', name: 'Test Robe', base_type: 'Simple Robe', links: 5 }, ctx).cost_class, 'estimated');
+    assert.equal(quoteComponent({ kind: 'unique', name: 'Test Robe', base_type: 'Simple Robe', links: 6 }, ctx).cost_class, 'exact');
+  } finally { db.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});

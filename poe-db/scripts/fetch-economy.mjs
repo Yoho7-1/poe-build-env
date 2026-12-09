@@ -8,6 +8,8 @@ import {referenceDb,importPrices,reindexPriceVariants} from './reference-store.m
 // Currency comes from the currency exchange overview (what poe.ninja itself shows): the legacy stash
 // currency/overview averages thin pay/receive samples (09.12.2026: Divine chaosEquivalent 130.8 from 14-20
 // listings vs exchange 250.8 at 3.86M chaos volume, which the item feeds' divineValue also imply).
+// Craft-route currency categories (see price-refresh.mjs); kept here, a leaf module, to avoid an import cycle.
+export const craftCurrencyCategories=Object.freeze(['Essence','Fossil','Resonator','Omen']);
 export const currencyExchangeUrl=(league='Covens',type='Currency')=>`https://poe.ninja/poe1/api/economy/exchange/current/overview?league=${league}&type=${type}`;
 export function normalizeExchange(body,{category,source,leagueId}) {
   if(leagueId!=='Covens')throw new Error('Only explicitly selected standard Softcore Covens is accepted');

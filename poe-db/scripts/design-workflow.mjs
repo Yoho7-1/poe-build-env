@@ -93,7 +93,7 @@ function workflowUnlocked({request,out,generationCalcs=40,refinementCalcs=12,run
   // Informational poe.ninja references from the local snapshot (no network); never a quote or a budget pass.
   const market={league:request.league??null,platform:request.platform??null};
   // Craft-backed rare estimates (opt-in by request): per-rare craft_price rows and an estimated kit verdict, never a quote.
-  const qr=craftPricedRequests(marketReferences(quoteRequests([{...candidate,index:0,ledger:report.budget}]),market),{request,market});
+  const qr=craftPricedRequests(marketReferences(quoteRequests([{...candidate,index:0,ledger:report.budget}]),{...market,request}),{request,market});
   report.craft_budget=craftBudgetReport(qr,report.budget,{request,budgetChaos:request.budget?.currency==='chaos'?request.budget.amount??null:null});
   report.craft_estimates=qr.craft_pricing?craftEstimateCounts(qr):{status:'omitted',reason:'craft_pricing_not_requested'};atomicJson(path.join(dir,'quote-requests.json'),qr);atomicJson(path.join(dir,'quote-draft.json'),quoteDraft(qr,{league:request.league??null,platform:request.platform??null}));
   report.status=report.stages.some(s=>s.status==='failed'||s.status==='partial')?'partial':'unconfirmed';
@@ -194,7 +194,7 @@ export function prototypeGuide(report,state){
  const bu=report?.budget,unk=Array.isArray(bu?.unknown)?bu.unknown.length:null,rng=(o,f)=>o&&typeof o==='object'?guideRef(o.low,f+'.low')+'–'+guideRef(o.high,f+'.high'):guideRef(null,f);
  push('## Стоимость и компромиссы','');
  if(!bu)push('- Бюджет и стоимость: unknown (`budget`).');
- else push('- Status: '+guideRef(bu.status,'budget.status')+'; бюджет запроса, chaos: '+guideRef(bu.budget_chaos,'budget.budget_chaos')+'.','- Exact chaos: '+rng(bu.exact_chaos,'budget.exact_chaos')+'; estimated chaos: '+rng(bu.estimated_chaos,'budget.estimated_chaos')+'.','- Компонентов без цены: '+guideRef(unk,'budget.unknown.length')+'.');
+ else push('- Status: '+guideRef(bu.status,'budget.status')+'; бюджет запроса, chaos: '+guideRef(bu.budget_chaos,'budget.budget_chaos')+'.','- Exact chaos: '+rng(bu.exact_chaos,'budget.exact_chaos')+'; estimated chaos: '+rng(bu.estimated_chaos,'budget.estimated_chaos')+'.',...(bu.exact_breakdown?['- Из них подтверждено снимком poe.ninja (не quote пользователя), chaos: '+rng(bu.exact_breakdown.market_snapshot_confirmed,'budget.exact_breakdown.market_snapshot_confirmed')+'; оценкой крафта (верхняя граница), chaos: '+rng(bu.exact_breakdown.craft_upper_bound_confirmed,'budget.exact_breakdown.craft_upper_bound_confirmed')+'.']:[]),'- Компонентов без цены: '+guideRef(unk,'budget.unknown.length')+'.');
  push('- Неизвестная цена не равна нулю: сумма выше — нижняя граница известной части. Route estimates не являются exact delivered quotes.');
  const cb=report?.craft_budget;
  if(cb&&cb.status!=='omitted')push('- Оценка через крафт (craft-lab-v2, не quote, не confirmed): '+guideRef(cb.status,'craft_budget.status')+(cb.reason?' — '+cb.reason:'')+'; craft '+rng(cb.by_mode?.craft,'craft_budget.by_mode.craft')+', buy '+rng(cb.by_mode?.buy,'craft_budget.by_mode.buy')+'; k '+guideValue(cb.k?.provenance)+'.');

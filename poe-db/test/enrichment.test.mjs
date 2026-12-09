@@ -33,12 +33,27 @@ test('conflicting currency estimates are preserved and surfaced, not reconciled 
     const context={game:'poe1',patch:'3.30',mode:'softcore',league:'Covens of Umbra',platform:'pc',observed_at:'2026-11-21T00:00:00Z',source_url:'local:rate-regression'};
     importPrices({...context,category:'Currency',lines:[{name:'Divine Orb',chaosValue:100}]},db);
     importPrices({...context,category:'UniqueAccessory',lines:[{name:'Test item',chaosValue:2000,divineValue:10,count:1}]},db);
-    importPrices({...context,observed_at:'2026-11-22T00:00:00Z',category:'Currency',lines:[{name:'Divine Orb',chaosValue:200}]},db);
+    // The newest Currency snapshot is more than a day away: the nearest one in [-1 day, +5 min] is compared.
+    importPrices({...context,observed_at:'2026-11-23T00:00:01Z',category:'Currency',lines:[{name:'Divine Orb',chaosValue:200}]},db);
     const row=priceQuery('get','Test item',db).results[0];
     assert.equal(row.chaos,2000);assert.equal(row.variant.divineValue,10);
     assert.equal(row.quote_warning.code,'inconsistent_currency_conversion');assert.ok(row.sample_warning);
     assert.equal(row.quote_warning.currency_feed_chaos_per_divine,100);
     assert.equal(row.currency_comparison.observed_at,context.observed_at);
+  }finally{db.close();}
+});
+
+test('currency comparison uses the snapshot the calculations use when it is within a day of the item snapshot',()=>{
+  const db=referenceDb(':memory:');
+  try {
+    const context={game:'poe1',patch:'3.30',mode:'softcore',league:'Covens of Umbra',platform:'pc',observed_at:'2026-12-09T13:20:00Z',source_url:'local:rate-calc'};
+    importPrices({...context,category:'Currency',lines:[{name:'Divine Orb',chaosValue:130.8}]},db);
+    importPrices({...context,category:'UniqueAccessory',lines:[{name:'Test item',chaosValue:2508,divineValue:10,count:9}]},db);
+    importPrices({...context,observed_at:'2026-12-09T13:25:00Z',category:'Currency',lines:[{name:'Divine Orb',chaosValue:250.8}]},db);
+    const row=priceQuery('get','Test item',db).results[0];
+    assert.equal(row.quote_warning,undefined);
+    assert.equal(row.currency_comparison.status,'calculation_snapshot');
+    assert.equal(row.currency_comparison.observed_at,'2026-12-09T13:25:00Z');
   }finally{db.close();}
 });
 

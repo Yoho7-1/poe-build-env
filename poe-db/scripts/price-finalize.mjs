@@ -14,7 +14,8 @@ import {calculatedState,verifyStateExport} from './design-state.mjs';
 import {atomicJson,readJson,projectRoot} from './workspace.mjs';
 import {attachCraftEstimates} from './craft-estimate.mjs';
 import {craftPricingOptions,craftPricingRequested,priceCraftRequests,craftBudget,withCraftPrices} from './rare-craft-price.mjs';
-import {componentsFromItem,quoteAny,withPriceContext} from './design-variants.mjs';
+import {withPriceContext} from './design-variants.mjs';
+import {MARKET_CONFIRMED,MARKET_CONFIRMED_SOURCE,marketReferenceFor,confirmMarketReference,marketConfirmationEnabled} from './price-market-confirm.mjs';
 const sha=x=>createHash('sha256').update(x).digest('hex');
 // Exact delivered variants that still need a dated local quote. Rare rows carry
 // their acquisition operations so the quote can state what it includes.
@@ -26,31 +27,24 @@ export function quoteRequests(rows){
  }
  return {schema:'poe-quote-requests/2',identity_schema:IDENTITY_SCHEMA,note:'Record a new poe-local-prices/2 delivered-variant quote per row from recorded evidence; the base price is not the item cost',requests:[...seen.values()],feasibility_actions:rows.filter(r=>r.ledger?.feasibility?.status!=='pass').map(r=>({candidate:r.index,checks:r.ledger?.feasibility??null}))};
 }
-// Market reference for quote-request rows that the local poe.ninja snapshot can price (uniques, gems,
-// cluster jewels): dated snapshot price with source. It is a reference for the user, never acquisition
-// evidence: the ledger still needs availability.status 'confirmed', so these rows stay unknown until the
-// user confirms them. Rares are not priced here (no feed prices a finished rare). Cached per variant.
-function marketComponent(r){
- if(r.acquisition)return null;
- if(r.kind==='gem_quality')return {kind:'currency',name:"Gemcutter's Prism"};
- if(r.kind==='gem'){const m=/^(.+) (\d+)\/(\d+)$/.exec(r.description??'');return m?{kind:'gem',name:m[1],support:true,gem_level:Number(m[2]),gem_quality:Number(m[3])}:null;}
- const c=componentsFromItem(r.id.replace(/^(item|jewel):/,''),r.description??'')[0];
- return c&&['unique','cluster'].includes(c.kind)?c:null;
-}
-export function marketReferences(doc,{withContext=withPriceContext,league=null,platform=null}={}){
- // No cross-command cache: the latest snapshot/context is part of the evidence.
- return withContext(ctx=>({...doc,market:{league:ctx?.league??league,platform:ctx?.platform??platform},market_reference_note:'Category/variant snapshot references are informational. They are not quotes of a delivered Item or its operations.',requests:doc.requests.map(r=>{
-  const c=marketComponent(r);
-  if(!c||!ctx)return {...r,market_reference:{cost_class:'unknown',reason:r.acquisition?'rare: no feed prices a finished rare':'price database unavailable or component not in feed'}};
-  const q=quoteAny(c,ctx);
-  return {...r,market_reference:{cost_class:q.cost_class==='unknown'?'unknown':'estimated',snapshot_cost_class:q.cost_class,scope:'market_reference',chaos:q.chaos??null,chaos_range:q.chaos_range??null,source:q.source??null,date:q.date??null,league:q.league??ctx.league,platform:q.platform??ctx.platform,snapshot_id:q.snapshot_id??null,method:q.method??null,warnings:(q.warnings??[]).map(w=>w.code),omitted:['delivered rolls','Links/colors','corruption/implicits/anoint','Cluster explicit notables','acquisition operations'],quantity:r.quantity??1}};
+// Market reference for quote-request rows that the local poe.ninja snapshot can price (uniques, gems, gem quality
+// currency, cluster jewels): dated snapshot line with source, category and conversion status. market_confirmation
+// says whether the row is a market_snapshot_confirmed price+availability (user decision 09.12.2026, see
+// price-market-confirm.mjs); the ledger applies the same rule. Rares, magic/normal items and tree transformations
+// carry an explicit reason. No cross-command cache: the latest snapshot/context is part of the evidence.
+export function marketReferences(doc,{withContext=withPriceContext,league=null,platform=null,request=null,now=Date.now()}={}){
+ const enabled=marketConfirmationEnabled(request);
+ return withContext(ctx=>({...doc,market:{league:ctx?.league??league,platform:ctx?.platform??platform},market_confirmation_policy:{enabled,class:MARKET_CONFIRMED,decision:MARKET_CONFIRMED_SOURCE,max_age_days:7,opt_out:'request.acquisition.market_snapshot_confirmation=false'},market_reference_note:'Snapshot references are informational, not user quotes. A row is market_snapshot_confirmed only for an unambiguous exact line of the same fresh market without currency-conversion conflict.',requests:doc.requests.map(r=>{
+  const market_reference=marketReferenceFor(r,ctx);
+  const c=confirmMarketReference(market_reference,{league:league??ctx?.league,platform:platform??ctx?.platform,quantity:r.quantity??1,now});
+  return {...r,market_reference,market_confirmation:enabled?(c.status==='confirmed'?{status:'confirmed',...c.quote}:{status:'not_confirmed',reasons:c.reasons}):{status:'disabled_by_request'}};
  })}),{...(league?{league}:{}),...(platform?{platform}:{})});
 }
 export function quoteDraft(doc,{league=null,platform=null}={}){
  const context=marketContext({league,platform,data:doc.market??null});
- // A draft intentionally has no valid price observations. Category references
- // stay alongside requests; confirming availability alone cannot price them.
- return {schema:'poe-local-prices/2',identity_schema:IDENTITY_SCHEMA,...context,draft:true,quotes:[],requests:doc.requests.map(r=>({...r,price_evidence:null,availability:{status:'unknown',source:null},required_evidence:{scope:'delivered_variant',variant:r.variant,quantity:r.quantity??1,includes:r.includes??[],market:context}})),note:'Record a new dated delivered-variant price observation and acquisition evidence. Do not copy category reference values or includes as observations.'};
+ // A draft intentionally has no user price observations. market_snapshot_confirmed rows are applied by the
+ // ledger itself (no copy needed); they are shown here so the user sees which rows need no quote.
+ return {schema:'poe-local-prices/2',identity_schema:IDENTITY_SCHEMA,...context,draft:true,quotes:[],requests:doc.requests.map(r=>({...r,price_evidence:null,availability:r.market_confirmation?.status==='confirmed'?{status:MARKET_CONFIRMED,source:r.market_confirmation.source,date:r.market_confirmation.date,user_quote:false}:{status:'unknown',source:null},required_evidence:r.market_confirmation?.status==='confirmed'?null:{scope:'delivered_variant',variant:r.variant,quantity:r.quantity??1,includes:r.includes??[],market:context}})),note:'Record a new dated delivered-variant price observation and acquisition evidence for rows without market_snapshot_confirmed. Do not copy category reference values or includes as observations.'};
 }
 // Opt-in craftsim route estimates for quote-request rows (request.craft_estimates). Estimates are a separate
 // estimated class for the user; they never enter the ledger or within_budget. Cached per exact variant because
@@ -132,7 +126,7 @@ export function finalizeKits({xml,alternatives=null,plans=null,quotes,out,league
  const candidateInputs=[input,...list.map(file=>fs.readFileSync(file,'utf8')),...bundles.map(()=>input)];
  const rows=completedRows.filter(r=>r.binding===binding&&candidateInputs[r.index]!=null&&r.source_sha256===sha(candidateInputs[r.index])&&r.xml&&fs.existsSync(path.resolve(projectRoot,r.xml))&&sha(fs.readFileSync(path.resolve(projectRoot,r.xml),'utf8'))===r.xml_sha256);
  const report={schema:'poe-local-final/2',status:'unconfirmed',selected:null,certified:false,alternatives:rows,pareto:[],request,selection_policy:request?.preferences?.priority??'cost',omitted:['probabilistic craftsim routes and route costs','independent acquisition verification','nested cluster reproduction'],limitations:['Conditional PoB calculation, not game test','Delivered item quotes must include all acquisition operations']};
- const persist=()=>{Object.assign(report,rankPackages(rows,report.selection_policy));report.tradeoffs=tradeoffReport(rows,report.pareto);const chosen=rows.find(r=>r.index===report.selected);report.certified=chosen?.gate?.certified===true;report.status=chosen?'selected_conditional':'unconfirmed';atomicJson(path.join(dir,'report.json'),report);{const qr=craftPricedRequests(marketReferences(estimatedQuoteRequests(quoteRequests(rows),request?.craft_estimates),market),{request,market});if(qr.craft_pricing){const target=chosen??rows.find(r=>r.index===0);report.craft_budget=target?{candidate:target.index,...craftBudgetReport(qr,target.ledger,{request,budgetChaos})}:{status:'unknown',reason:'no_candidate'};atomicJson(path.join(dir,'report.json'),report);}atomicJson(path.join(dir,'quote-requests.json'),qr);atomicJson(path.join(dir,'quote-draft.json'),quoteDraft(qr,market));}if(chosen)fs.copyFileSync(path.resolve(projectRoot,chosen.xml),path.join(dir,'selected.xml'));else fs.rmSync(path.join(dir,'selected.xml'),{force:true});};
+ const persist=()=>{Object.assign(report,rankPackages(rows,report.selection_policy));report.tradeoffs=tradeoffReport(rows,report.pareto);const chosen=rows.find(r=>r.index===report.selected);report.certified=chosen?.gate?.certified===true;report.budget_basis=chosen?.ledger?.budget_basis??null;report.certified_budget_note=report.certified&&chosen.ledger.budget_basis?.relies_on_craft_estimates?'certified on a relaxed budget gate: rare cost from craft-lab-v2 upper bounds (user decision 09.12.2026), k '+(chosen.ledger.craft_upper_bound_confirmation?.k_status??'unknown'):null;report.status=chosen?'selected_conditional':'unconfirmed';atomicJson(path.join(dir,'report.json'),report);{const qr=craftPricedRequests(marketReferences(estimatedQuoteRequests(quoteRequests(rows),request?.craft_estimates),{...market,request}),{request,market});if(qr.craft_pricing){const target=chosen??rows.find(r=>r.index===0);report.craft_budget=target?{candidate:target.index,...craftBudgetReport(qr,target.ledger,{request,budgetChaos})}:{status:'unknown',reason:'no_candidate'};atomicJson(path.join(dir,'report.json'),report);}atomicJson(path.join(dir,'quote-requests.json'),qr);atomicJson(path.join(dir,'quote-draft.json'),quoteDraft(qr,market));}if(chosen)fs.copyFileSync(path.resolve(projectRoot,chosen.xml),path.join(dir,'selected.xml'));else fs.rmSync(path.join(dir,'selected.xml'),{force:true});};
  persist();
  for(const [index,candidate] of [{file:xml},...list.map(file=>({file})),...bundles.map(plan=>({plan}))].entries()){
   if(rows.some(r=>r.index===index))continue;
@@ -151,7 +145,7 @@ export function finalizeKits({xml,alternatives=null,plans=null,quotes,out,league
    if(request?.skill&&!build.groups.find(g=>g.index===build.main_socket_group)?.gems.some(g=>g.name===request.skill&&g.enabled))failures.push({code:'skill_mismatch'});
    if(request&&(request.themes.length||request.avoid_themes.length))failures.push({code:'theme_validation_unknown',status:'unknown'});
    const ledger=quoteKit(kitManifest(file,{requiredWeaponSets:request?.acquisition?.required_weapon_sets??[]}),data,{request,league,platform,budgetChaos});
-   const gate=deliveryGate({state:result.state,ledger,request:request??{budget:budgetChaos==null?null:{amount:budgetChaos,currency:'chaos'}},failures});
+   const gate={...deliveryGate({state:result.state,ledger,request:request??{budget:budgetChaos==null?null:{amount:budgetChaos,currency:'chaos'}},failures}),budget_basis:ledger.budget_basis??null};
    const stateFile=file+'.state.json';atomicJson(stateFile,result.state);
    const unknown=Object.entries(result.state.checks).filter(([,v])=>v.status==='unknown').map(([k])=>k),failedChecks=Object.entries(result.state.checks).filter(([,v])=>v.status==='fail').map(([k])=>k);
    rows.push({binding,source_sha256:sha(candidateInputs[index]),xml_sha256:sha(current),gate,index,plan:candidate.plan?.id??null,xml:path.relative(projectRoot,file),state_key:result.state.key,state_file:path.relative(projectRoot,stateFile),calculation_id:result.run.calculation_id,export_valid:result.valid,unknown_checks:unknown,failed_checks:failedChecks,ledger,metrics,failures,encounters:{boss:boss?.calculation_id??null,rare:rare?.calculation_id??null},diagnostics:result.state.validation,eligible:gate.eligible&&['within_budget','priced'].includes(ledger.status)});persist();

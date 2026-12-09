@@ -26,8 +26,12 @@ const strip=line=>line.replace(/^(\{[^}]*\})+/,'').trim();
 const memo=new Map();const remember=(key,make)=>{if(memo.has(key))return structuredClone(memo.get(key));const v=make();if(memo.size>400)memo.delete(memo.keys().next().value);memo.set(key,v);return structuredClone(v);};
 // Appraisal dominates the cost; identical texts recur across search states.
 export function rareAcquisition(text,{slot=null}={}){return remember('a|'+slot+'|'+text,()=>acquisitionOf(text,slot));}
-function acquisitionOf(text,slot){
- if(!isRareText(text))return null;
+// Same record for a magic/normal item (flasks priced as a craft, user decision 09.12.2026). Not attached to manifest
+// rows: those stay non-rare; the ledger's craft resolver builds it on demand.
+export const isMagicOrNormalText=text=>/^\s*Rarity:\s*(MAGIC|NORMAL)\s*$/im.test(text??'');
+export function magicAcquisition(text,{slot=null}={}){return remember('m|'+slot+'|'+text,()=>acquisitionOf(text,slot,true));}
+function acquisitionOf(text,slot,magic=false){
+ if(magic?!isMagicOrNormalText(text):!isRareText(text))return null;
  let a;try{a=appraiseItem(text,catalog());}catch(e){return {schema:'poe-rare-acquisition/1',slot,complete:false,reasons:['appraise_failed: '+e.message],operations:[],craftsim_scenario:null,probability:null,cost:null,omitted:OMITTED};}
  const reasons=[],structuralFailures=[];
  if(a.unmatched_mods.length)reasons.push('unmatched_explicit_lines');

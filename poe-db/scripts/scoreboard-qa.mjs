@@ -72,6 +72,31 @@ export function countCraftEstimates(values) {
     note: 'craft-lab-v2 estimates; never quotes, never a budget pass' };
 }
 
+// Price classes of the delivered kit ledger (report.budget, poe-kit-budget/2) and the split of what still blocks the
+// budget (quote-requests rows). Confirmed classes stay apart: user quote, market_snapshot_confirmed (poe.ninja line),
+// craft_upper_bound_confirmed (craft model, relaxed gate by user decision 09.12.2026), rule_confirmed (vendor gems).
+export const PRICE_CLASSES = Object.freeze(['exact', 'market_snapshot_confirmed', 'craft_upper_bound_confirmed', 'rule_confirmed', 'estimated', 'unknown']);
+const blockerOf = r => r.kind === 'tree_transformation' ? 'rare_or_tree' : r.acquisition?.schema === 'poe-rare-acquisition/1' ? 'rare_or_tree'
+  : /^\s*Rarity:\s*(MAGIC|NORMAL)\s*$/im.test(r.description ?? '') ? 'flask_or_magic' : 'no_line_or_ambiguous';
+export function priceClasses(report, quotes) {
+  const rows = report?.budget?.components;
+  if (!Array.isArray(rows)) return null;
+  const by_class = Object.fromEntries(PRICE_CLASSES.map(k => [k, rows.filter(r => r.cost_class === k).length]));
+  const blockers = { rare_or_tree: 0, flask_or_magic: 0, no_line_or_ambiguous: 0 };
+  for (const r of quotes?.requests ?? []) blockers[blockerOf(r)]++;
+  return { by_class, budget_blockers: quotes ? blockers : null, relies_on_craft_estimates: by_class.craft_upper_bound_confirmed > 0 };
+}
+export function countPriceClasses(values) {
+  const present = values.filter(v => v != null);
+  if (!present.length) return null;
+  const sum = (o, k) => present.reduce((n, v) => n + (v[o]?.[k] ?? 0), 0);
+  return { tasks_counted: present.length, absent: values.length - present.length,
+    by_class: Object.fromEntries(PRICE_CLASSES.map(k => [k, sum('by_class', k)])),
+    budget_blockers: Object.fromEntries(['rare_or_tree', 'flask_or_magic', 'no_line_or_ambiguous'].map(k => [k, sum('budget_blockers', k)])),
+    tasks_relying_on_craft_estimates: present.filter(v => v.relies_on_craft_estimates).length,
+    note: 'Only exact rows are user quotes; market_snapshot_confirmed and craft_upper_bound_confirmed are confirmed by user decision 09.12.2026' };
+}
+
 export function supportSummary(evidence) {
   if (!evidence) return { status: 'unknown', reason: 'final_support_evidence_missing' };
   const probes = Array.isArray(evidence.probes) ? evidence.probes : [];

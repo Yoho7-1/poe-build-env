@@ -2,10 +2,13 @@ import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import {readBuild,pobGems} from './analysis-candidates.mjs';
 import {flags,readJson} from './workspace.mjs';
-import {isRareText,rareAcquisition} from './design-acquisition.mjs';
+import {isRareText,rareAcquisition,isMagicOrNormalText,magicAcquisition} from './design-acquisition.mjs';
 import {IDENTITY_SCHEMA,identityHash,deliveredGem,requiredEquipment,requiredJewels} from './delivered-identity.mjs';
 import {feasibilityOf} from './build-feasibility.mjs';
 import {marketContext,chaosBudget} from './market-context.mjs';
+import {MARKET_CONFIRMED,marketReferenceFor,confirmMarketReference,marketConfirmationEnabled} from './price-market-confirm.mjs';
+import {withPriceContext} from './design-variants.mjs';
+import {CRAFT_CONFIRMED,craftUpperBound,craftPricingOptions,craftPriceFor,withCraftPrices,magicCraftPrice} from './rare-craft-price.mjs';
 const digest=x=>createHash('sha256').update(x).digest('hex');
 
 // Plain gems are bought at level 1 from an NPC (user statement 26.11.2026); the route is confirmed by rule,
@@ -58,14 +61,62 @@ export function importLocalQuotes(file){
  return data;
 }
 const validDate=(date,now,maxAgeDays)=>Number.isFinite(Date.parse(date))&&Date.parse(date)<=now&&now-Date.parse(date)<=maxAgeDays*86400000;
-export function quoteKit(manifest,data,{request=null,league=null,platform=null,budgetChaos=null,maxAgeDays=7,now=Date.now()}={}){
+// market: 'auto' (default) resolves dated poe.ninja references for components without a user quote and applies
+// the market_snapshot_confirmed rule (price-market-confirm.mjs); false disables it; a function(component) returns
+// a market reference (tests, offline replays). request.acquisition.market_snapshot_confirmation=false opts out.
+function marketRefs(components,{market,league,platform,request}){
+ const refs=new Map();
+ if(market===false||!marketConfirmationEnabled(request)||!league||!platform||!components.length)return {enabled:false,refs};
+ if(typeof market==='function')for(const c of components)refs.set(c,market(c));
+ else withPriceContext(ctx=>{for(const c of components)refs.set(c,marketReferenceFor(c,ctx));},{league,platform});
+ return {enabled:true,refs};
+}
+// craft: 'auto' (default) prices rare components without a user quote with the request's craft options and applies
+// craft_upper_bound_confirmed (rare-craft-price.mjs craftUpperBound); false disables; a function(component) returns
+// {price, snapshot} (tests, offline replays). request.acquisition.craft_upper_bound_confirmation=false opts out.
+// Simulation runs only when the market has a Currency snapshot (memoised per acquisition content and snapshot).
+const craftEnabled=request=>request?.acquisition?.craft_upper_bound_confirmation!==false;
+// Rares carry their acquisition; magic/normal items (flasks) get one built on demand and are priced as a craft.
+const craftAcquisitionOf=c=>c.acquisition?.schema==='poe-rare-acquisition/1'?c.acquisition:!c.acquisition&&c.kind!=='gem'&&isMagicOrNormalText(c.description)?magicAcquisition(c.description,{slot:c.id}):null;
+const magicMemo=new Map();
+function craftPrices(components,{craft,league,platform,request}){
+ const out=new Map(),options=craftPricingOptions(request);
+ if(craft===false||!craftEnabled(request)||!league||!platform||!components.length)return {enabled:false,out,options};
+ if(typeof craft==='function'){for(const c of components)out.set(c,craft(c));return {enabled:true,out,options};}
+ withCraftPrices(prices=>{
+  if(!prices||String(prices.key).split('+').includes('none'))return;
+  const f=craftPriceFor(options,prices),g=a=>{const key=JSON.stringify([a.operations,a.craftsim_scenario?.target,options.episodes,options.seed,options.base_cost,prices.key]);if(!magicMemo.has(key)){if(magicMemo.size>256)magicMemo.clear();magicMemo.set(key,magicCraftPrice(a,{prices,episodes:options.episodes,seed:options.seed,base_cost:options.base_cost}));}return magicMemo.get(key);};
+  for(const c of components){const a=craftAcquisitionOf(c);let price;try{price=c.acquisition===a?f(a):g(a);}catch(e){price={status:'not_estimable',reason:'error: '+e.message};}out.set(c,{price,snapshot:prices.key,acquisition:a});}
+ },{league,platform});
+ return {enabled:true,out,options};
+}
+export function quoteKit(manifest,data,{request=null,league=null,platform=null,budgetChaos=null,maxAgeDays=7,now=Date.now(),market='auto',craft='auto'}={}){
  if(data)data=importLocalQuotes(data);
  const context=marketContext({request,league,platform,data});({league,platform}=context);
  const budgetContext=chaosBudget({request,budgetChaos});budgetChaos=budgetContext.amount;
+ const isVendor=c=>c.acquisition?.route==='vendor_level_1'&&c.acquisition.confirmed_by_rule===true&&c.kind==='gem';
+ const userQuote=c=>data?.quotes.find(q=>q.id===c.id&&q.variant===c.variant&&(q.quantity??1)===(c.quantity??1));
+ const snapshot=marketRefs(manifest.components.filter(c=>!isVendor(c)&&!userQuote(c)),{market,league,platform,request});
+ const crafted=craftPrices(manifest.components.filter(c=>!userQuote(c)&&craftAcquisitionOf(c)&&craftAcquisitionOf(c).structural?.status!=='fail'),{craft,league,platform,request});
  const rows=manifest.components.map(c=>{
+  const orig=c;
   if(c.acquisition?.route==='vendor_level_1'&&c.acquisition.confirmed_by_rule===true&&c.kind==='gem')return {...c,quote:null,cost_class:'rule_confirmed',reasons:[]};
   const q=data?.quotes.find(q=>q.id===c.id&&q.variant===c.variant&&(q.quantity??1)===(c.quantity??1)),reasons=[];
-  if(!q)reasons.push('variant_quote_missing');
+  if(!q&&(snapshot.refs.has(c)||crafted.out.has(c))){
+   // Order: market snapshot line, then craft upper bound; each keeps its own reasons when it does not confirm.
+   if(snapshot.refs.has(c)){
+    const ref=snapshot.refs.get(c),m=confirmMarketReference(ref,{league,platform,quantity:c.quantity??1,now,maxAgeDays});
+    if(m.status==='confirmed'&&c.acquisition?.structural?.status!=='fail')return {...c,quote:m.quote,cost_class:MARKET_CONFIRMED,reasons:[],market_reference:ref};
+    c={...c,market_snapshot:{status:'not_confirmed',reasons:m.reasons,reference_reason:ref?.reason??null}};
+   }
+   if(crafted.out.has(orig)){
+    const {price,snapshot:snap,acquisition:a}=crafted.out.get(orig)??{},u=craftUpperBound(price,{acquisition:a??c.acquisition,quantity:c.quantity??1,mode:crafted.options.mode,k:crafted.options.k,now,maxAgeDays,snapshot:snap});
+    if(u.status==='confirmed')return {...c,quote:u.quote,cost_class:CRAFT_CONFIRMED,reasons:[]};
+    c={...c,craft_upper_bound:{status:'not_confirmed',reasons:u.reasons}};
+   }
+   reasons.push('variant_quote_missing');
+  }
+  else if(!q)reasons.push('variant_quote_missing');
   else{
    if(data.schema!=='poe-local-prices/2'||q.identity_schema!==IDENTITY_SCHEMA||c.identity_schema!==IDENTITY_SCHEMA)reasons.push('legacy_quote_identity_requires_new_evidence');
    if(!league||!platform)reasons.push('market_context_unconfirmed');
@@ -85,10 +136,13 @@ export function quoteKit(manifest,data,{request=null,league=null,platform=null,b
  });
  const unknown=rows.filter(r=>r.cost_class==='unknown').map(r=>({id:r.id,reasons:r.reasons}));
  const total=k=>rows.filter(r=>r.cost_class===k).reduce((v,r)=>{const rate=r.quote.currency==='divine'?data.conversion.rate:1;return {low:v.low+r.quote.low*rate,high:v.high+r.quote.high*rate};},{low:0,high:0});
- const exact=total('exact'),estimated=total('estimated'),high=exact.high+estimated.high;
+ const userExact=total('exact'),marketExact=total(MARKET_CONFIRMED),craftExact=total(CRAFT_CONFIRMED),exact={low:userExact.low+marketExact.low+craftExact.low,high:userExact.high+marketExact.high+craftExact.high},estimated=total('estimated'),high=exact.high+estimated.high;
  const feasibility=manifest.feasibility??{status:'unknown',reason:'manifest_feasibility_missing'};
- const status=unknown.length||!rows.length||feasibility.status!=='pass'||budgetContext.status!=='confirmed'?'unconfirmed':rows.some(r=>r.cost_class==='estimated')?'estimated':budgetChaos==null?'priced':high<=budgetChaos?'within_budget':'over_budget';
- return {schema:'poe-kit-budget/2',identity_schema:IDENTITY_SCHEMA,status,budget_chaos:budgetChaos,budget_context:budgetContext,quote_transition:data?.schema==='poe-local-prices/1'?{status:'new_evidence_required',from:data.schema,to:'poe-local-prices/2',identity_schema:IDENTITY_SCHEMA}:null,exact_chaos:exact,estimated_chaos:estimated,known_high_chaos:high,unknown,components:rows,feasibility,league,platform,xml_sha256:manifest.xml_sha256,omitted:manifest.omitted??[],limitations:manifest.limitations};
+ const status=unknown.length||!rows.length||feasibility.status!=='pass'||budgetContext.status!=='confirmed'?'unconfirmed':rows.some(r=>r.cost_class==='estimated')?'estimated':budgetChaos==null?'priced':high<=budgetChaos?'within_budget':userExact.high+marketExact.high>budgetChaos||craftExact.high===0?'over_budget':'unconfirmed';
+ // A craft upper bound proves a fit, never an overrun: with it the kit is over budget only when the quoted and
+ // market rows alone exceed the budget; otherwise the verdict stays unconfirmed (craft_upper_bound_exceeds_budget).
+ const statusReason=status==='unconfirmed'&&!unknown.length&&rows.length&&feasibility.status==='pass'&&budgetContext.status==='confirmed'&&budgetChaos!=null&&craftExact.high>0&&high>budgetChaos?'craft_upper_bound_exceeds_budget':null;
+ return {schema:'poe-kit-budget/2',identity_schema:IDENTITY_SCHEMA,status,...(statusReason?{status_reason:statusReason}:{}),budget_chaos:budgetChaos,budget_context:budgetContext,quote_transition:data?.schema==='poe-local-prices/1'?{status:'new_evidence_required',from:data.schema,to:'poe-local-prices/2',identity_schema:IDENTITY_SCHEMA}:null,exact_chaos:exact,exact_breakdown:{user_quote:userExact,[MARKET_CONFIRMED]:marketExact,[CRAFT_CONFIRMED]:craftExact,note:'exact_chaos = dated user quotes + market_snapshot_confirmed rows (poe.ninja snapshot lines) + craft_upper_bound_confirmed rows (craft model upper bounds); only user_quote rows are quotes'},budget_basis:{classes:[...new Set(rows.map(r=>r.cost_class).filter(k=>['exact',MARKET_CONFIRMED,CRAFT_CONFIRMED].includes(k)))],relies_on_craft_estimates:rows.some(r=>r.cost_class===CRAFT_CONFIRMED)},craft_upper_bound_confirmation:crafted.enabled?{enabled:true,confirmed:rows.filter(r=>r.cost_class===CRAFT_CONFIRMED).length,mode:crafted.options.mode,k_status:crafted.options.mode==='craft'?'not_used':crafted.options.k.provenance,note:'Relaxed budget gate by user decision 09.12.2026: rare cost from craft-lab-v2 upper bounds, not quotes'}:{enabled:false,reason:craft===false?'disabled':!craftEnabled(request)?'request_opt_out':'market_context_or_rare_components_missing'},market_snapshot_confirmation:snapshot.enabled?{enabled:true,confirmed:rows.filter(r=>r.cost_class===MARKET_CONFIRMED).length,max_age_days:maxAgeDays}:{enabled:false,reason:market===false?'disabled':!marketConfirmationEnabled(request)?'request_opt_out':'market_context_or_components_missing'},estimated_chaos:estimated,known_high_chaos:high,unknown,components:rows,feasibility,league,platform,xml_sha256:manifest.xml_sha256,omitted:manifest.omitted??[],limitations:manifest.limitations};
 }
 export async function ledgerCommand(args){
  const {positional,options}=flags(args,['xml','quotes','league','platform','budget-chaos','alternatives','out','request','plans'],[]);

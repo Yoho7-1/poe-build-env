@@ -10,7 +10,9 @@
 // Results are cost_class `craft_estimated` (or unknown with a reason): never a quote, never `within_budget`,
 // never certified. Kit verdicts are `estimated_within_budget` / `estimated_over_budget` / `unknown`, separate
 // from the confirmed ledger. Market references are never added to a craft estimate.
-import {compareCraftPolicies,baseFeedLevels} from './craft-estimate.mjs';
+// Since 09.12.2026 (user decision) the ledger may confirm a COMPLETE estimate at its upper bound as a separate class,
+// craft_upper_bound_confirmed (craftUpperBound below); the estimate itself stays craft_estimated.
+import {compareCraftPolicies,baseFeedLevels,craftEstimate} from './craft-estimate.mjs';
 import {openPriceDb,priceContext,quoteNamed,quoteRare} from './prices-model.mjs';
 import {socketCraftPrice,COLOUR_POLICIES} from './socket-craft-price.mjs';
 
@@ -312,4 +314,70 @@ export async function calibrateCommand(args){
  if(!options.file)throw Error(Object.keys(calibrateHelp)[0]);
  const data=readJson(options.file);
  return calibrateK(Array.isArray(data)?data:data.observations);
+}
+
+// ---------- craft upper bound as confirmed cost (user decision 09.12.2026) ----------
+// A complete craft estimate (every component estimated, base included, fresh prices, structure pass) confirms the
+// rare's cost at its upper bound: craft p90 (mode craft), k_high x craft p90 (mode buy) or the larger of the two when
+// the acquisition mode is unknown. It is a separate class: model output, not a quote, with k provenance visible.
+export const CRAFT_CONFIRMED='craft_upper_bound_confirmed';
+export const CRAFT_CONFIRMED_SOURCE='user decision 09.12.2026: rare cost is confirmed by the upper bound of the craft estimate';
+const within=(date,now,days)=>Number.isFinite(Date.parse(date))&&Date.parse(date)<=now&&now-Date.parse(date)<=days*86400000;
+export function craftUpperBound(p,{acquisition=null,quantity=1,mode=null,k=DEFAULT_K,now=Date.now(),maxAgeDays=7,snapshot=null}={}){
+ const reasons=[];
+ if(acquisition&&acquisition.structural?.status!=='pass')reasons.push('craft_structure_'+(acquisition.structural?.status??'unknown'));
+ if(p?.status!=='estimated')reasons.push('craft_'+(p?.reason??p?.status??'price_missing'));
+ else{
+  if(!p.total?.complete)reasons.push('craft_lower_bound_only:'+(p.total?.lower_bound_only_for??[]).join('+'));
+  if(!p.total?.base_included)reasons.push('craft_base_not_included');
+  if(p.finish_component&&!p.finish_component.complete)reasons.push('craft_finish_incomplete');
+  const dates=[...(p.price_dates??[]),...(p.total?.base_included?[p.base_component?.date]:[])];
+  if(dates.some(d=>!within(d,now,maxAgeDays)))reasons.push('craft_prices_outside_window');else if(!dates.length&&!reasons.length)reasons.push('craft_prices_undated');
+ }
+ if(!Number.isInteger(quantity)||quantity<1)reasons.push('copy_quantity_unconfirmed');
+ if(reasons.length)return {status:'not_confirmed',reasons};
+ const m=modeIntervals(p,k),bound=mode==='craft'?m.craft.high:mode==='buy'?m.buy.high:Math.max(m.craft.high,m.buy.high);
+ const total=round2(bound*quantity),dates=[...(p.price_dates??[]),p.base_component?.date].filter(Boolean).sort();
+ return {status:'confirmed',reasons:[],quote:{cost_class:CRAFT_CONFIRMED,user_quote:false,decision:CRAFT_CONFIRMED_SOURCE,currency:'chaos',quantity,low:total,high:total,
+  upper_bound:mode==='craft'?'craft p90':mode==='buy'?'k_high x craft p90':'max(craft p90, k_high x craft p90): acquisition_mode unknown',mode,
+  k_status:mode==='craft'?'not_used':k.provenance,k:{low:k.low,high:k.high,provenance:k.provenance,source:k.source??null,date:k.date??null},
+  craft:{low:p.total.low,mean:p.total.mean,high:p.total.high},best_route:p.best_route,model:'craft-lab-v2',game_validated:false,
+  source:'craft-lab-v2 estimate on poe.ninja snapshot '+(snapshot??'unknown'),snapshot,date:dates.at(-1)??null,price_dates:dates,base:{source:p.base_component?.source??null,date:p.base_component?.date??null},
+  omitted:['market listing of the finished rare','k calibration'+(k.provenance==='assumed'?' (k assumed)':'')]}};
+}
+
+// ---------- magic / normal items (flasks) as a craft (coordinator 09.12.2026, same user decision) ----------
+// Base (BaseType feed; a vendor price is not recorded anywhere, so a base absent from the feed stays unknown)
+// + p90 spend of Transmutation then Alteration spam until every natural target type/tier holds (bench crafts are
+// simulated inside the route). Alteration-only is an upper bound of alt/aug/regal play. Enchant (Instilling Orb)
+// and flask quality (Glassblower's Bauble) are not in craft-lab rules: they are excluded and make it a lower bound.
+export const MAGIC_POLICY=Object.freeze([{when:{rarity:'normal'},action:'Orb of Transmutation'},{action:'Orb of Alteration'}]);
+// Alteration spam needs far more steps than a rare route: max_steps defaults to the craft-lab total-step limit per episode.
+export function magicCraftPrice(acquisition,{prices=null,episodes=40,seed=1,max_steps=Math.min(500,Math.floor(20000/episodes)),base_cost='snapshot',estimate=craftEstimate}={}){
+ const head={schema:SCHEMA,slot:acquisition?.slot??null,base:acquisition?.base??null,model:'craft-lab-v2',route_family:'transmute_alteration',game_validated:false,options:{episodes,seed,max_steps,base_cost},never:NEVER};
+ const out=(status,reason,extra={})=>({...head,status,cost_class:status==='estimated'?'craft_estimated':'unknown',reason,...extra});
+ if(acquisition?.schema!=='poe-rare-acquisition/1')return out('not_estimable','no_acquisition');
+ if(acquisition.structural?.status==='fail')return out('not_estimable','item_structurally_impossible',{reasons:acquisition.structural.failures??[]});
+ if(!acquisition.complete)return out('not_estimable',[...new Set((acquisition.reasons??[]).map(classify))].join(',')||'acquisition_incomplete',{reasons:acquisition.reasons??[]});
+ const ops=acquisition.operations??[];
+ const eldritch=ops.filter(o=>o.op==='implicit'&&o.source!=='base');
+ if(eldritch.length)return out('not_estimable','implicit_outside_route',{reasons:eldritch.map(o=>'implicit:'+o.source+':'+o.mod)});
+ const excluded=[...ops.filter(o=>o.op==='enchant'||o.op==='anoint').map(o=>({op:o.op,detail:o.text,reason:'flask enchant (Instilling Orb) is not in craft-lab rules'})),
+  ...ops.filter(o=>o.op==='quality'&&o.value>0).map(o=>({op:'quality',detail:o.value,reason:"flask quality (Glassblower's Bauble) is not in craft-lab rules"}))];
+ const base=basePrice(acquisition,{prices,base_cost});
+ const targets=acquisition.craftsim_scenario?.target?.all?.length>0,bench=ops.some(o=>o.op==='bench_craft');
+ let spend={p10:0,renewal_mean:0,p90:0},dates=[],route='none (normal base)';
+ if(targets||bench){
+  if(!targets)return out('not_estimable','bench_without_natural_target');
+  const est=estimate(acquisition,{episodes,seed,max_steps,prices,policy:[...MAGIC_POLICY],keep_episodes:true});
+  const chaos=est?.cost?.chaos,wins=est?.simulation?.outcomes?.success??0;
+  if(est?.status!=='estimated')return out('unknown',est?.reason??est?.cost?.reason??'no_success_in_episodes',{base_component:base,excluded_operations:excluded});
+  if(!Number.isFinite(chaos?.chaos))return out('unknown',chaos?.reason??'currency_price_unknown',{base_component:base,excluded_operations:excluded,missing:chaos?.missing??[]});
+  if(wins<MIN_SUCCESSES)return out('unknown','low_sample',{successes:wins,base_component:base,excluded_operations:excluded});
+  const unit={'Chaos Orb':1,...Object.fromEntries((chaos.basis??[]).map(b=>[b.currency,b.chaos_each]))};
+  spend=spendPerSuccess(est.simulation.episode_spend,unit,{seed});dates=chaos.dates??[];route='transmute_alteration';
+ }
+ const baseChaos=base.status==='estimated'?base.chaos:0,missing=[...(base.status==='unknown'?['base']:[]),...excluded.map(e=>e.op)];
+ return out('estimated',null,{best_route:route,spend_per_success:spend,price_dates:dates,base_component:base,excluded_operations:excluded,
+  total:{low:round2(spend.p10+baseChaos),mean:round2(spend.renewal_mean+baseChaos),high:round2(spend.p90+baseChaos),budget_value:'high (p90)',base_included:base.status==='estimated',base_omitted_by_request:base.status==='omitted',complete:missing.length===0,lower_bound_only_for:missing}});
 }

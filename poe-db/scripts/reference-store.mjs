@@ -90,13 +90,17 @@ export function priceQuery(command,text,db,{platform='pc',limit=5,history=false,
   const from=`FROM prices p JOIN price_snapshots s ON s.id=p.snapshot_id WHERE ${conditions.join(' AND ')}`;
   const total=db.prepare(`SELECT COUNT(*) n ${from}`).get(...params).n;
   const rows=db.prepare(`SELECT p.name,p.chaos,p.variant_json,s.id snapshot_id,s.league,s.platform,s.observed_at,s.source_url,s.category ${from} ORDER BY julianday(s.observed_at) DESC,s.rowid DESC,p.ordinal LIMIT ?`).all(...params,limit);
+  const currencyLatest=db.prepare("SELECT p.chaos,s.observed_at,s.id snapshot_id FROM prices p JOIN price_snapshots s ON s.id=p.snapshot_id WHERE p.name='Divine Orb' AND s.category='Currency' AND s.platform=? AND s.league=? ORDER BY julianday(s.observed_at) DESC,s.rowid DESC LIMIT 1");
+  // Same rule as price-refresh currencyConsistency (09.12.2026): compare with the Currency snapshot the calculations use
+  // (the newest, when within one day of the item snapshot); otherwise the nearest one in [-1 day, +5 min].
   const currencyAt=db.prepare("SELECT p.chaos,s.observed_at,s.id snapshot_id FROM prices p JOIN price_snapshots s ON s.id=p.snapshot_id WHERE p.name='Divine Orb' AND s.category='Currency' AND s.platform=? AND s.league=? AND julianday(s.observed_at) BETWEEN julianday(?)-1 AND julianday(?)+5.0/1440 ORDER BY ABS(julianday(s.observed_at)-julianday(?)),s.rowid DESC LIMIT 1");
   return {game:'poe1',patch:'3.30',mode:'softcore',total_matches:total,limit,variant_selection_required:total>1,results:rows.map(({variant_json,...row})=>{
     const variant=JSON.parse(variant_json),itemRate=variant.divineValue>0?row.chaos/variant.divineValue:null;
-    const divine=currencyAt.get(platform,row.league,row.observed_at,row.observed_at,row.observed_at);
+    const latest=currencyLatest.get(platform,row.league),usable=latest&&Math.abs(Date.parse(latest.observed_at)-Date.parse(row.observed_at))<=86400000;
+    const divine=usable?latest:currencyAt.get(platform,row.league,row.observed_at,row.observed_at,row.observed_at);
     const conflict=divine?.chaos>0&&variant.divineValue>=1&&Math.abs(itemRate/divine.chaos-1)>0.25;
     return {...row,variant,age_hours:(Date.now()-Date.parse(row.observed_at))/3600000,sample_warning:typeof variant.count==='number'&&variant.count<5?'Fewer than five source observations; inspect the exact variant and confidence.':undefined,
-      currency_comparison:variant.divineValue>=1?{status:divine?'nearby_snapshot':'unavailable',observed_at:divine?.observed_at??null,snapshot_id:divine?.snapshot_id??null,scope:'Nearest stored currency snapshot from the prior 24 hours, allowing five minutes collection skew; HTTP timestamps do not establish identical market sampling.'}:undefined,
+      currency_comparison:variant.divineValue>=1?{status:divine?(usable?'calculation_snapshot':'nearby_snapshot'):'unavailable',observed_at:divine?.observed_at??null,snapshot_id:divine?.snapshot_id??null,scope:'Newest stored currency snapshot when within one day of the item snapshot (the one calculations use), else the nearest from the prior 24 hours with five minutes collection skew; HTTP timestamps do not establish identical market sampling.'}:undefined,
       quote_warning:conflict?{code:'inconsistent_currency_conversion',item_implied_chaos_per_divine:itemRate,currency_feed_chaos_per_divine:divine.chaos,currency_snapshot_id:divine.snapshot_id,note:'Keep both source estimates; do not convert or total them as one consistent exchange rate.'}:undefined};}),
     selection:history?'all stored snapshots':'latest complete snapshot per category and platform',filters,
     note:'Dated estimates by exact item/variant. Not a current offer or proof of acquisition. Missing variant fields remain unknown; prices can be stale.'};

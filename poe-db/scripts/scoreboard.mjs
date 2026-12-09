@@ -13,7 +13,7 @@ import { workflow } from './design-workflow.mjs';
 import { validateRequest, assertSupportedCriteria, skillThemes } from './design-blueprint.mjs';
 import { classifyPair, summarizeComparison, DEFAULT_THRESHOLDS, EVIDENCE_TIERS } from './search-compare.mjs';
 import { atomicJson, readJson, flags, projectRoot } from './workspace.mjs';
-import { qaScoreboard, compactQa, budgetEstimate, countBudgetEstimates, craftEstimates, countCraftEstimates, QA_CALLS_PER_TASK } from './scoreboard-qa.mjs';
+import { qaScoreboard, compactQa, budgetEstimate, countBudgetEstimates, craftEstimates, countCraftEstimates, priceClasses, countPriceClasses, QA_CALLS_PER_TASK } from './scoreboard-qa.mjs';
 import { strengthWarnings, compactStrength, strengthStatus, strengthRatio, seedScope, DEFAULT_STRENGTH_RATIO } from './scoreboard-strength.mjs';
 
 // Stage handoffs and stored reports carry project-relative paths: run/QA from the project root.
@@ -94,7 +94,7 @@ export function scoreTask(task, report, dir, { gems = loadGems(), policy = DEFAU
   const gate = report?.prototype_gate ?? null, m = report?.metrics ?? {};
   const valid = !!report?.prototype && report?.coverage?.replay?.valid === true;
   return { task: task.id, tier: task.tier, kind: task.kind, status: valid ? 'passed' : report?.prototype ? 'replay_unconfirmed' : 'no_prototype',
-    workflow_status: report?.status ?? null, certified: report?.certified === true, error, budget_estimate: budgetEstimate(report), craft_estimates: craftEstimates(report),
+    workflow_status: report?.status ?? null, certified: report?.certified === true, error, budget_estimate: budgetEstimate(report), craft_estimates: craftEstimates(report), price_classes: priceClasses(report, quotes),
     metrics: Object.fromEntries(['boss_dps', 'rare_dps', 'ehp', 'weakest_max_hit', 'life', 'mana_sustain'].map(k => [k, Number.isFinite(m[k]) ? m[k] : null])),
     constraints: { request_fit: fit }, criteria: list,
     unknowns: { mechanics: gate?.unknown_checks?.length ?? null, failed_checks: gate?.failed_checks?.length ?? null, price_requests: quotes?.requests?.length ?? null, feasibility_actions: quotes?.feasibility_actions?.length ?? null },
@@ -116,7 +116,8 @@ export function summarizeScoreboard(rows) {
     wall_minutes: Math.round(rows.reduce((s, r) => s + (r.wall_ms ?? 0), 0) / 600) / 100,
     // Separate counter for a craft/acquisition budget estimate; it never changes the budget criterion. Absent -> no field.
     ...(e => e ? { budget_estimate: e } : {})(countBudgetEstimates(rows.map(r => r.budget_estimate ?? null))),
-    ...(e => e ? { craft_estimates: e } : {})(countCraftEstimates(rows.map(r => r.craft_estimates ?? null))) };
+    ...(e => e ? { craft_estimates: e } : {})(countCraftEstimates(rows.map(r => r.craft_estimates ?? null))),
+    ...(e => e ? { price_classes: e } : {})(countPriceClasses(rows.map(r => r.price_classes ?? null))) };
 }
 
 // Informational strength warnings (scoreboard-strength.mjs): stored as sb.strength_warnings, compact copy in summary.

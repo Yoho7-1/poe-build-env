@@ -16,6 +16,7 @@
 // categories it touched are flagged inconsistent.
 import { referenceDb } from './reference-store.mjs';
 import { priceFreshness, currencyConsistency, defaultStaleDays, economyCategories } from './price-refresh.mjs';
+import { craftCurrencyCategories } from './fetch-economy.mjs';
 
 export const LEAGUE = 'Covens of Umbra';
 export const DEFAULT_PLATFORM = 'pc';
@@ -26,7 +27,7 @@ export const COMPONENT_KINDS = ['unique', 'gem', 'currency', 'cluster', 'rare'];
 export const KIND_CATEGORIES = {
   unique: UNIQUE_CATEGORIES,
   gem: ['SkillGem'],
-  currency: ['Currency'],
+  currency: ['Currency', ...craftCurrencyCategories],
   cluster: ['ClusterJewel'],
   rare: ['BaseType'], // base only: no feed prices a finished rare item
 };
@@ -115,10 +116,15 @@ function snapshotFor(ctx, category) {
 }
 
 // ---------- named feed components: unique / gem / currency ----------
+// Feed conventions (poe.ninja economy lines): gemQuality is absent for quality 0, links is present only for 5/6
+// links, and uniques without alternate versions carry no variant. PoB's version label "Current" is the item as it
+// drops now; a "Pre x.y" label is a legacy version and is never matched to an unlabelled line.
+const absentMeans = { gemQuality: v => Number(v) === 0, links: v => Number(v) < 5, variant: v => normalize(v) === 'current' };
 function matchesVariant(line, filters) {
   for (const [key, value] of Object.entries(filters ?? {})) {
     if (value == null) continue;
     const actual = line.variant?.[key];
+    if (actual == null && absentMeans[key]?.(value)) continue;
     if (typeof value === 'boolean' ? Boolean(actual) !== value : normalize(actual) !== normalize(value)) return false;
   }
   return true;

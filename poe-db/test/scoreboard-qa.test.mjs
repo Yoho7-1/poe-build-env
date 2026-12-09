@@ -158,3 +158,14 @@ test('scoreboard: craft budget and per-rare craft counters read the fields workf
   assert.equal(summarizeScoreboard([{ ...rows[0], craft_estimates: null }]).craft_estimates, undefined);
   clearCraftPriceCache();
 });
+
+test('price classes keep confirmed classes apart and split budget blockers', async () => {
+  const { priceClasses, countPriceClasses } = await import('../scripts/scoreboard-qa.mjs');
+  const report = { budget: { components: [{ cost_class: 'exact' }, { cost_class: 'market_snapshot_confirmed' }, { cost_class: 'craft_upper_bound_confirmed' }, { cost_class: 'unknown' }] } };
+  const quotes = { requests: [{ kind: 'item', acquisition: { schema: 'poe-rare-acquisition/1' } }, { kind: 'tree_transformation' }, { kind: 'item', description: 'Rarity: MAGIC\nQuicksilver Flask' }, { kind: 'gem', description: 'Empower 4/20' }] };
+  const p = priceClasses(report, quotes);
+  assert.equal(p.by_class.market_snapshot_confirmed, 1); assert.equal(p.by_class.craft_upper_bound_confirmed, 1); assert.equal(p.relies_on_craft_estimates, true);
+  assert.deepEqual(p.budget_blockers, { rare_or_tree: 2, flask_or_magic: 1, no_line_or_ambiguous: 1 });
+  assert.equal(priceClasses({}, quotes), null);
+  const c = countPriceClasses([p, null, p]); assert.equal(c.tasks_counted, 2); assert.equal(c.absent, 1); assert.equal(c.budget_blockers.rare_or_tree, 4); assert.equal(c.tasks_relying_on_craft_estimates, 2);
+});

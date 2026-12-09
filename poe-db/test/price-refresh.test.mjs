@@ -81,3 +81,41 @@ test('refresh stops clearly when the league id is not advertised (stubbed source
     assert.equal(r.added_snapshots, 0);
   } finally { db.close(); }
 });
+
+test('conversion check uses the Currency snapshot that pricing uses, not an older nearer one', () => {
+  // SYNTHETIC: a superseded Currency snapshot just before the item feed and a newer one 6 min after it.
+  const db = referenceDb(':memory:');
+  try {
+    importPrices({ ...base, category: 'Currency', observed_at: '2026-11-20T00:00:00Z', lines: [{ name: 'Divine Orb', chaosValue: 120 }] }, db);
+    importPrices({ ...base, category: 'UniqueArmour', observed_at: '2026-11-20T00:01:00Z', lines: [{ name: 'Test Armour', chaosValue: 400, divineValue: 2 }] }, db);
+    importPrices({ ...base, category: 'Currency', observed_at: '2026-11-20T00:07:00Z', lines: [{ name: 'Divine Orb', chaosValue: 200 }] }, db);
+    const c = priceFreshness(db, { now: Date.parse('2026-11-21T00:00:00Z') }).currency_conversion;
+    const armour = c.categories.find(x => x.category === 'UniqueArmour');
+    assert.equal(armour.currency_feed_chaos_per_divine, 200);
+    assert.equal(armour.currency_snapshot_basis, 'latest_used_for_pricing');
+    assert.equal(armour.status, 'consistent');
+    // A newest Currency snapshot more than a day away from the item feed is not used; the nearest rule applies.
+    importPrices({ ...base, category: 'Currency', observed_at: '2026-11-23T00:00:00Z', lines: [{ name: 'Divine Orb', chaosValue: 300 }] }, db);
+    const far = priceFreshness(db, { now: Date.parse('2026-11-23T01:00:00Z') }).currency_conversion.categories.find(x => x.category === 'UniqueArmour');
+    assert.equal(far.currency_snapshot_basis, 'nearest_in_window');
+    assert.equal(far.currency_feed_chaos_per_divine, 120);
+    assert.equal(far.status, 'inconsistent_currency_conversion');
+  } finally { db.close(); }
+});
+
+test('craft currency categories try the exchange overview, then the stash overview, and skip with a reason', async () => {
+  const db = seeded();
+  try {
+    const exchange = { core: { primary: 'chaos', items: [] }, items: [{ id: 'e1', name: 'Deafening Essence of Greed' }], lines: [{ id: 'e1', primaryValue: 3 }] };
+    const source = async url => {
+      const body = /leagues$/.test(url) ? [{ id: 'Covens', name: 'Covens' }]
+        : /type=Essence/.test(url) && /exchange/.test(url) ? exchange
+        : /type=Fossil/.test(url) && /stash/.test(url) ? { lines: [{ name: 'Pristine Fossil', chaosValue: 2 }] }
+        : { error: 'unknown type' };
+      return { bytes: Buffer.from(JSON.stringify(body)), metadata: { url, sha256: 'x', obtained_at: '2026-12-09T00:00:00Z' }, cache_hit: true };
+    };
+    const r = await refreshPrices({ db, source, delayMs: 0, categories: ['Essence', 'Fossil', 'Omen'] });
+    assert.deepEqual(r.categories.map(c => c.category), ['Essence', 'Fossil']);
+    assert.equal(r.errors.length, 1); assert.equal(r.errors[0].stage, 'Omen'); assert.match(r.errors[0].error, /not served/);
+  } finally { db.close(); }
+});

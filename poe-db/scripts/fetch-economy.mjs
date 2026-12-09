@@ -5,8 +5,31 @@ import {dbRoot,atomicJson} from './workspace.mjs';
 import {cachedSource} from './source-cache.mjs';
 import {referenceDb,importPrices,reindexPriceVariants} from './reference-store.mjs';
 
+// Currency comes from the currency exchange overview (what poe.ninja itself shows): the legacy stash
+// currency/overview averages thin pay/receive samples (09.12.2026: Divine chaosEquivalent 130.8 from 14-20
+// listings vs exchange 250.8 at 3.86M chaos volume, which the item feeds' divineValue also imply).
+export const currencyExchangeUrl=(league='Covens',type='Currency')=>`https://poe.ninja/poe1/api/economy/exchange/current/overview?league=${league}&type=${type}`;
+export function normalizeExchange(body,{category,source,leagueId}) {
+  if(leagueId!=='Covens')throw new Error('Only explicitly selected standard Softcore Covens is accepted');
+  if(!Array.isArray(body.lines)||!Array.isArray(body.items))throw new Error('Unexpected exchange schema: missing lines/items');
+  if(body.core?.primary!=='chaos')throw new Error(`Unexpected exchange primary currency: ${body.core?.primary ?? 'missing'}`);
+  const items=new Map([...(body.core?.items??[]),...body.items].map(i=>[i.id,i]));
+  const lines=[],excluded=[];
+  for(const row of body.lines) {
+    const item=items.get(row.id),name=item?.name,value=row.primaryValue;
+    if(typeof name!=='string'||typeof value!=='number'||!Number.isFinite(value)||value<0) {excluded.push({name:name??row.id??null,reason:'missing_or_invalid_price'});continue;}
+    lines.push({name,chaosValue:value,detailsId:item.detailsId??row.id,exchangeId:row.id,volumePrimaryValue:row.volumePrimaryValue??null,maxVolumeCurrency:row.maxVolumeCurrency??null,maxVolumeRate:row.maxVolumeRate??null,sparkline:row.sparkline??null});
+  }
+  if(!lines.length)throw new Error(`No valid price observations in ${category}`);
+  return {snapshot:{game:'poe1',patch:'3.30',mode:'softcore',league:'Covens of Umbra',api_league_id:leagueId,platform:'pc',
+    category,source_url:source.url,source_sha256:source.sha256,observed_at:source.obtained_at,
+    time_basis:'HTTP response received; underlying market observation times may differ',http_date:source.http_date,
+    quote_kind:'exchange_currency_estimate',lines},excluded};
+}
+
 export function normalizeOverview(body,{category,source,leagueId}) {
   if(leagueId!=='Covens')throw new Error('Only explicitly selected standard Softcore Covens is accepted');
+  if(Array.isArray(body?.items)&&body?.core)return normalizeExchange(body,{category,source,leagueId});
   if(!Array.isArray(body.lines))throw new Error('Unexpected economy schema: missing lines');
   const currency=category==='Currency';
   const lines=[],excluded=[];
@@ -31,8 +54,7 @@ async function main() {
   const db=referenceDb(),results=[],sources=[leaguesSource.metadata],excluded=[];
   try {
     for(const category of categories) {
-      const kind=category==='Currency'?'currency':'item';
-      const url=`https://poe.ninja/poe1/api/economy/stash/current/${kind}/overview?league=Covens&type=${category}`;
+      const url=category==='Currency'?currencyExchangeUrl('Covens',category):`https://poe.ninja/poe1/api/economy/stash/current/item/overview?league=Covens&type=${category}`;
       const data=await cachedSource(url,{offline});sources.push(data.metadata);
       const normalized=normalizeOverview(JSON.parse(data.bytes.toString('utf8')),{category,source:data.metadata,leagueId:'Covens'});
       excluded.push(...normalized.excluded.map(e=>({...e,category})));

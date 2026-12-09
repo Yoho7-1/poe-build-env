@@ -8,14 +8,14 @@ import { createHash } from 'node:crypto';
 import { dbRoot, readJson, flags } from './workspace.mjs';
 import { cachedSource } from './source-cache.mjs';
 import { referenceDb, importPrices, reindexPriceVariants } from './reference-store.mjs';
-import { normalizeOverview } from './fetch-economy.mjs';
+import { normalizeOverview, currencyExchangeUrl } from './fetch-economy.mjs';
 
 // Same list and endpoints as fetch-economy.mjs main() (not exported there).
 export const economyCategories = ['Currency', 'UniqueWeapon', 'UniqueArmour', 'UniqueAccessory', 'UniqueFlask', 'UniqueJewel', 'UniqueTincture', 'SkillGem', 'ClusterJewel', 'BaseType'];
 export const leagueId = 'Covens';
 export const leaguesUrl = 'https://poe.ninja/poe1/api/economy/leagues';
-export const overviewUrl = (category, league = leagueId) =>
-  `https://poe.ninja/poe1/api/economy/stash/current/${category === 'Currency' ? 'currency' : 'item'}/overview?league=${league}&type=${category}`;
+export const overviewUrl = (category, league = leagueId) => category === 'Currency' ? currencyExchangeUrl(league, category) :
+  `https://poe.ninja/poe1/api/economy/stash/current/item/overview?league=${league}&type=${category}`;
 export const defaultStaleDays = 3;
 const round = (v, d = 1) => (v == null ? null : Math.round(v * 10 ** d) / 10 ** d);
 const median = list => { if (!list.length) return null; const s = [...list].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };

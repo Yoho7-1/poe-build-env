@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {dbRoot,hashFile,readJson} from '../scripts/workspace.mjs';
 import {referenceDb,importPrices,priceQuery,importCraftPlan} from '../scripts/reference-store.mjs';
-import {normalizeOverview} from '../scripts/fetch-economy.mjs';
+import {normalizeOverview,currencyExchangeUrl} from '../scripts/fetch-economy.mjs';
+import {overviewUrl} from '../scripts/price-refresh.mjs';
 import {runPob,decodeBuild,inspectBuild,compareResults} from '../scripts/pob.mjs';
 import {cachedSource} from '../scripts/source-cache.mjs';
 
@@ -47,6 +48,19 @@ test('economy normalization preserves zero and excludes unknown prices without i
   assert.equal(result.snapshot.lines[0].chaosValue,0);assert.equal(result.excluded.length,1);
   assert.equal(result.snapshot.api_league_id,'Covens');
   assert.throws(()=>normalizeOverview({lines:[]},{category:'Currency',source,leagueId:'Standard'}));
+});
+
+test('currency comes from the exchange overview: names from items, chaos from primaryValue, unknown ids excluded',()=>{
+  const source={url:currencyExchangeUrl(),sha256:'b'.repeat(64),obtained_at:'2026-12-09T13:20:00Z',http_date:null};
+  assert.match(overviewUrl('Currency'),/\/exchange\/current\/overview\?league=Covens&type=Currency$/);
+  assert.match(overviewUrl('UniqueWeapon'),/\/stash\/current\/item\/overview/);
+  const body={core:{items:[{id:'chaos',name:'Chaos Orb',detailsId:'chaos-orb'},{id:'divine',name:'Divine Orb',detailsId:'divine-orb'}],rates:{divine:0.003988},primary:'chaos',secondary:'divine'},
+    items:[{id:'alch',name:'Orb of Alchemy',detailsId:'orb-of-alchemy'}],
+    lines:[{id:'divine',primaryValue:250.8,volumePrimaryValue:3858226},{id:'chaos',primaryValue:1},{id:'alch',primaryValue:0.2},{id:'ghost',primaryValue:5},{id:'alch2',primaryValue:null}]};
+  const r=normalizeOverview(body,{category:'Currency',source,leagueId:'Covens'});
+  assert.deepEqual(r.snapshot.lines.map(l=>[l.name,l.chaosValue,l.detailsId]),[['Divine Orb',250.8,'divine-orb'],['Chaos Orb',1,'chaos-orb'],['Orb of Alchemy',0.2,'orb-of-alchemy']]);
+  assert.equal(r.snapshot.quote_kind,'exchange_currency_estimate');assert.equal(r.excluded.length,2);
+  assert.throws(()=>normalizeOverview({...body,core:{...body.core,primary:'divine'}},{category:'Currency',source,leagueId:'Covens'}),/primary currency/);
 });
 
 test('cached research sources are readable offline and private ninja APIs cannot be collected',async()=>{

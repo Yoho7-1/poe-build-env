@@ -14,7 +14,7 @@ import {architectureRepairPlans} from './design-architecture-repair.mjs';
 import {resourceModel} from './analysis-core.mjs';
 import {supportUtility} from './support-utility.mjs';
 import {legalizeBuildItems,rareSlotLegality,proposeRareReplacements,generatorItemLegality,legalizeInactiveItemSets,slotCandidates,legalizeItemText} from './rare-replacement.mjs';
-import {triageSeed,repairMoves,mergeChanges,screenVerdict,requirementNames,repairReserve,DEFAULTS as SEED_REPAIR_DEFAULTS,SCHEMA as SEED_REPAIR_SCHEMA} from './design-seed-repair.mjs';
+import {triageSeed,repairMoves,mergeChanges,screenVerdict,requirementNames,repairReserve,reserveLedger,DEFAULTS as SEED_REPAIR_DEFAULTS,SCHEMA as SEED_REPAIR_SCHEMA} from './design-seed-repair.mjs';
 import {replacementCraftOptions,craftPriceFor,withCraftPrices} from './rare-craft-price.mjs';
 // WP5 Build Request Mode: request -> candidate architectures -> PoB prototypes -> hard filters -> Pareto front.
 // Every choice is made by code over local data or by PoB probes; the agent picks the request and interprets.
@@ -1324,6 +1324,8 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
   const repairOptions = { ...SEED_REPAIR_DEFAULTS, ...(request.seed_repair ?? {}) };
   const seedRepairCalcs = jobs.some(j => j.kind === 'seed') ? Math.min(repairReserve(budgetCalcs - reserveFinal, repairOptions), Math.floor(budget.left() / 4)) : 0;
   const jobBudget = budget.sub(Math.max(0, budget.left() - seedRepairCalcs));
+  // Wave 4 (L): seeds keep their no-reserve share; scratch jobs pay the reserve (reserveLedger, design-seed-repair.mjs).
+  const ledger = reserveLedger(seedRepairCalcs, jobs);
   const seedJobs = new Map(jobs.filter(j => j.kind === 'seed').map(j => [j.row.id + '--seed', j]));
   for (const [jobIndex, job] of jobs.entries()) {
     const saved = journal?.state.steps['architecture:' + jobIndex];
@@ -1341,7 +1343,8 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
       continue;
     }
     const jobStart = control.used;
-    const share = jobBudget.sub(Math.max(jobMinimum, Math.min(jobBudget.left() * job.weight / weightLeft, headroom() - (reserveFinal - finalBudget.used) - seedRepairCalcs - 4)), () => control.used - jobStart);
+    const fair = ledger.fair(job, jobBudget.left(), weightLeft);
+    const share = jobBudget.sub(Math.min(jobBudget.left(), Math.max(jobMinimum, Math.min(fair, headroom() - (reserveFinal - finalBudget.used) - seedRepairCalcs - 4))), () => control.used - jobStart);
     weightLeft -= job.weight;
     const { row, candidate } = job;
     const evaluate = () => {

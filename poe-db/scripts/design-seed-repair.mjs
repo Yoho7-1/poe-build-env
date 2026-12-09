@@ -195,6 +195,22 @@ export function runFacts(run) {
 }
 export const isResourceCode = c => RESOURCE_CODES.has(c);
 // Repair reserve taken from the generation budget before the architecture jobs (0 when repairs are off).
+// Wave 4 (L): the repair reserve is paid by scratch jobs in proportion to their weight; seed jobs get the share they
+// would get with no reserve. At 3b a smaller seed share truncated the support probe and cost three tasks their only
+// passing prototype. fair(job, left, weightLeft): left = job budget still free (reserve excluded). Without scratch jobs
+// seeds still see the reserve in fair(); the caller caps every share by what is actually left.
+export function reserveLedger(reserve, jobs) {
+  let debt = reserve, scratchWeight = jobs.filter(j => j.kind === 'scratch').reduce((x, j) => x + j.weight, 0);
+  return {
+    fair(job, left, weightLeft) {
+      let f = (left + debt) * job.weight / weightLeft;
+      if (job.kind === 'scratch' && scratchWeight > 0) { const paid = debt * job.weight / scratchWeight; f -= paid; debt -= paid; scratchWeight -= job.weight; }
+      return f;
+    },
+    get debt() { return debt; },
+  };
+}
+
 export function repairReserve(total, options = {}) {
   if (options.enabled === false) return 0;
   const o = { ...DEFAULTS, ...options };

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { triageSeed, repairMoves, mergeChanges, screenVerdict, repairReserve, supportsByWeakness, requirementNames } from '../scripts/design-seed-repair.mjs';
+import { triageSeed, repairMoves, mergeChanges, screenVerdict, repairReserve, reserveLedger, supportsByWeakness, requirementNames } from '../scripts/design-seed-repair.mjs';
 import { baseSwapCandidates } from '../scripts/rare-replacement.mjs';
 
 const gem = (name, extra = {}) => ({ id: name, name, is_support: false, types: [], minion_types: [], pob_known: true, eligibility: 'released_in_client', ...extra });
@@ -79,4 +79,13 @@ test('baseSwapCandidates: unreleased base -> released bases of the class, re-app
 test('repairReserve: share of the budget, capped, off when disabled', () => {
   assert.equal(repairReserve(160), 16); assert.equal(repairReserve(1000), 16); assert.equal(repairReserve(60), 6);
   assert.equal(repairReserve(160, { enabled: false }), 0); assert.equal(repairReserve(160, { max_calcs: 8 }), 8);
+});
+
+test('reserveLedger: seeds keep their no-reserve share, scratch jobs pay the reserve', () => {
+  const jobs = [{ kind: 'seed', weight: 2 }, { kind: 'scratch', weight: 1 }, { kind: 'seed', weight: 2 }, { kind: 'scratch', weight: 1 }];
+  const run = (reserve, left) => { const l = reserveLedger(reserve, jobs); let w = 6; return jobs.map(j => { const f = l.fair(j, left, w); left -= f; w -= j.weight; return f; }); };
+  const without = run(0, 116), withReserve = run(16, 100);
+  for (const i of [0, 2]) assert.ok(Math.abs(withReserve[i] - without[i]) < 1e-9);
+  assert.ok(Math.abs((without[1] + without[3]) - (withReserve[1] + withReserve[3]) - 16) < 1e-9);
+  assert.ok(Math.abs(withReserve.reduce((a, b) => a + b, 0) - 100) < 1e-9);
 });

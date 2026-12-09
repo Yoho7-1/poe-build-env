@@ -127,3 +127,11 @@ test('a missing Item Level line is not a structural unknown when every explicit 
  assert(!a.reasons.includes('item_level_unknown'),JSON.stringify(a.reasons));
  assert.match(a.operations[0].item_level_basis,/item_level_min to 86/);
 });
+
+test('implicit affix capacity applied by appraisal: too many affixes is structural, no capacity unknown',{skip:!fs.existsSync(path.join(projectRoot,'poe-db/cache/knowledge/mods.json'))},()=>{
+ const simplex=(...lines)=>['Rarity: RARE','S','Simplex Amulet','Item Level: 84','Implicits: 4','-2 Prefix Modifiers allowed','-1 Suffix Modifier allowed','Implicit Modifiers Cannot Be Changed','100% increased Explicit Modifier magnitudes',...lines].join('\n');
+ const one=rareAcquisition(simplex('+110 to Dexterity','+180 to maximum Life'),{slot:'Amulet'});
+ assert.ok(!one.reasons.includes('modified_affix_capacity_unverified'));assert.notEqual(one.structural.status,'fail');
+ const two=rareAcquisition(simplex('+110 to Dexterity','+180 to maximum Life','+80 to maximum Mana'),{slot:'Amulet'});
+ assert.equal(two.structural.status,'fail');assert.ok(two.structural.failures.includes('too_many_prefixes'));
+});

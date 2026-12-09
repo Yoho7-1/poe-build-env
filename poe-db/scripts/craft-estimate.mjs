@@ -37,7 +37,7 @@ function resolvePolicy(policy){
  throw Error('policy must be a known id or an array of craftsim policy rules');
 }
 // Chaos value only from exact dated Currency quotes; anything else keeps the counts alone.
-function toChaos(counts,prices){
+export function toChaos(counts,prices){
  if(!prices)return {chaos:null,reason:'no_price_context'};
  if(prices.inconsistent_categories?.has?.('Currency'))return {chaos:null,reason:'inconsistent_currency_conversion'};
  let chaos=0;const basis=[],missing=[],unavailable=[],now=prices.now??Date.now();
@@ -130,6 +130,12 @@ export function craftEstimate(acquisition,{episodes=40,seed=1,policy=null,max_st
   coverage:{target:'natural affix types/tiers; exact roll thresholds omitted',bench:benchIds.length?'simulated':'not_required',base_cost:start.start_cost==null?'omitted':'included',finished_item_price:false},interpretation:INTERPRETATION,never:['exact','within_budget']};
 }
 
+// Item levels of the plain (uninfluenced) BaseType feed lines of a base, ascending; [] when absent.
+export function baseFeedLevels(ctx,name){
+ const snap=ctx?.snapshots?.get?.('BaseType');if(!snap||!ctx.db?.prepare)return [];
+ const rows=ctx.db.prepare('SELECT variant_json FROM prices WHERE snapshot_id=? AND name=? COLLATE NOCASE').all(snap.id,name);
+ return [...new Set(rows.map(r=>JSON.parse(r.variant_json)).filter(v=>v?.variant==null&&Number.isFinite(v?.levelRequired)).map(v=>v.levelRequired))].sort((a,b)=>a-b);
+}
 // Local price adapter (read-only snapshot; no network). Returns null when no snapshot is available.
 export async function priceAdapter({platform}={}){
  try{
@@ -137,7 +143,7 @@ export async function priceAdapter({platform}={}){
   const ctx=priceContext({db:openPriceDb(),...(platform?{platform}:{})});
   // base: BaseType snapshot line of a base at an item level (quoteRare carries base_price_chaos; its affix band is not used).
   // key: snapshot ids, so cached craft prices are not reused across snapshots.
-  return {quote:c=>quoteNamed(c,ctx),base:c=>quoteRare({kind:'rare',...c},ctx),key:['Currency','BaseType'].map(k=>ctx.snapshots.get(k)?.id??'none').join('+'),now:ctx.now,inconsistent_categories:ctx.inconsistent_categories,platform:ctx.platform,league:ctx.league,close:()=>{try{ctx.db.close?.();}catch{}}};
+  return {quote:c=>quoteNamed(c,ctx),base:c=>quoteRare({kind:'rare',...c},ctx),baseLevels:name=>baseFeedLevels(ctx,name),key:['Currency','BaseType'].map(k=>ctx.snapshots.get(k)?.id??'none').join('+'),now:ctx.now,inconsistent_categories:ctx.inconsistent_categories,platform:ctx.platform,league:ctx.league,close:()=>{try{ctx.db.close?.();}catch{}}};
  }catch{return null;}
 }
 

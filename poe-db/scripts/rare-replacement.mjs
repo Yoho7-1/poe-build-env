@@ -106,6 +106,45 @@ export function legalizeBuildItems(build, { legalityOf = defaultLegality } = {})
   return { replace_items, slots, unavailable_left: slots.filter(s => s.status !== 'legalized').map(s => s.slot) };
 }
 
+// Items kept only by inactive item sets of a delivered XML (the author's other gear sets) are never calculated, but
+// they are delivered. A legacy base implicit range is rewritten in place (line-exact; ModRange ids stay aligned);
+// anything else unavailable (a line drop would shift ModRange ids, or not legalizable) is removed from those sets and
+// its Item element deleted. Returns { xml, changed, rows }.
+const xmlEscape = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+export function legalizeInactiveItemSets(xml, { decode, legalityOf = defaultLegality } = {}) {
+  const { root } = decode(xml), asList = v => (v == null ? [] : Array.isArray(v) ? v : [v]);
+  const sets = asList(root.Items?.ItemSet), activeId = String(root.Items?.activeItemSet ?? sets[0]?.id ?? '1');
+  const active = new Set(), inactiveRefs = new Map();
+  for (const s of sets) for (const slot of asList(s.Slot)) {
+    const id = String(slot.itemId ?? '0'); if (id === '0') continue;
+    if (String(s.id) === activeId) active.add(id); else { if (!inactiveRefs.has(id)) inactiveRefs.set(id, []); inactiveRefs.get(id).push({ set: String(s.id), slot: slot.name }); }
+  }
+  for (const spec of asList(root.Tree?.Spec)) for (const j of asList(spec.Socket)) active.add(String(j.itemId));
+  const texts = new Map(asList(root.Items?.Item).map(i => [String(i.id), typeof i === 'string' ? i : (i.text ?? '')]));
+  // Orphans (no set, no jewel socket; e.g. the author item an active-set replacement superseded) are delivered too.
+  for (const id of texts.keys()) if (!active.has(id) && !inactiveRefs.has(id)) inactiveRefs.set(id, []);
+  let out = xml; const rows = [];
+  for (const [id, refs] of inactiveRefs) {
+    if (active.has(id) || !isRareText(texts.get(id))) continue;
+    const slot = refs[0]?.slot.replace(/ Swap$/, '') ?? null, text = texts.get(id);
+    const l = legalizeItemText(text, { slot, legalityOf });
+    if (l.status === 'unchanged') continue;
+    const block = new RegExp(`<Item id="${id}"[^>]*>[\\s\\S]*?</Item>`), m = block.exec(out);
+    if (!m) { rows.push({ id, sets: refs, status: 'item_block_not_found' }); continue; }
+    const inPlace = l.status === 'legalized' && l.edits.every(e => e.op === 'implicit_to_3_30_range');
+    if (inPlace) {
+      let b = m[0], ok = true;
+      for (const e of l.edits) { const from = xmlEscape(e.from), to = xmlEscape(e.to), at = b.split('\n').findIndex(x => x.trim() === from.trim()); if (at < 0) { ok = false; break; } const ls = b.split('\n'); ls[at] = ls[at].replace(from.trim(), to.trim()); b = ls.join('\n'); }
+      if (ok) { out = out.replace(m[0], b); rows.push({ id, sets: refs, status: 'legalized_in_place', edits: l.edits.map(e => ({ op: e.op, mod: e.mod, from: e.from, to: e.to })) }); continue; }
+    }
+    // Remove from every inactive set, then the element itself (it is referenced by no active slot or jewel socket).
+    for (const r of new Set(refs.map(x => x.set))) out = out.replace(new RegExp(`(<ItemSet id="${r}"[^>]*>[\\s\\S]*?</ItemSet>)`), setBlock => setBlock.replace(new RegExp(`itemId="${id}"`, 'g'), 'itemId="0"'));
+    out = out.replace(new RegExp(`[ \\t]*<Item id="${id}"[^>]*>[\\s\\S]*?</Item>[ \\t]*\\r?\\n?`), '');
+    rows.push({ id, sets: refs, status: 'removed', reason: l.status === 'legalized' ? 'legalization_drops_a_line' : 'not_legalizable', unavailable: l.before?.unavailable ?? [], unresolved: l.unresolved });
+  }
+  return { xml: out, changed: out !== xml, rows };
+}
+
 // Pure: legality summary of a calculated state (design-state feasibility items) for the generator result.
 export function generatorItemLegality(state) {
   const items = (state?.validation?.feasibility?.items ?? []).filter(i => i.legality_status);
@@ -155,7 +194,7 @@ export function uniqueScore(candidate, authorText, axes = broadAxes, family = nu
   const shared = new Set(lineList(candidate.changes.replace_items[0].text).map(lineTemplate).filter(t => own.has(t))).size;
   return itemProposalScore(candidate, axes, family) + shared;
 }
-export function slotCandidates({ file, slot, text, legal = null, ctx = null, budgetChaos = null, neighbourLimit = 2, uniqueLimit = 2, craftPrice = null, uniquesOf = generateUniqueCandidates, legalityOf = defaultLegality, axes = broadAxes, family = null }) {
+export function slotCandidates({ file, slot, text, legal = null, ctx = null, budgetChaos = null, neighbourLimit = 2, uniqueLimit = 2, craftPrice = null, uniquesOf = generateUniqueCandidates, legalityOf = defaultLegality, axes = broadAxes, family = null, marketPriceOf = marketPrice }) {
   const out = [], omitted = [], sockets = socketsOf(text);
   const start = legal?.status === 'legalized' ? legal.text : text;
   if (legal?.status === 'legalized') out.push({ id: `legalize-${key(slot)}`, slot, source: 'author_item_legalized', edits: legal.edits, text: legal.text, legality: legal.after?.status ?? 'unknown', price: rarePrice(legal.text, slot, craftPrice) });
@@ -173,7 +212,7 @@ export function slotCandidates({ file, slot, text, legal = null, ctx = null, bud
   let pool = { candidates: [] };
   try { pool = uniquesOf({ file, slot }); } catch (e) { omitted.push({ pool: 'uniques', reason: String(e.message).slice(0, 120) }); }
   const priced = pool.candidates.map(c => ({ c, text: withSockets(c.changes.replace_items[0].text, sockets) }))
-    .map(x => ({ ...x, price: marketPrice(slot, x.text, ctx) }))
+    .map(x => ({ ...x, price: marketPriceOf(slot, x.text, ctx) }))
     .filter(x => { if (x.price.price_class !== 'market_reference') return false; if (budgetChaos != null && x.price.chaos > budgetChaos) { omitted.push({ id: x.c.id, reason: 'over_budget' }); return false; } return true; })
     .map(x => ({ ...x, score: uniqueScore(x.c, text, axes, family) }))
     .sort((a, b) => b.score - a.score || a.price.chaos - b.price.chaos || a.c.id.localeCompare(b.c.id));
@@ -226,17 +265,17 @@ const metricsOf = run => {
 // are measured on the legal build). With a request budget, rares without a price (every finished rare) are budget
 // targets: priced proposals are measured singly on top of the applied set and reported; they are applied only with
 // applyBudget (a selection decision that belongs to the caller).
-export function proposeRareReplacements({ file, build: given = null, request = {}, ctx = null, baseline, baselineFailures = [], evaluate, maxCalcs = 6, applyBudget = false, neighbourLimit = 2, uniqueLimit = 2, craftPrice = null, uniquesOf = generateUniqueCandidates, legalityOf = defaultLegality, axes = broadAxes, family = null }) {
+export function proposeRareReplacements({ file, build: given = null, request = {}, ctx = null, baseline, baselineFailures = [], evaluate, maxCalcs = 6, applyBudget = false, neighbourLimit = 2, uniqueLimit = 2, craftPrice = null, uniquesOf = generateUniqueCandidates, legalityOf = defaultLegality, axes = broadAxes, family = null, marketPriceOf = marketPrice }) {
   const build = given ?? readBuild(file), rows = rareSlotLegality(build, { legalityOf });
   const budgetChaos = Number.isFinite(request?.budget?.amount) && /^chaos$/i.test(request.budget.currency ?? 'chaos') ? request.budget.amount : null;
   const budgetMode = Number.isFinite(request?.budget?.amount);
   const targets = [...rows.filter(r => r.status === 'unavailable_in_league').map(r => ({ ...r, reason: 'unavailable_in_league' })),
     ...(budgetMode ? rows.filter(r => r.status !== 'unavailable_in_league').sort((a, b) => (a.status === 'unknown' ? 0 : 1) - (b.status === 'unknown' ? 0 : 1)).map(r => ({ ...r, reason: 'unpriced_rare_under_budget' })) : [])];
-  let used = 0, lastApplied = null; const applied = new Map(), slots = [], base = metricsOf(baseline);
+  let used = 0, lastApplied = null; const applied = new Map(), selectedUniques = new Map(), slots = [], base = metricsOf(baseline);
   const changesWith = extra => ({ replace_items: [...new Map([...applied, ...extra.map(x => [x.slot, x])]).values()].map(x => ({ slot: x.slot, text: x.text })) });
   const plans = targets.map(t => {
     const legal = t.reason === 'unavailable_in_league' ? legalizeItemText(t.text, { slot: t.slot, legalityOf }) : null;
-    const { candidates, omitted } = slotCandidates({ file, slot: t.slot, text: t.text, legal, ctx, budgetChaos, neighbourLimit, uniqueLimit, craftPrice, uniquesOf, legalityOf, axes, family });
+    const { candidates, omitted } = slotCandidates({ file, slot: t.slot, text: t.text, legal, ctx, budgetChaos, neighbourLimit, uniqueLimit, craftPrice, uniquesOf, legalityOf, axes, family, marketPriceOf });
     const row = { slot: t.slot, target: t.reason, before: { legality: t.status, reasons: t.reasons, price_class: 'unknown', price_reason: 'rare_not_in_feed' }, legalize: legal ? { status: legal.status, edits: legal.edits, unresolved: legal.unresolved } : null, candidates: [], selected: null, omitted };
     const recs = candidates.map(c => { const rec = { id: c.id, source: c.source, operation: c.operation ?? null, name: c.name ?? null, legality: c.legality, price: c.price, edits: c.edits ?? null, proposal_score: c.proposal_score ?? null, evaluated: false, gate: null }; row.candidates.push(rec); return { c, rec }; });
     // Budget targets: only proposals that carry a price help the budget; unknown-priced neighbours are listed, not run.
@@ -247,6 +286,8 @@ export function proposeRareReplacements({ file, build: given = null, request = {
   const tryOne = (plan, { c, rec }) => {
     // Two slots never get the same unique applied (unique-limited items and double counting are not modelled here).
     if (c.name && [...applied.values()].some(a => a.name === c.name)) { rec.skipped = 'unique_already_applied'; return; }
+    // A unique already selected for another slot is not measured again: one item cannot fill two slots of the kit.
+    if (c.name && selectedUniques.has(c.name) && selectedUniques.get(c.name) !== c.slot) { rec.skipped = 'unique_already_selected:' + selectedUniques.get(c.name); return; }
     if (used >= maxCalcs) { rec.skipped = 'omitted_budget'; return; }
     let res; try { res = evaluate(changesWith([{ slot: c.slot, text: c.text }])); } catch (e) { res = { run: { error: String(e.message).slice(0, 200) } }; }
     used++;
@@ -256,7 +297,7 @@ export function proposeRareReplacements({ file, build: given = null, request = {
     rec.gate.reasons = rec.gate.reasons.filter(r => r !== 'validation:item_unavailable_in_league' || stillUnavailable(res.state, applied, c.slot));
     rec.gate.passed = rec.gate.reasons.length === 0;
     if (rec.gate.passed && !plan.row.selected) {
-      plan.row.selected = c.id;
+      plan.row.selected = c.id; if (c.name) selectedUniques.set(c.name, c.slot);
       if (plan.t.reason === 'unavailable_in_league' || applyBudget) { applied.set(c.slot, { slot: c.slot, text: c.text, id: c.id, name: c.name ?? null }); lastApplied = { run: res.run, artifact: res.artifact ?? null }; }
     }
   };
@@ -267,17 +308,53 @@ export function proposeRareReplacements({ file, build: given = null, request = {
   const budgetPlans = plans.filter(p => p.t.reason !== 'unavailable_in_league');
   for (let rank = 0; budgetPlans.some(p => p.runnable.length > rank); rank++)
     for (const plan of budgetPlans) { const x = plan.runnable[rank]; if (!x) continue; if (plan.row.selected) { x.rec.skipped = 'slot_has_passing_proposal'; continue; } tryOne(plan, x); }
+  // Kit check: the passing budget proposals measured singly are measured together once, only when every one of them
+  // is fully priced and their selection sum fits the budget (no PoB call otherwise). With applyBudget the cumulative
+  // applied evaluation already is the kit measurement.
+  const kit = budgetKit({ plans: budgetPlans, budgetChaos, applyBudget, lastApplied, base, run: extra => { const res = evaluate(changesWith(extra)); used++; return res; }, canRun: () => used < maxCalcs, judge: (res, members) => { const g = gateVerdict({ run: res.run, state: res.state, baseline, baselineFailures, request }); g.reasons = g.reasons.filter(r => r !== 'validation:item_unavailable_in_league' || members.some(m => stillUnavailable(res.state, applied, m.slot))); g.passed = g.reasons.length === 0; return g; } });
   const all = slots.flatMap(s => s.candidates);
   const unavailable = slots.filter(s => s.target === 'unavailable_in_league');
+  const budgetSelected = slots.filter(s => s.target !== 'unavailable_in_league' && s.selected);
+  const selectedNames = budgetSelected.map(s => s.candidates.find(c => c.id === s.selected)?.name).filter(Boolean);
   return { schema: SCHEMA, file, budget_chaos: budgetChaos, calcs: { used, limit: maxCalcs }, baseline: metricsOf(baseline), slots,
-    changes: applied.size ? changesWith([]) : null, applied: [...applied.values()].map(x => ({ slot: x.slot, id: x.id })),
+    changes: applied.size ? changesWith([]) : null, applied: [...applied.values()].map(x => ({ slot: x.slot, id: x.id })), kit,
     // The evaluation that carried the whole applied set (each selection is measured on top of the earlier ones).
     final: lastApplied && { calculation_id: lastApplied.run?.calculation_id ?? null, artifact: lastApplied.artifact }, final_run: lastApplied?.run ?? null,
     counts: { rares: rows.length, by_legality: count(rows.map(r => r.status)), unavailable: unavailable.length, unavailable_replaced: unavailable.filter(s => s.selected).length,
-      budget_targets: slots.length - unavailable.length, budget_with_passing_priced_proposal: slots.filter(s => s.target !== 'unavailable_in_league' && s.selected).length,
+      // One unique counted once even if it passed in two slots (it can fill only one of them).
+      budget_targets: slots.length - unavailable.length, budget_with_passing_priced_proposal: budgetSelected.length - (selectedNames.length - new Set(selectedNames).size),
+      budget_kit: kit.status,
       proposals: all.length, evaluated: all.filter(c => c.evaluated).length, passed: all.filter(c => c.gate?.passed).length, by_price_class: count(all.map(c => c.price.price_class)),
       passed_by_price_class: count(all.filter(c => c.gate?.passed).map(c => c.price.price_class)) },
     rules: ['market_reference is a dated snapshot reference, never a quote or confirmed budget', 'craft_estimated is an estimate, never a quote', 'unknown stays unknown with a reason; nothing is priced at zero', 'unavailable rares are applied only through a passing PoB gate; budget proposals are reported, applied only on request'] };
+}
+// Price of one proposal for the kit sum: classes kept apart (market reference / craft estimate); unknown or a lower-bound
+// craft estimate makes the kit sum not fully priced.
+function kitPrice(rows) {
+  const by = { market_reference: 0, craft_estimated: 0 }, lower = [], unpriced = [];
+  for (const r of rows) {
+    const p = r.price;
+    if (p.price_class === 'market_reference' && Number.isFinite(p.chaos)) by.market_reference += p.chaos;
+    else if (p.price_class === 'craft_estimated' && Number.isFinite(p.chaos)) { by.craft_estimated += p.chaos; if (p.complete !== true) lower.push(r.slot); }
+    else unpriced.push(r.slot);
+  }
+  const r2 = x => Math.round(x * 100) / 100;
+  return { market_reference_chaos: r2(by.market_reference), craft_estimated_high_chaos: r2(by.craft_estimated), selection_sum_chaos: r2(by.market_reference + by.craft_estimated), lower_bound_slots: lower, unpriced_slots: unpriced,
+    note: 'selection heuristic over the replaced slots only (market reference + craft p90); not a quote, not a budget verdict; the other items of the build are not in this sum' };
+}
+export function budgetKit({ plans, budgetChaos, applyBudget, lastApplied, base, run, canRun, judge }) {
+  const members = plans.filter(p => p.row.selected).map(p => { const rec = p.row.candidates.find(c => c.id === p.row.selected); const x = p.runnable.find(r => r.rec === rec); return { slot: p.row.slot, id: rec.id, name: rec.name ?? null, price: rec.price, text: x?.c.text ?? null, rec }; });
+  if (!members.length) return { status: 'no_passing_proposal', members: [] };
+  const price = kitPrice(members), list = members.map(m => ({ slot: m.slot, id: m.id, name: m.name, price_class: m.price.price_class }));
+  const head = { members: list, price, budget_chaos: budgetChaos };
+  if (price.unpriced_slots.length || price.lower_bound_slots.length) return { ...head, status: 'not_fully_priced' };
+  if (budgetChaos != null && price.selection_sum_chaos > budgetChaos) return { ...head, status: 'selection_sum_above_budget' };
+  if (members.length === 1) return { ...head, status: 'passed', evaluated: false, basis: 'single member: its own measurement is the kit', gate: members[0].rec.gate, delta: members[0].rec.delta ?? null };
+  if (applyBudget && lastApplied) return { ...head, status: 'passed', evaluated: false, basis: 'applied cumulatively: the last applied evaluation carries the kit', calculation_id: lastApplied.run?.calculation_id ?? null };
+  if (!canRun()) return { ...head, status: 'omitted_budget' };
+  let res; try { res = run(members.map(m => ({ slot: m.slot, text: m.text }))); } catch (e) { res = { run: { error: String(e.message).slice(0, 200) } }; }
+  const gate = judge(res, members), metrics = metricsOf(res.run);
+  return { ...head, status: gate.passed ? 'passed' : 'failed', evaluated: true, calculation_id: res.run?.calculation_id ?? null, gate, metrics, delta: deltaOf(metrics, base) };
 }
 // The legality failure of the evaluated XML belongs to the replaced slot only when that slot is still unavailable.
 function stillUnavailable(state, applied, slot) {

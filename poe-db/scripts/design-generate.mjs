@@ -13,8 +13,8 @@ import {rareConflictDrops} from './design-acquisition.mjs';
 import {architectureRepairPlans} from './design-architecture-repair.mjs';
 import {resourceModel} from './analysis-core.mjs';
 import {supportUtility} from './support-utility.mjs';
-import {legalizeBuildItems,rareSlotLegality,proposeRareReplacements,generatorItemLegality} from './rare-replacement.mjs';
-import {craftPricingOptions,rareCraftPrice,withCraftPrices} from './rare-craft-price.mjs';
+import {legalizeBuildItems,rareSlotLegality,proposeRareReplacements,generatorItemLegality,legalizeInactiveItemSets} from './rare-replacement.mjs';
+import {replacementCraftOptions,craftPriceFor,withCraftPrices} from './rare-craft-price.mjs';
 // WP5 Build Request Mode: request -> candidate architectures -> PoB prototypes -> hard filters -> Pareto front.
 // Every choice is made by code over local data or by PoB probes; the agent picks the request and interprets.
 //   candidates : knowledge DB active gems (types/tags) x requested ascendancies, scored by design-blueprint rules
@@ -34,7 +34,7 @@ import { orderByModel, modelProvenance } from './model-order.mjs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { dbRoot, projectRoot, flags, readJson, atomicJson, resolveBaseXml } from './workspace.mjs';
-import { runPob, newPob, inspectBuild, scenarios, pobConfigVars } from './pob.mjs';
+import { runPob, newPob, inspectBuild, scenarios, pobConfigVars, decodeBuild } from './pob.mjs';
 import { validatePrototype, specFromInspect, supportProbeVeto, externalSourceNeeds } from './mechanic-validate.mjs';
 import { foundationReport, chooseNormGroup, sustainComponents, corpusNorms } from './corpus-norms.mjs';
 import { loadTree, rootsFor, distances, connectOne, allocationRoutes, treeSpecFields } from './tree-graph.mjs';
@@ -850,6 +850,11 @@ function finishPrototype({ id, dir, file, final, finalChanges, request, row, bud
   const rareReplacement=replaceUnavailableRares({id,dir,xml,final,request,budget,authorItems,legalization:proto.legalization??null});
   if(rareReplacement?.applied?.length&&rareReplacement.final_artifact){fs.copyFileSync(rareReplacement.final_artifact,xml);final=rareReplacement.final_run;}
   if(rareReplacement){delete rareReplacement.final_run;delete rareReplacement.final_artifact;}
+  // Inactive item sets and orphan items of the author are delivered with the XML but never calculated: legacy base
+  // implicit ranges are rewritten in place, anything else unavailable is removed (no PoB call; the active set is unchanged).
+  let inactiveItems=null;
+  try{const r=legalizeInactiveItemSets(fs.readFileSync(xml,'utf8'),{decode:decodeBuild});if(r.changed)fs.writeFileSync(xml,r.xml);inactiveItems=r.rows.length?{changed:r.changed,rows:r.rows}:null;}
+  catch(e){inactiveItems={error:String(e.message).slice(0,200)};}
   const exported=verifyStateExport({state:calculatedState({xml:fs.readFileSync(xml,'utf8'),run:final,scenario:'sustained',authorItems}),expectedRun:final,scenario:'sustained'}); budget.take(1);
   final=exported.run; atomicJson(xml+'.state.json',exported.state);
   // Evidence is bound to the exported artifact, never to the earlier shortlist combination.
@@ -906,7 +911,7 @@ function finishPrototype({ id, dir, file, final, finalChanges, request, row, bud
   let foundation = null;
   try { const fr = foundationReport({ file: xml, ascendancy: row.ascendancy ?? null }); foundation = { ...reconcileFoundation(fr.check, layers), norm_group: fr.norm_group, profile: fr.foundation }; }
   catch (e) { foundation = { error: e.message.slice(0, 300) }; }
-  return { id, status: failures.length ? 'rejected' : 'passed', failures, metrics: m, architecture_repair:architectureRepair,final_support_evidence:finalSupportEvidence,item_legality:itemLegality,rare_replacement:rareReplacement,item_repair:itemRepair,curse_repair:curseRepair,joint_search:joint,xml: path.relative(projectRoot, xml),
+  return { id, status: failures.length ? 'rejected' : 'passed', failures, metrics: m, architecture_repair:architectureRepair,final_support_evidence:finalSupportEvidence,item_legality:itemLegality,rare_replacement:rareReplacement,inactive_item_sets:inactiveItems,item_repair:itemRepair,curse_repair:curseRepair,joint_search:joint,xml: path.relative(projectRoot, xml),
     export_verification:{valid:exported.valid,key:exported.state.key,differences:exported.differences,state_file:path.relative(projectRoot,xml+'.state.json')}, calculation_id: final.calculation_id, encounters: { boss: boss?.calculation_id ?? null, rare: rare?.calculation_id ?? null },
     mechanics: mechanics && (mechanics.error ? mechanics : { valid: mechanics.valid, counts: mechanics.counts, flagged: mechanics.checks.filter(c => ['fail', 'warn'].includes(c.status)) }), foundation };
 }
@@ -920,7 +925,8 @@ function replaceUnavailableRares({ id, dir, xml, final, request, budget, authorI
   const rows = rareSlotLegality(readBuild(xml)), unavailable = rows.filter(r => r.status === 'unavailable_in_league');
   const opt = request.rare_replacement ?? {}, budgetMode = !!authorItems && Number.isFinite(request.budget?.amount) && opt.budget !== false && rows.length > 0;
   if (!unavailable.length && !budgetMode) return legalization?.slots?.length ? { schema: 'poe-rare-replacement/1', legalization: legalization.slots, slots: [], calcs: { used: 0, limit: 0 } } : null;
-  const want = opt.max_calcs ?? (unavailable.length * 2 + (budgetMode ? 2 : 0));
+  // Budget mode: two single proposals plus one joint kit check (run only when the kit is fully priced and in budget).
+  const want = opt.max_calcs ?? (unavailable.length * 2 + (budgetMode ? 3 : 0));
   const maxCalcs = Math.max(0, Math.min(want, budget.left() - RARE_REPLACEMENT_RESERVE));
   const original = fs.readFileSync(xml, 'utf8');
   const baselineFailures = calculatedState({ xml: original, run: final, scenario: 'sustained', authorItems }).validation.failures;
@@ -930,9 +936,10 @@ function replaceUnavailableRares({ id, dir, xml, final, request, budget, authorI
     const run = runPob({ input: original, scenario: 'sustained', changes, saveXml: target, full: true }); budget.take(1);
     return { run, state: calculatedState({ xml: fs.readFileSync(target, 'utf8'), run, scenario: 'sustained', authorItems }), artifact: target };
   };
-  const craft = opt.craft_price === true ? craftPricingOptions(request) : null;
+  // One option source with finalize: request.craft_pricing (or acquisition_mode / craft_estimates) or rare_replacement.craft_price.
+  const craft = replacementCraftOptions(request);
   const go = (ctx, prices) => proposeRareReplacements({ file: xml, request: budgetMode ? request : { ...request, budget: null }, ctx, baseline: final, baselineFailures, evaluate, maxCalcs, applyBudget: opt.apply_budget === true,
-    craftPrice: craft ? acq => rareCraftPrice(acq, { prices, routes: craft.routes, episodes: craft.episodes, seed: craft.seed, max_steps: craft.max_steps, base_cost: craft.base_cost }) : null });
+    craftPrice: craft ? craftPriceFor(craft, prices) : null });
   const report = withPriceContext(ctx => craft ? withCraftPrices(prices => go(ctx, prices)) : go(ctx, null));
   const out = { ...report, legalization: legalization?.slots ?? [], final_artifact: report.final?.artifact ?? null };
   if (out.final) out.final = { ...out.final, artifact: out.final.artifact ? path.relative(projectRoot, out.final.artifact) : null };
@@ -1436,7 +1443,7 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
     excluded_skills: cand.excluded,
     screen: screened.map(r => ({ id: r.id, skill: r.skill, ascendancy: r.ascendancy, form: r.form, damage: r.damage_types, score: r.score, themes_met: r.themes_met.map(x => `${x.theme}:${x.by}`), screen_dps: r.screen_dps, exploration_score:r.screen_quality, exploration_dps_scope:'generic preference proxy; encounter constraints unknown', error: r.screen_error ?? undefined, warnings: r.screen_warnings?.length ? r.screen_warnings : undefined })),
     prototypes: results.map(r => r.status === 'passed' || r.status === 'rejected' ? {
-      id: r.id, status: r.status, failures: r.failures, architecture_repair:r.architecture_repair,seed_action:r.candidate?.seed_action,item_repair:r.item_repair,item_legality:r.item_legality,rare_replacement:r.rare_replacement,joint_search:r.joint_search,curse_repair:r.curse_repair,skill: r.blueprint.damage_chain.source.skill, ascendancy: r.blueprint.ascendancy, form: r.blueprint.damage_chain.form, damage: r.blueprint.damage_chain.damage_types,
+      id: r.id, status: r.status, failures: r.failures, architecture_repair:r.architecture_repair,seed_action:r.candidate?.seed_action,item_repair:r.item_repair,item_legality:r.item_legality,rare_replacement:r.rare_replacement,inactive_item_sets:r.inactive_item_sets??null,final_support_evidence:r.final_support_evidence??null,joint_search:r.joint_search,curse_repair:r.curse_repair,skill: r.blueprint.damage_chain.source.skill, ascendancy: r.blueprint.ascendancy, form: r.blueprint.damage_chain.form, damage: r.blueprint.damage_chain.damage_types,
       origin: r.seed ? 'corpus_seed' : 'scratch', novelty: r.novelty ?? null, seed: r.seed ? { file: r.seed.file, main_skill: r.seed.main_skill, score: r.seed.score, reasons: r.seed.reasons, source: r.seed.source } : undefined,
       foundation: r.foundation?.error ? r.foundation : r.foundation ? { status: r.foundation.status, counts: r.foundation.counts, warnings: r.foundation.warnings?.map(w => `${w.code}: ${w.detail}`),
         layer_decisions: r.foundation.layer_decisions?.map(d => `${d.code} (${d.detail}): ${d.decision}`) } : null,

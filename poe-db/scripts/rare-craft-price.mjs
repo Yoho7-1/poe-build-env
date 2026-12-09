@@ -1,14 +1,18 @@
 // Craft-backed price estimate of a delivered rare (SYSTEM-ROADMAP item 2).
-// Item estimate = base of the required item level (BaseType snapshot, or `omitted` by request)
+// Item estimate = base of the required item level (lowest BaseType feed level not below the simulated item level,
+//     or `omitted` by request)
 //   + spend per success of the best estimated route (renewal: failed attempts included; bench crafts are
-//     simulated inside the route) taken at its upper bound (p90 of bootstrap spend per success).
-// Implicit/socket/quality/anoint/enchant operations are not modelled: they are listed in
+//     simulated inside the route) taken at its upper bound (p90 of bootstrap spend per success)
+//   + socket count/links/colours and armour/weapon quality (socket-craft-price.mjs; exact colours in the upper
+//     bound only, or not at all with request.craft_pricing.colours:'any', recorded as variant_difference).
+// Non-base implicits, anoint, enchant, jewellery quality and anything the finish model cannot price are listed in
 // excluded_operations and make the figure a lower bound for that item (never a pass).
 // Results are cost_class `craft_estimated` (or unknown with a reason): never a quote, never `within_budget`,
 // never certified. Kit verdicts are `estimated_within_budget` / `estimated_over_budget` / `unknown`, separate
 // from the confirmed ledger. Market references are never added to a craft estimate.
-import {compareCraftPolicies} from './craft-estimate.mjs';
+import {compareCraftPolicies,baseFeedLevels} from './craft-estimate.mjs';
 import {openPriceDb,priceContext,quoteNamed,quoteRare} from './prices-model.mjs';
+import {socketCraftPrice,COLOUR_POLICIES} from './socket-craft-price.mjs';
 
 export const SCHEMA='poe-rare-craft-price/1';
 export const KIT_SCHEMA='poe-craft-budget/1';
@@ -30,7 +34,9 @@ export function craftPricingOptions(request){
  if(mode!==null&&!MODES.includes(mode))throw Error('request.acquisition_mode must be craft, buy or null');
  const raw=request?.craft_pricing??null;
  if(raw!==null&&(typeof raw!=='object'||Array.isArray(raw)))throw Error('request.craft_pricing must be an object or null');
- for(const key of Object.keys(raw??{}))if(!['k','base_cost','routes','episodes','seed','max_steps'].includes(key))throw Error('Unknown request.craft_pricing field '+key);
+ for(const key of Object.keys(raw??{}))if(!['k','base_cost','routes','episodes','seed','max_steps','colours'].includes(key))throw Error('Unknown request.craft_pricing field '+key);
+ const colours=raw?.colours??'exact';
+ if(!COLOUR_POLICIES.includes(colours))throw Error('request.craft_pricing.colours must be '+COLOUR_POLICIES.join('|'));
  let k={...DEFAULT_K};
  if(raw?.k!=null){
   const {low,high,source,date=null,...rest}=raw.k;
@@ -45,7 +51,27 @@ export function craftPricingOptions(request){
  const routes=raw?.routes??'basic';
  if(!Object.hasOwn(ROUTE_SETS,routes))throw Error('request.craft_pricing.routes must be '+Object.keys(ROUTE_SETS).join('|'));
  const int=(v,d,lo,hi,name)=>{if(v==null)return d;if(!Number.isInteger(v)||v<lo||v>hi)throw Error(`request.craft_pricing.${name} must be an integer ${lo}..${hi}`);return v;};
- return {mode,k,base_cost,routes,episodes:int(raw?.episodes,40,1,2000,'episodes'),seed:int(raw?.seed,1,0,0xffffffff,'seed'),max_steps:int(raw?.max_steps,50,1,500,'max_steps')};
+ return {mode,k,base_cost,routes,colours,episodes:int(raw?.episodes,40,1,2000,'episodes'),seed:int(raw?.seed,1,0,0xffffffff,'seed'),max_steps:int(raw?.max_steps,50,1,500,'max_steps')};
+}
+// The one place request options become a per-rare price function (finalize, generator rare replacement, item acquire).
+// Memoised per acquisition content + options + price snapshot (the generator prices the same neighbour for several
+// prototypes; one simulation is tens of seconds).
+const memo=new Map();
+export function craftPriceFor(o,prices,price=rareCraftPrice){
+ const opts={prices,routes:o.routes,episodes:o.episodes,seed:o.seed,max_steps:o.max_steps,base_cost:o.base_cost,colours:o.colours??'exact'};
+ if(price!==rareCraftPrice)return acquisition=>price(acquisition,opts);
+ return acquisition=>{
+  const key=JSON.stringify([acquisition?.slot,acquisition?.operations,acquisition?.craftsim_scenario,opts.routes,opts.episodes,opts.seed,opts.max_steps,opts.base_cost,opts.colours,prices?.key??'none']);
+  if(!memo.has(key)){if(memo.size>256)memo.clear();memo.set(key,price(acquisition,opts));}
+  return memo.get(key);
+ };
+}
+// Generator rare replacement: one source of options. request.rare_replacement.craft_price:false switches it off;
+// craft_price:true or any craft pricing request (craft_pricing, acquisition_mode, craft_estimates) switches it on.
+export function replacementCraftOptions(request){
+ const flag=request?.rare_replacement?.craft_price;
+ if(flag===false)return null;
+ return flag===true||craftPricingRequested(request)?craftPricingOptions(request):null;
 }
 // Craft pricing runs only when the request asks for it (it simulates; tens of seconds per rare).
 export const craftPricingRequested=request=>request!=null&&(request.craft_pricing!=null||request.acquisition_mode!=null||!!request.craft_estimates);
@@ -54,7 +80,7 @@ export const craftPricingRequested=request=>request!=null&&(request.craft_pricin
 // Synchronous adapter over an open priceContext (same shape as craft-estimate priceAdapter()).
 export function adapterFromContext(ctx){
  if(!ctx)return null;
- return {quote:c=>quoteNamed(c,ctx),base:c=>quoteRare({kind:'rare',...c},ctx),key:['Currency','BaseType'].map(k=>ctx.snapshots?.get?.(k)?.id??'none').join('+'),now:ctx.now,inconsistent_categories:ctx.inconsistent_categories,platform:ctx.platform,league:ctx.league};
+ return {quote:c=>quoteNamed(c,ctx),base:c=>quoteRare({kind:'rare',...c},ctx),baseLevels:name=>baseFeedLevels(ctx,name),key:['Currency','BaseType'].map(k=>ctx.snapshots?.get?.(k)?.id??'none').join('+'),now:ctx.now,inconsistent_categories:ctx.inconsistent_categories,platform:ctx.platform,league:ctx.league};
 }
 export function withCraftPrices(fn,{platform,league}={}){
  let db=null,ctx=null;
@@ -66,13 +92,25 @@ function basePrice(acquisition,{prices,base_cost}){
  const op=(acquisition.operations??[]).find(o=>o.op==='base');
  if(base_cost==='omitted')return {status:'omitted',reason:'base_cost_omitted_by_request',chaos:null};
  if(!op?.base)return {status:'unknown',reason:'base_unknown',chaos:null};
- const item_level=op.item_level_min??null;
- if(!prices?.base)return {status:'unknown',reason:'no_price_context',chaos:null,base:op.base,item_level};
- let q;try{q=prices.base({name:op.base,base:op.base,item_level});}catch(e){return {status:'unknown',reason:'error: '+e.message,chaos:null,base:op.base,item_level};}
+ // Required item level: the simulated one (max of the highest natural modifier level and the delivered item level), so
+ // the priced base can roll every target modifier and matches the simulation.
+ const required=Math.max(op.item_level_min??1,acquisition.craftsim_scenario?.item?.item_level??1);
+ if(!prices?.base)return {status:'unknown',reason:'no_price_context',chaos:null,base:op.base,item_level_required:required};
+ // A feed line below the required level cannot roll the modifiers: take the lowest plain feed level at or above it.
+ let item_level=required,level_basis='feed_levels_unavailable: closest line not above the required level (unchecked)';
+ if(prices.baseLevels){
+  let levels=[];try{levels=prices.baseLevels(op.base)??[];}catch{levels=[];}
+  if(!levels.length)return {status:'unknown',reason:'base_not_in_feed',chaos:null,base:op.base,item_level_required:required};
+  const at=levels.find(l=>l>=required);
+  if(at==null)return {status:'unknown',reason:'base_item_level_not_in_feed',chaos:null,base:op.base,item_level_required:required,feed_levels:levels};
+  item_level=at;level_basis=at===required?'feed_line_at_required_level':'next_feed_level_above_required (lower item levels are not in the feed)';
+ }
+ let q;try{q=prices.base({name:op.base,base:op.base,item_level});}catch(e){return {status:'unknown',reason:'error: '+e.message,chaos:null,base:op.base,item_level_required:required};}
  const chaos=q?.base_price_chaos;
- if(!Number.isFinite(chaos))return {status:'unknown',reason:'base_not_in_feed',chaos:null,base:op.base,item_level,date:q?.date??null};
- if(!freshQuote(q,prices.now??Date.now()))return {status:'unknown',reason:'stale_base_price',chaos:null,base:op.base,item_level,date:q.date??null,source:q.source??null};
- return {status:'estimated',chaos:round2(chaos),base:op.base,item_level,date:q.date,source:q.source,note:'Median BaseType line at the closest item level not above item_level_min (approximation of the required base)'};
+ const where={base:op.base,item_level_required:required,item_level_priced:item_level,level_basis};
+ if(!Number.isFinite(chaos))return {status:'unknown',reason:'base_not_in_feed',chaos:null,...where,date:q?.date??null};
+ if(!freshQuote(q,prices.now??Date.now()))return {status:'unknown',reason:'stale_base_price',chaos:null,...where,date:q.date??null,source:q.source??null};
+ return {status:'estimated',chaos:round2(chaos),...where,item_level,date:q.date,source:q.source,note:'Median plain BaseType line at the lowest feed item level not below the required one'};
 }
 
 // ---------- spend per success (upper bound) ----------
@@ -94,11 +132,20 @@ export function spendPerSuccess(episodes,unit,{draws=2000,seed=1}={}){
 // ---------- one rare ----------
 const NOT_ESTIMABLE=[[/^influenced_base/,'influence'],[/^flag:Fractured|^fractured_/,'fracture'],[/^flag:Corrupted/,'corrupted'],[/^flag:Synthesised|^synthesised/,'synthesised'],[/^flag:Mirrored/,'mirrored'],[/^implicit_source_unverified/,'implicit_source_unverified']];
 const classify=reason=>NOT_ESTIMABLE.find(([re])=>re.test(reason))?.[1]??reason;
-function excludedOperations(acquisition){
- const out=[];
+// Socket count/links/colours and armour/weapon quality (socket-craft-price.mjs). null when the item needs neither.
+function finishPrice(acquisition,{prices,seed,colours='exact'}){
+ const ops=acquisition.operations??[],s=ops.find(o=>o.op==='sockets'),q=ops.find(o=>o.op==='quality'&&o.value>0),b=ops.find(o=>o.op==='base');
+ if(!s&&!q)return null;
+ const item_level=Math.max(b?.item_level_min??1,acquisition.craftsim_scenario?.item?.item_level??1);
+ try{return socketCraftPrice({sockets:s?.sockets??null,base:b?.base??acquisition.base,item_level,quality:q?.value??0},{prices,seed,colours});}
+ catch(e){return {status:'unknown',reason:'error: '+String(e.message).slice(0,120),complete:false,missing:[...(s?['sockets']:[]),...(q?['quality']:[])]};}
+}
+function excludedOperations(acquisition,finish=null){
+ const out=[],missing=new Set(finish?.missing??['sockets','quality']);
+ const why=op=>finish?.components?.filter(c=>(op==='quality')===(c.component==='quality')&&!['estimated','not_required'].includes(c.status)).map(c=>c.component+': '+(c.reason??c.status)).join('; ')||finish?.reason;
  for(const o of acquisition.operations??[]){
-  if(o.op==='sockets')out.push({op:'sockets',detail:o.sockets+' ('+o.links+'L)',reason:'socket/link/colour cost not modelled'});
-  else if(o.op==='quality'&&o.value>0)out.push({op:'quality',detail:o.value,reason:'quality cost not modelled'});
+  if(o.op==='sockets'&&missing.has('sockets'))out.push({op:'sockets',detail:o.sockets+' ('+o.links+'L)',reason:finish?'socket model: '+why('sockets'):'socket/link/colour cost not modelled'});
+  else if(o.op==='quality'&&o.value>0&&missing.has('quality'))out.push({op:'quality',detail:o.value,reason:finish?'quality model: '+why('quality'):'quality cost not modelled'});
   else if(o.op==='anoint'||o.op==='enchant')out.push({op:o.op,detail:o.text,reason:o.op+' cost not modelled'});
  }
  return out;
@@ -110,8 +157,8 @@ function routeRow(r){
 }
 // rareCraftPrice(acquisition,{prices,routes,episodes,seed,max_steps,base_cost,compare})
 // prices: adapter (craft-estimate priceAdapter() or adapterFromContext()); null keeps Chaos unknown.
-export function rareCraftPrice(acquisition,{prices=null,routes='basic',episodes=40,seed=1,max_steps=50,base_cost='snapshot',compare=compareCraftPolicies}={}){
- const head={schema:SCHEMA,slot:acquisition?.slot??null,base:acquisition?.base??null,model:'craft-lab-v2',game_validated:false,options:{routes,episodes,seed,max_steps,base_cost},never:NEVER};
+export function rareCraftPrice(acquisition,{prices=null,routes='basic',episodes=40,seed=1,max_steps=50,base_cost='snapshot',colours='exact',compare=compareCraftPolicies}={}){
+ const head={schema:SCHEMA,slot:acquisition?.slot??null,base:acquisition?.base??null,model:'craft-lab-v2',game_validated:false,options:{routes,episodes,seed,max_steps,base_cost,colours},never:NEVER};
  const out=(status,reason,extra={})=>({...head,status,cost_class:status==='estimated'?'craft_estimated':'unknown',reason,...extra});
  if(acquisition?.schema!=='poe-rare-acquisition/1')return out('not_estimable','no_rare_acquisition');
  if(acquisition.structural?.status==='fail')return out('not_estimable','item_structurally_impossible',{reasons:acquisition.structural.failures??[]});
@@ -120,7 +167,8 @@ export function rareCraftPrice(acquisition,{prices=null,routes='basic',episodes=
  if(eldritch.length)return out('not_estimable','implicit_outside_route',{reasons:eldritch.map(o=>'implicit:'+o.source+':'+o.mod)});
  if(!acquisition.craftsim_scenario?.target?.all?.length)return out('not_estimable','no_tiered_natural_target');
  if(!Object.hasOwn(ROUTE_SETS,routes))throw Error('routes must be '+Object.keys(ROUTE_SETS).join('|'));
- const excluded=excludedOperations(acquisition),base=basePrice(acquisition,{prices,base_cost});
+ const finish=finishPrice(acquisition,{prices,seed,colours});
+ const excluded=excludedOperations(acquisition,finish),base=basePrice(acquisition,{prices,base_cost});
  const cmp=compare(acquisition,{episodes,seed,max_steps,prices,keep_episodes:true,...ROUTE_SETS[routes]});
  const rows=(cmp.routes??[]).map(routeRow),candidates=[];
  for(const r of cmp.routes??[]){
@@ -130,8 +178,9 @@ export function rareCraftPrice(acquisition,{prices=null,routes='basic',episodes=
   const spend=spendPerSuccess(est.simulation.episode_spend,unit,{seed});
   if(spend)candidates.push({policy:r.policy,family:r.family??null,spend,price_dates:chaos.dates??[]});
  }
- const common={base_component:base,excluded_operations:excluded,routes:rows,omitted_routes:cmp.omitted??[],
-  coverage:{bench:'simulated inside the route',implicits:'base implicits only',sockets_quality_anoint_enchant:excluded.length?'excluded (lower bound)':'none required'}};
+ const common={base_component:base,finish_component:finish,excluded_operations:excluded,routes:rows,omitted_routes:cmp.omitted??[],
+  coverage:{bench:'simulated inside the route',implicits:'base implicits only',sockets_quality:finish?(finish.complete?'modelled (socket-craft-price; colours in the upper bound only)':'partly modelled: '+(finish.missing??[]).join(',')):'none required',
+   sockets_quality_anoint_enchant:excluded.length?'excluded (lower bound): '+excluded.map(e=>e.op).join(','):'none excluded'}};
  if(!candidates.length){
   const reasons=new Set();
   for(const r of rows){
@@ -147,8 +196,11 @@ export function rareCraftPrice(acquisition,{prices=null,routes='basic',episodes=
  candidates.sort((a,b)=>a.spend.p90-b.spend.p90||(a.policy<b.policy?-1:1));
  const best=candidates[0],baseChaos=base.status==='estimated'?base.chaos:0;
  const missing=[...(base.status==='unknown'?['base']:[]),...excluded.map(e=>e.op)];
- const total={low:round2(best.spend.p10+baseChaos),mean:round2(best.spend.renewal_mean+baseChaos),high:round2(best.spend.p90+baseChaos),
-  budget_value:'high (p90)',base_included:base.status==='estimated',base_omitted_by_request:base.status==='omitted',complete:missing.length===0,lower_bound_only_for:missing};
+ // Finish (sockets/links/colours/quality): known components are added; colours enter the upper side only.
+ const fin=finish?.total??{low:0,mean:0,high:0};
+ const total={low:round2(best.spend.p10+baseChaos+fin.low),mean:round2(best.spend.renewal_mean+baseChaos+fin.mean),high:round2(best.spend.p90+baseChaos+fin.high),
+  budget_value:'high (p90)',base_included:base.status==='estimated',base_omitted_by_request:base.status==='omitted',finish_included:finish?{low:fin.low,mean:fin.mean,high:fin.high,complete:!!finish.complete}:null,
+  complete:missing.length===0,lower_bound_only_for:missing,variant_difference:finish?.variant_difference??[]};
  return out('estimated',null,{best_route:best.policy,best_family:best.family,route_selection:'lowest p90 among routes with >= '+MIN_SUCCESSES+' successes and fresh Currency prices; an unresolved route can only lower the true cost',
   spend_per_success:best.spend,price_dates:best.price_dates,total,...common});
 }
@@ -162,8 +214,8 @@ export function modeIntervals(price,k=DEFAULT_K){
 
 // ---------- quote-request rows ----------
 const cache=new Map();
-const cacheKey=(r,o,prices)=>[r.id,r.variant,o.routes,o.episodes,o.seed,o.max_steps,o.base_cost,prices?.key??'none'].join('|');
-export const clearCraftPriceCache=()=>cache.clear();
+const cacheKey=(r,o,prices)=>[r.id,r.variant,o.routes,o.episodes,o.seed,o.max_steps,o.base_cost,o.colours??'exact',prices?.key??'none'].join('|');
+export const clearCraftPriceCache=()=>{cache.clear();memo.clear();};
 // Attaches craft_price (+ mode intervals) to rare rows of a poe-quote-requests document. Cached per
 // id+variant+options+snapshot, so repeated persist() calls do not re-simulate. At most `limit` new rows.
 export function priceCraftRequests(doc,{options,prices=null,limit=12,price=rareCraftPrice}={}){
@@ -174,14 +226,14 @@ export function priceCraftRequests(doc,{options,prices=null,limit=12,price=rareC
   if(!cache.has(key)){
    if(n>=limit)return {...r,craft_price:{schema:SCHEMA,status:'omitted',cost_class:'unknown',reason:'estimate_limit'}};
    n++;
-   let p;try{p=price(r.acquisition,{prices,routes:o.routes,episodes:o.episodes,seed:o.seed,max_steps:o.max_steps,base_cost:o.base_cost});}
+   let p;try{p=craftPriceFor(o,prices,price)(r.acquisition);}
    catch(e){p={schema:SCHEMA,status:'not_estimable',cost_class:'unknown',reason:'error: '+e.message};}
    cache.set(key,p);
   }
   const p=cache.get(key);
   return {...r,craft_price:{...p,modes:modeIntervals(p,o.k)}};
  });
- return {...doc,requests,craft_pricing:{mode:o.mode,k:o.k,options:{routes:o.routes,episodes:o.episodes,seed:o.seed,max_steps:o.max_steps,base_cost:o.base_cost},
+ return {...doc,requests,craft_pricing:{mode:o.mode,k:o.k,options:{routes:o.routes,episodes:o.episodes,seed:o.seed,max_steps:o.max_steps,base_cost:o.base_cost,colours:o.colours??'exact'},
   note:'craft_price is a craft-lab-v2 model estimate (cost_class craft_estimated). It is not a quote, never confirms within_budget and is never added to market_reference.'}};
 }
 

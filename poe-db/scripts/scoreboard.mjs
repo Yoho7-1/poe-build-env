@@ -43,7 +43,7 @@ export const SCOREBOARD_TASKS = Object.freeze([
   { id: 'guardian-skeletons', tier: 'independent', signature: 'Guardian|Summon Skeletons', kind: 'minion, mandatory capped resistances', request: base('Guardian', 'Summon Skeletons', { mandatory: { resistances_capped: true } }) },
   { id: 'occultist-essence-drain', tier: 'independent', signature: 'Occultist|Essence Drain', kind: 'damage over time, EHP priority', request: base('Occultist', 'Essence Drain', { preferences: { priority: 'ehp' } }) },
   { id: 'hiero-holy-flame-totem', tier: 'independent', signature: 'Hierophant|Holy Flame Totem', kind: 'totem, max hit minimum, mana sustain', request: base('Hierophant', 'Holy Flame Totem', { minimum_requirements: { weakest_max_hit: 5000 }, mandatory: { mana_sustained: true } }) },
-  { id: 'saboteur-explosive-trap', tier: 'independent', signature: 'Saboteur|Explosive Trap', kind: 'trap, small chaos budget', request: base('Saboteur', 'Explosive Trap', { budget: { amount: 300, currency: 'chaos' } }) },
+  { id: 'saboteur-explosive-trap', tier: 'independent', signature: 'Saboteur|Explosive Trap', kind: 'trap, small chaos budget', request: base('Saboteur', 'Explosive Trap', { budget: { amount: 300, currency: 'chaos' }, craft_pricing: { routes: 'basic' } }) },
   { id: 'champion-open-skill', tier: 'independent', signature: 'Champion|*', kind: 'open skill, avoided mechanics, life minimum', request: base('Champion', null, { avoid_themes: ['minion', 'totem', 'trap', 'mine'], minimum_requirements: { life: 4000 } }) }
 ]);
 

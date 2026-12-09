@@ -12,7 +12,7 @@ import {currencyName} from '../experiments/craft-lab/v2/catalog.mjs';
 import {tierInfo} from '../experiments/craft-lab/v2/draw.mjs';
 import {renderRoll} from '../experiments/craft-lab/v2/export.mjs';
 import {craftEstimate,compareCraftPolicies,priceAdapter,LIMITS} from './craft-estimate.mjs';
-import {craftPricingOptions,rareCraftPrice,modeIntervals} from './rare-craft-price.mjs';
+import {craftPricingOptions,craftPriceFor,modeIntervals} from './rare-craft-price.mjs';
 
 let cached=null;const catalog=()=>cached??=loadCatalog();
 let benchIds=null;const benchOnly=id=>(benchIds??=new Set([...catalog().recipes.values()].map(r=>r.actions?.add_explicit_mod).filter(Boolean))).has(id)||catalog().mods.get(id)?.domain==='crafted';
@@ -47,8 +47,10 @@ function acquisitionOf(text,slot){
  const ambiguous=unmarked.length>0||a.warnings.some(w=>['ambiguous_mod_grouping','merged_lines_possible'].includes(w.code));
  if(!ambiguous){
   const modifiedCapacity=a.implicits.some(m=>catalog().mods.get(m.id)?.stats?.some(s=>['local_maximum_prefixes_allowed_+','local_maximum_suffixes_allowed_+'].includes(s.id)));
-  for(const w of a.warnings)if(w.code==='mod_above_item_level'||(!modifiedCapacity&&['too_many_prefixes','too_many_suffixes'].includes(w.code)))structuralFailures.push(w.code);
-  if(modifiedCapacity)reasons.push('modified_affix_capacity_unverified');
+  // Appraisal applies an implicit affix-capacity change itself (capacity.modified_by_implicit): then too_many_* is judged.
+  const capacityApplied=a.summary?.affixes?.capacity?.modified_by_implicit===true;
+  for(const w of a.warnings)if(w.code==='mod_above_item_level'||((!modifiedCapacity||capacityApplied)&&['too_many_prefixes','too_many_suffixes'].includes(w.code)))structuralFailures.push(w.code);
+  if(modifiedCapacity&&!capacityApplied)reasons.push('modified_affix_capacity_unverified');
   const groups=new Set();for(const m of a.mods)for(const g of m.groups??[]){if(groups.has(g))structuralFailures.push('affix_group_conflict:'+g);groups.add(g);}
   const multimod=crafted.some(m=>catalog().mods.get(m.id)?.stats?.some(s=>s.id==='item_generation_can_have_multiple_crafted_mods'));
   if(crafted.length>(multimod?3:1))structuralFailures.push('crafted_modifier_limit');
@@ -215,21 +217,21 @@ export function rarePackages(groups,{limit=4}={}){
  return out;
 }
 
-const ACQ_USAGE='item acquire --xml build.xml [--slot Slot] [--variants N] [--bench N] [--packages N] [--estimate [--episodes N] [--seed S] [--max-steps N] [--policy alch_chaos|auto] [--convert]] [--craft-price [--routes alch_chaos|basic|full] [--mode craft|buy] [--k-low X --k-high Y --k-source text]]';
+const ACQ_USAGE='item acquire --xml build.xml [--slot Slot] [--variants N] [--bench N] [--packages N] [--estimate [--episodes N] [--seed S] [--max-steps N] [--policy alch_chaos|auto] [--convert]] [--craft-price [--routes alch_chaos|basic|full] [--mode craft|buy] [--colours exact|any] [--k-low X --k-high Y --k-source text]]';
 export const acquireHelp={
  [ACQ_USAGE]:'Rare acquisition records of the active kit (operations, tiers, eldritch sources, anoint, sockets) with a craftsim scenario seed; --variants drop/lower/raise neighbours, --bench open-affix bench neighbours, --packages two-slot rare packages; --estimate (--policy auto compares Chaos spam with essence routes on the same seed and episodes; best only when all routes have local Chaos prices) runs the craft-lab-v2 Monte Carlo on the scenario (cost class estimated/unknown, craftsim currency counts; --convert adds Chaos only from exact dated local Currency quotes); --craft-price prices the rare from its craft (cost_class craft_estimated: base + p90 spend per success of the best route with fresh local Currency, else unknown with a reason; craft and buy intervals, k assumed unless given; never a quote)'
 };
 const intOpt=(v,d,lo,hi,name)=>{const n=v==null?d:Number(v);if(!Number.isInteger(n)||n<lo||n>hi)throw Error('--'+name+' must be '+lo+'..'+hi);return n;};
 export async function acquireCommand(args){
- const {options}=flags(args,['xml','slot','variants','bench','packages','episodes','seed','max-steps','policy','routes','mode','k-low','k-high','k-source'],['estimate','convert','craft-price']);
+ const {options}=flags(args,['xml','slot','variants','bench','packages','episodes','seed','max-steps','policy','routes','mode','k-low','k-high','k-source','colours'],['estimate','convert','craft-price']);
  if(!options.xml)throw Error(ACQ_USAGE);
  const n=intOpt(options.variants,0,0,12,'variants'),bench=intOpt(options.bench,0,0,6,'bench'),pk=intOpt(options.packages,0,0,12,'packages');
  const est=options.estimate?{episodes:intOpt(options.episodes,40,LIMITS.episodes[0],LIMITS.episodes[1],'episodes'),seed:intOpt(options.seed,1,0,0xffffffff,'seed'),
   max_steps:intOpt(options['max-steps'],50,LIMITS.max_steps[0],LIMITS.max_steps[1],'max-steps'),policy:options.policy??null}:null;
  if(!est&&(options.policy||options.convert||(!options['craft-price']&&(options.episodes||options.seed||options['max-steps']))))throw Error('--episodes/--seed/--max-steps/--policy/--convert need --estimate');
- if(!options['craft-price']&&(options.routes||options.mode||options['k-low']||options['k-high']||options['k-source']))throw Error('--routes/--mode/--k-* need --craft-price');
+ if(!options['craft-price']&&(options.routes||options.mode||options.colours||options['k-low']||options['k-high']||options['k-source']))throw Error('--routes/--mode/--colours/--k-* need --craft-price');
  const kGiven=options['k-low']!=null||options['k-high']!=null||options['k-source']!=null;
- const cp=options['craft-price']?craftPricingOptions({acquisition_mode:options.mode??null,craft_pricing:{routes:options.routes??'basic',episodes:intOpt(options.episodes,40,LIMITS.episodes[0],LIMITS.episodes[1],'episodes'),seed:intOpt(options.seed,1,0,0xffffffff,'seed'),max_steps:intOpt(options['max-steps'],50,LIMITS.max_steps[0],LIMITS.max_steps[1],'max-steps'),...(kGiven?{k:{low:Number(options['k-low']),high:Number(options['k-high']),source:options['k-source']??''}}:{})}}):null;
+ const cp=options['craft-price']?craftPricingOptions({acquisition_mode:options.mode??null,craft_pricing:{routes:options.routes??'basic',colours:options.colours??'exact',episodes:intOpt(options.episodes,40,LIMITS.episodes[0],LIMITS.episodes[1],'episodes'),seed:intOpt(options.seed,1,0,0xffffffff,'seed'),max_steps:intOpt(options['max-steps'],50,LIMITS.max_steps[0],LIMITS.max_steps[1],'max-steps'),...(kGiven?{k:{low:Number(options['k-low']),high:Number(options['k-high']),source:options['k-source']??''}}:{})}}):null;
  const prices=(est&&options.convert)||cp?await priceAdapter():null;
  const rows=[...readBuild(options.xml).slots].filter(([slot,text])=>isRareText(text)&&(!options.slot||slot===options.slot));
  try{
@@ -237,7 +239,7 @@ export async function acquireCommand(args){
    const v=n||bench||pk?rareVariants({text,slot,limit:Math.max(n,pk?2:0),bench}):null,acquisition=rareAcquisition(text,{slot});
    return {slot,acquisition,...(v?{variants:v.variants.map(x=>({id:x.id,operation:x.operation,text:x.changes.replace_items[0].text})),coverage:v.coverage,_v:v.variants}:{}),
     ...(est?(est.policy==='auto'?{craft_routes:compareCraftPolicies(acquisition,{episodes:est.episodes,seed:est.seed,max_steps:est.max_steps,prices:options.convert?prices:null})}:{craft_estimate:craftEstimate(acquisition,{...est,prices:options.convert?prices:null})}):{}),
-    ...(cp?{craft_price:(p=>({...p,modes:modeIntervals(p,cp.k)}))(rareCraftPrice(acquisition,{prices,routes:cp.routes,episodes:cp.episodes,seed:cp.seed,max_steps:cp.max_steps,base_cost:cp.base_cost}))}:{})};
+    ...(cp?{craft_price:(p=>({...p,modes:modeIntervals(p,cp.k)}))(craftPriceFor(cp,prices)(acquisition))}:{})};
   });
   const packages=pk?rarePackages(items.map(i=>({slot:i.slot,variants:i._v??[]})),{limit:pk}).map(p=>({id:p.id,operation:p.operation,slots:p.resource})):undefined;
   for(const i of items)delete i._v;

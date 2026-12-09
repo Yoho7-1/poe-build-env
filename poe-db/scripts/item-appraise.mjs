@@ -13,7 +13,7 @@ import { emptyItem, itemTags, capacity, isAffix } from '../experiments/craft-lab
 import { tierInfo, pool as craftPool } from '../experiments/craft-lab/v2/draw.mjs';
 import { renderRoll } from '../experiments/craft-lab/v2/export.mjs';
 import { firstWeight } from '../experiments/craft-lab/engine.mjs';
-import { classifyImplicit } from './item-legality.mjs';
+import { classifyImplicit, specialSourceVerdict } from './item-legality.mjs';
 
 const SCOPE = 'Mod matching uses pinned RePoE 3.30.0.4 (Craft Lab v2 catalog). Tiers and roll quality are descriptive; they are not a market price. '
   + 'Rare items have no price in the local snapshots (poe.ninja does not price rares); build value comes only from --check (PoB estimate, not a game test).';
@@ -66,7 +66,7 @@ export function parseItemText(raw) {
   const lines = all.slice(start);
   const rarity = lines[0].replace(/^Rarity:\s*/i, '').trim().toLowerCase();
   const item = { format, rarity, item_class_line: all.slice(0, start).find(line => /^Item Class:/i.test(line))?.replace(/^Item Class:\s*/i, '') ?? null,
-    name: null, base_line: null, item_level: null, quality: 0, catalyst: null, catalyst_quality: null, sockets: null, influences: [], flags: [], advanced: false, implicits: [], mods: [], enchants: [], skipped: [] };
+    name: null, base_line: null, item_level: null, quality: 0, catalyst: null, catalyst_quality: null, sockets: null, influences: [], flags: [], advanced: false, implicits: [], mods: [], enchants: [], skipped: [], pob_affixes: [] };
   // Header: rare/unique have name + base; magic/normal a single line.
   let i = 1;
   const headerLines = [];
@@ -101,6 +101,9 @@ export function parseItemText(raw) {
       const influence = INFLUENCES.find(name => line === `${name} Item`);
       if (influence) { item.influences.push(influence); continue; }
       if (FLAG_LINES.has(line)) { item.flags.push(line); continue; }
+      // PoB crafted item header "Prefix: {range:1}IncreasedLife8" / "Suffix: None": the affixes PoB rolled the lines from.
+      const declared = format === 'pob' ? /^(Prefix|Suffix):\s*(?:\{range:([\d.]+)\})?\s*(\S+)\s*$/.exec(line) : null;
+      if (declared) { if (declared[3] !== 'None') item.pob_affixes.push({ side: declared[1].toLowerCase(), id: declared[3], range: declared[2] != null ? Number(declared[2]) : null }); item.skipped.push(line); continue; }
       if (format === 'pob' && /^[A-Za-z][A-Za-z ]*:\s/.test(line)) { item.skipped.push(line); continue; }
       if (format === 'pob' && /^\{(tags|range|variant):[^}]*\}/.test(line) && !/\}\s*\S/.test(line)) { item.skipped.push(line); continue; }
       // Mod line: markers "(implicit)" etc. in game text, "{crafted}" etc. in PoB text.
@@ -506,8 +509,76 @@ export function pseudoTotals(lines) {
 }
 
 // ---------- appraisal
+// PoB crafted item text whose "Implicits: N" also counts an explicit line (authored seed exports): a single-line
+// affix declared in the Prefix:/Suffix: header, written nowhere among the explicit lines, reclaims the line of the
+// implicit block (not Eldritch, not explained by the base implicits) that its 3.30 range renders. Moves the line in
+// `parsed`; returns the reclaimed { id, text }.
+function reclaimHeaderAffixes(cat, parsed, base) {
+  if (parsed.format !== 'pob' || !parsed.pob_affixes?.length || !parsed.implicits.length) return [];
+  const asLine = row => ({ template: template(row.text), nums: numbers(row.text) });
+  const fitsAny = (idx, line) => (idx.byTemplate.get(line.template) ?? []).some(id => idx.info.get(id).lines.some(row => row.templates.includes(line.template) && fits(row, line.nums)));
+  const baseIdx = indexMods(cat, base.implicits.map(id => cat.mods.get(id)));
+  const out = [];
+  for (const affix of parsed.pob_affixes) {
+    const mod = cat.mods.get(affix.id);
+    if (!mod || !isAffix(mod)) continue;
+    const idx = indexMods(cat, [mod]);
+    if (idx.info.get(mod.id)?.lines.length !== 1) continue;
+    if (parsed.mods.some(row => fitsAny(idx, asLine(row)))) continue;
+    const k = parsed.implicits.findIndex(row => row.marker === 'implicit' && !row.eldritch_flag && fitsAny(idx, asLine(row)) && !fitsAny(baseIdx, asLine(row)));
+    if (k < 0) continue;
+    const [row] = parsed.implicits.splice(k, 1);
+    parsed.mods.push({ text: row.text, header: null, marker: null });
+    out.push({ id: mod.id, text: row.text });
+  }
+  return out;
+}
+// Every 3.30 item mod (any kind) rendering a template: a closed-world check that a line cannot exist at all.
+function templateMods(cat) {
+  return catalogIndex(cat, 'template-mods', () => {
+    const out = new Map();
+    for (const mod of cat.mods.values()) {
+      if (!ITEM_DOMAINS.has(mod.domain) || /Royale/.test(mod.id)) continue;
+      for (const row of lineTemplates(cat, mod) ?? []) for (const t of row.templates) { if (!out.has(t)) out.set(t, []); out.get(t).push({ mod, row }); }
+    }
+    return out;
+  });
+}
+// An unmatched natural line whose text only affixes of one mod group render, with a value no tier of that group
+// rolls: one group gives one mod per item, so no sum or other source explains it (stale range of an older patch).
+// Returns the group or null. Only for unscaled items: a catalyst or magnitude line could move the value.
+function legacyExplicitGroup(cat, line) {
+  if (!line.nums.length) return null;
+  const rows = templateMods(cat).get(line.template) ?? [];
+  if (!rows.length || !rows.every(({ mod }) => isAffix(mod) && mod.groups?.length === 1)) return null;
+  const groups = new Set(rows.map(({ mod }) => mod.groups[0]));
+  if (groups.size !== 1 || rows.some(({ row }) => fits(row, line.nums))) return null;
+  return [...groups][0];
+}
+
+// Item text with "CatalystQuality" but no catalyst name (the type got lost on export): values may be scaled by any
+// catalyst. A catalyst is inferred only when it leaves no unmatched line and no natural mod outside the base pool,
+// i.e. an existence proof of a legal item with these values; otherwise the unscaled appraisal is kept.
 export function appraiseItem(rawText, cat = loadCatalog()) {
+  const first = appraiseCore(rawText, cat);
   const parsed = parseItemText(rawText);
+  if (!(parsed.catalyst_quality > 0) || parsed.catalyst || first.rarity === 'unique') return first;
+  const issues = a => a.unmatched_mods.length + a.unmatched_implicits.length + a.mods.filter(m => m.kind === 'natural' && !m.in_base_pool).length;
+  if (!issues(first)) return first;
+  for (const catalyst of Object.keys(CATALYSTS)) {
+    let a;
+    try { a = appraiseCore(rawText, cat, { catalyst }); } catch { continue; }
+    if (issues(a)) continue;
+    a.warnings.push({ code: 'catalyst_type_inferred', detail: `CatalystQuality ${parsed.catalyst_quality} without a catalyst name; ${catalyst} explains every line (existence of a legal item, not the author's catalyst)` });
+    return a;
+  }
+  first.warnings.push({ code: 'catalyst_type_unknown', detail: `CatalystQuality ${parsed.catalyst_quality} without a catalyst name; no single catalyst explains every line` });
+  return first;
+}
+
+function appraiseCore(rawText, cat, { catalyst = null } = {}) {
+  const parsed = parseItemText(rawText);
+  if (catalyst && !parsed.catalyst) parsed.catalyst = catalyst;
   const warnings = [];
   if (parsed.flags.includes('Unidentified')) throw new Error('Unidentified item: identify it first; unidentified mods cannot be appraised');
   if (parsed.rarity === 'unique') return { game: 'poe1', patch: '3.30', rarity: 'unique', name: parsed.name, base: parsed.base_line,
@@ -515,6 +586,8 @@ export function appraiseItem(rawText, cat = loadCatalog()) {
   if (!['rare', 'magic', 'normal'].includes(parsed.rarity)) throw new Error(`Unsupported rarity ${parsed.rarity}`);
   const { base, warnings: baseWarnings } = resolveBase(cat, parsed);
   warnings.push(...baseWarnings);
+  const reclaimed = reclaimHeaderAffixes(cat, parsed, base);
+  if (reclaimed.length) warnings.push({ code: 'pob_implicit_count_includes_affix', detail: reclaimed.map(r => `"${r.text}" read as explicit ${r.id} (declared in the Prefix/Suffix header, counted in "Implicits:")`).join('; ') });
   if (base.domain !== 'item') warnings.push({ code: 'non_equipment_domain', detail: `Base domain ${base.domain}: only equipment appraisal is verified` });
   const itemLevel = parsed.item_level ?? 100;
   if (parsed.item_level == null) warnings.push({ code: 'item_level_unknown', detail: 'No "Item Level:" line; tiers are computed for ilvl 100' });
@@ -765,12 +838,19 @@ export function appraiseItem(rawText, cat = loadCatalog()) {
   // Legality inputs (item-legality.mjs): source of each implicit and enchant line, class of each unmatched line.
   const corruptedCount = implicits.filter(row => row.generation_type === 'corrupted').length;
   const IMPOSSIBLE_HERE = /^(corrupted_implicit_without_corrupted_flag|unique_modifier_on_rare|implicit_of_other_base|eldritch_implicit_without_item_flag):/;
+  const baseImplicitReplaced = base.implicits.length > 0 && !stagedMods.some(row => base.implicits.includes(row.mod.id)) && !remaining.length
+    && !corrupted && !eldritch && !parsed.flags.includes('Synthesised Item');
   const legalityImplicits = stagedMods.map((row, k) => {
     const shown = { ...implicits[k], eldritch_line_flag: row.lines.some(n => implicitLines[n].eldritch_flag) };
     const c = classifyImplicit(cat, { base, tags, flags: parsed.flags, row: shown, corruptedCount });
     const legacy = row.lines.map(legacyBaseImplicit).find(Boolean);
     // The only 3.30 source of this text on this item is its base implicit, and the value is outside its range.
     if (legacy && IMPOSSIBLE_HERE.test(c.reason ?? '')) return { id: shown.id, source: 'legacy_base_implicit_range', availability: 'unavailable_in_league', reason: `legacy_base_implicit_range:${legacy}`, lines: shown.lines };
+    // The base implicit is gone and a unique/other-base line stands in its place, on a rare that nothing in 3.30
+    // lets change implicits (not Corrupted, not Eldritch, not Synthesised): the base implicit of an older patch
+    // (e.g. Apothecary's Gloves "increased Damage over Time" became "Damage over Time Multiplier" in 3.30).
+    if (baseImplicitReplaced && /^(unique_modifier_on_rare|implicit_of_other_base):/.test(c.reason ?? ''))
+      return { id: shown.id, source: 'base_implicit_replaced', availability: 'unavailable_in_league', reason: `base_implicit_replaced:${base.implicits.join('+')}`, lines: shown.lines };
     return { id: shown.id, ...c, lines: shown.lines };
   });
   const lineClass = (line, known) => {
@@ -795,7 +875,8 @@ export function appraiseItem(rawText, cat = loadCatalog()) {
       const text = lines.map(k => enchantRows[k].line.text).join(' | ');
       if (mod.generation_type === 'enchantment') return { text, id: mod.id, source: 'labyrinth_enchant', availability: 'available', reason: null };
       const source = /EnchantmentHeist/.test(mod.id) ? 'heist_enchant' : /^HarvestAlternate/.test(mod.id) ? 'harvest_alternate_quality' : /^TalismanEnchant/.test(mod.id) ? 'talisman_enchant' : mod.generation_type;
-      return { text, id: mod.id, source, availability: 'unknown', reason: `enchant_source_unverified_3_30:${source}:${mod.id}` };
+      const v = specialSourceVerdict(source, { modId: mod.id, itemClass: base.item_class, baseName: base.name });
+      return { text, id: mod.id, source, availability: v.availability, reason: v.reason };
     }),
     ...enchantSolution.unmatched.map(k => {
       const text = enchantRows[k].line.text, row = outOfClassRow(k);
@@ -808,7 +889,11 @@ export function appraiseItem(rawText, cat = loadCatalog()) {
   const legality = { tags: [...tags].sort(), implicits: legalityImplicits,
     unmatched_implicits: remaining.map(n => ({ text: implicitLines[n].text, legacy_base_implicit: legacyBaseImplicit(n), class: lineClass(implicitLines[n], false) })),
     enchants: legalityEnchants,
-    unmatched_mods: solution.unmatched.map((n, k) => ({ text: explicitLines[n].text, class: lineClass(explicitLines[n], unmatched[k].possibly_merged) })) };
+    unmatched_mods: solution.unmatched.map((n, k) => {
+      const line = explicitLines[n], unscaled = !scaled && !(parsed.catalyst_quality > 0 && !parsed.catalyst);
+      const legacy = unscaled && line.marker !== 'crafted' ? legacyExplicitGroup(cat, line) : null;
+      return { text: line.text, class: lineClass(line, unmatched[k].possibly_merged), ...(legacy ? { legacy_explicit_range: legacy } : {}) };
+    }) };
 
   // PoB text (normalized) for --check and item check.
   const header = [`Rarity: ${parsed.rarity.toUpperCase()}`];

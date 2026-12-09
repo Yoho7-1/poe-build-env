@@ -278,7 +278,10 @@ test('labyrinth enchants: bound to the item class; an unmarked one in the explic
   assert.deepEqual(gloves.legality.enchants.map(e => [e.availability, e.reason]), [['unavailable_in_league', 'labyrinth_enchant_wrong_item_class:EnchantmentMovementVelocityWhileHaventBeenHit2_']]);
 });
 
-test('a Talisman enchant is its own unverified source, not an unmatched line', { skip: !cacheReady }, () => {
+test('a Talisman enchant is available on its own Talisman base only (3.29 revamp, PoB Bases enchantIds)', { skip: !cacheReady }, () => {
   const a = appraiseItem('Rarity: RARE\nX\nTaurus Talisman\nItem Level: 84\nImplicits: 1\n{enchant}{crafted}+1 to Maximum Endurance Charges\n+42 to Intelligence');
-  assert.deepEqual(a.legality.enchants.map(e => [e.source, e.availability, e.reason]), [['talisman_enchant', 'unknown', 'enchant_source_unverified_3_30:talisman_enchant:TalismanEnchantMaximumEnduranceCharges']]);
+  assert.deepEqual(a.legality.enchants.map(e => [e.source, e.availability, e.reason]), [['talisman_enchant', 'available', null]]);
+  const b = appraiseItem('Rarity: RARE\nX\nOnyx Amulet\nItem Level: 84\nImplicits: 2\n{enchant}{crafted}+1 to Maximum Endurance Charges\n+12 to all Attributes\n+42 to Intelligence');
+  assert.equal(b.legality.enchants[0].availability, 'unavailable_in_league');
+  assert.match(b.legality.enchants[0].reason, /^talisman_enchant_wrong_base:/);
 });

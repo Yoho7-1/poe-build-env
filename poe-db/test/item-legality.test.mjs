@@ -37,12 +37,18 @@ test('Ornate Quiver (unique_only base in 3.30) is unavailable; other appraisal f
   assert.equal(itemLegality({ reasons: ['appraise_failed: boom'] }, null, c).status, 'unknown');
 });
 
-test('implicit sources: synthesis is legacy; unique and mutated modifiers on a rare and Heist/Harvest stay unknown', { skip: !cacheReady }, async () => {
+test('implicit sources: synthesis is legacy; unique and mutated modifiers stay unknown; Heist/Harvest follow SOURCE_VERDICTS_3_30', { skip: !cacheReady }, async () => {
   const c = await cat(), base = c.bases.get('Metadata/Items/Rings/Ring10'), tags = new Set(base.tags);
-  const of = id => classifyImplicit(c, { base, tags, row: { id, from_base: false } });
+  const of = (id, b = base) => classifyImplicit(c, { base: b, tags: new Set(b.tags), row: { id, from_base: false } });
   assert.equal(of('SynthesisImplicitDamageWhileLeechingMana2_').availability, 'unavailable_in_league');
-  for (const id of ['IncreasedLifeUniqueQuiver21', 'WeaponEnchantmentHeistPhysicalEffect1', 'HarvestAlternateWeaponQualityElementalDamagePercent'])
-    assert.equal(of(id).availability, 'unknown', id);
+  assert.equal(of('IncreasedLifeUniqueQuiver21').availability, 'unknown');
+  // Weapon Heist/Harvest enchants: available on a weapon, impossible on a ring.
+  const wand = [...c.bases.values()].find(b => b.item_class === 'Wand');
+  for (const id of ['WeaponEnchantmentHeistPhysicalEffect1', 'HarvestAlternateWeaponQualityElementalDamagePercent']) {
+    assert.equal(of(id, wand).availability, 'available', id);
+    assert.equal(of(id).availability, 'unavailable_in_league', id);
+  }
+  assert.match(of('WeaponEnchantmentHeistPhysicalEffectWhiteSockets1_', wand).reason, /^heist_enchant_removed_3_29:/);
   const mutated = [...c.mods.keys()].find(id => /^MutatedUnique/.test(id));
   assert.match(of(mutated).reason, /^unique_modifier_on_rare:/);
 });
@@ -133,4 +139,45 @@ test('the active verdict ignores inactive item sets', { skip: !cacheReady }, () 
   const f = inspectFeasibility(xml);
   assert.deepEqual(f.items.filter(i => i.acquisition).map(i => [i.slot, i.legality_status]), [['Ring 1', 'pass']]);
   assert.equal(itemSetInventory(xml).inactive[0].status, 'unavailable_in_league');
+});
+
+test('wave 3: PoB header affix counted in "Implicits:" is read as that explicit, not a unique implicit', { skip: !cacheReady }, () => {
+  const text = 'Rarity: RARE\nG\nLeviathan Gauntlets\nSearing Exarch Item\nEater of Worlds Item\nCrafted: true\nPrefix: {range:1}IncreasedLife8\nPrefix: None\nSuffix: {range:1}ColdResist8\n'
+    + 'Implicits: 3\n{eater}0.2% of Physical Damage Leeched as Life\n+129 to maximum Life\n{exarch}{range:0.5}Herald of Purity has (15-17)% increased Buff Effect\n+48% to Cold Resistance';
+  const l = rareLegality(text, rareAcquisition(text, { slot: 'Gloves' }));
+  assert.equal(l.status, 'pass', JSON.stringify(l.reasons));
+  // Without the header the same line stays an unexplained implicit.
+  const bare = text.replace(/Prefix: \{range:1\}IncreasedLife8\n/, '');
+  assert.notEqual(rareLegality(bare, rareAcquisition(bare, { slot: 'Gloves' })).status, 'pass');
+});
+
+test('wave 3: catalyst quality without a name is inferred only when one catalyst explains every line', { skip: !cacheReady }, () => {
+  const text = 'Rarity: RARE\nB\nCrystal Belt\nCatalystQuality: 20\nItem Level: 88\nImplicits: 1\n+94 to maximum Energy Shield\n+54 to maximum Energy Shield\n+46% to Fire Resistance';
+  const l = rareLegality(text, rareAcquisition(text, { slot: 'Belt' }));
+  assert.equal(l.status, 'pass', JSON.stringify(l.reasons));
+  const plain = text.replace('CatalystQuality: 20\n', '');
+  assert.equal(rareLegality(plain, rareAcquisition(plain, { slot: 'Belt' })).status, 'unknown', 'no catalyst quality: +54 stays outside the belt pool');
+});
+
+test('wave 3: a value no tier of the only group rolls is a legacy explicit range (unavailable)', { skip: !cacheReady }, () => {
+  const text = 'Rarity: RARE\nJ\nHypnotic Eye Jewel\nItem Level: 69\nImplicits: 0\n10 to 13 Added Spell Chaos Damage while holding a Shield\n4% increased Cast Speed';
+  const l = rareLegality(text, rareAcquisition(text, { slot: 'Belt Abyssal Socket 1' }));
+  assert.equal(l.status, 'unavailable_in_league');
+  assert.ok(l.unavailable.some(r => r.startsWith('legacy_explicit_range:')));
+  const ok = text.replace('10 to 13', '6 to 12');
+  assert.equal(rareLegality(ok, rareAcquisition(ok, { slot: 'Belt Abyssal Socket 1' })).status, 'pass');
+  // A template many groups render (Global Accuracy) is never closed-world: stays unknown.
+  const acc = 'Rarity: RARE\nH\nHubris Circlet\nItem Level: 77\nImplicits: 0\n13% increased Global Accuracy Rating\n10% increased Light Radius';
+  assert.equal(rareLegality(acc, rareAcquisition(acc, { slot: 'Helmet' })).status, 'unknown');
+});
+
+test('wave 3: a replaced base implicit on an uncorrupted non-Eldritch rare is unavailable; Corrupted keeps it unknown', { skip: !cacheReady }, () => {
+  const text = "Rarity: RARE\nG\nApothecary's Gloves\nItem Level: 80\nImplicits: 1\n16% increased Damage over Time\n+39% to Cold Resistance";
+  const l = rareLegality(text, rareAcquisition(text, { slot: 'Gloves' }));
+  assert.equal(l.status, 'unavailable_in_league');
+  assert.deepEqual(l.unavailable, ['base_implicit_replaced:DegenerationDamageImplicit1']);
+  const current = text.replace('16% increased Damage over Time', '+16% to Damage over Time Multiplier');
+  assert.equal(rareLegality(current, rareAcquisition(current, { slot: 'Gloves' })).status, 'pass');
+  const corrupted = text + '\nCorrupted';
+  assert.notEqual(rareLegality(corrupted, rareAcquisition(corrupted, { slot: 'Gloves' })).status, 'unavailable_in_league');
 });

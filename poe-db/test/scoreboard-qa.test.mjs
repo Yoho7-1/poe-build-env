@@ -55,6 +55,22 @@ test('scoreboard qa: verified delivered prototype is conditional, undelivered ta
   assert.equal(qa.summary.budget_estimate, undefined);
 });
 
+test('scoreboard qa: strength warnings are informational and never change qa or classification', () => {
+  const dir = fixture(), a = path.join(dir, 'tasks', 'a');
+  fs.mkdirSync(path.join(a, 'generation'), { recursive: true });
+  fs.writeFileSync(path.join(a, 'report.json'), JSON.stringify({ prototype: 'prototype.xml', metrics, coverage: { replay: { state_file: 'x/fb.xml.state.json' } } }));
+  fs.writeFileSync(path.join(a, 'generation', 'report.json'), JSON.stringify({ prototypes: [{ id: 'fb', origin: 'scratch', status: 'passed' },
+    { id: 'fb--seed', origin: 'corpus_seed', status: 'rejected', metrics: { boss_dps: 1e6, ehp: 2500 } }] }));
+  const sb = JSON.parse(fs.readFileSync(path.join(dir, 'scoreboard.json')));
+  sb.rows[0].metrics = metrics; fs.writeFileSync(path.join(dir, 'scoreboard.json'), JSON.stringify(sb));
+  const qa = run(dir);
+  assert.equal(qa.rows[0].qa, 'pass'); assert.equal(qa.rows[0].classification, 'conditional'); assert.equal(qa.summary.verdict, 'pass');
+  assert.equal(qa.rows[0].strength.status, 'warning'); assert.deepEqual(qa.rows[0].strength.warnings, ['a:seed:boss_dps 1000 < 1000000 (fb--seed, rejected)']);
+  assert.equal(qa.summary.strength_warnings.tasks_with_warning, 1); assert.equal(qa.summary.strength_warnings.informational, true);
+  assert.equal(qa.strength.ratio, 0.25);
+  assert.throws(() => run(dir, { strength: { ratio: 3 } }));
+});
+
 test('scoreboard qa: the call limit makes the run partial, never pass', () => {
   const qa = run(fixture(), { perTask: 4 });
   assert.equal(qa.rows[0].checks.share_round_trip.status, 'pass');

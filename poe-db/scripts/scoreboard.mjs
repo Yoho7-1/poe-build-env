@@ -14,6 +14,7 @@ import { validateRequest, assertSupportedCriteria, skillThemes } from './design-
 import { classifyPair, summarizeComparison, DEFAULT_THRESHOLDS, EVIDENCE_TIERS } from './search-compare.mjs';
 import { atomicJson, readJson, flags, projectRoot } from './workspace.mjs';
 import { qaScoreboard, compactQa, budgetEstimate, countBudgetEstimates, craftEstimates, countCraftEstimates, QA_CALLS_PER_TASK } from './scoreboard-qa.mjs';
+import { strengthWarnings, compactStrength, strengthStatus, strengthRatio, seedScope, DEFAULT_STRENGTH_RATIO } from './scoreboard-strength.mjs';
 
 // Stage handoffs and stored reports carry project-relative paths: run/QA from the project root.
 const samePath = (a, b) => process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
@@ -118,9 +119,20 @@ export function summarizeScoreboard(rows) {
     ...(e => e ? { craft_estimates: e } : {})(countCraftEstimates(rows.map(r => r.craft_estimates ?? null))) };
 }
 
+// Informational strength warnings (scoreboard-strength.mjs): stored as sb.strength_warnings, compact copy in summary.
+// Never a gate: valid/request_fit/certified and compare verdicts ignore it; baseline is optional.
+export function withStrength(sb, dir, { baseline = null, ratio = DEFAULT_STRENGTH_RATIO, scope = 'fallback' } = {}) {
+  sb.strength_warnings = strengthWarnings(sb, { dir, baseline, ratio, scope });
+  sb.summary = { ...summarizeScoreboard(sb.rows), strength_warnings: compactStrength(sb.strength_warnings) };
+  return sb;
+}
+// Options not given on the CLI fall back to what the stored run used.
+const storedStrength = (sb, { baseline, ratio, scope } = {}) => ({ scope: scope ?? sb.strength_warnings?.seed_scope ?? 'fallback', baseline: baseline ?? (sb.strength_warnings?.baseline?.dir ? path.resolve(projectRoot, sb.strength_warnings.baseline.dir) : null), ratio: ratio ?? sb.strength_warnings?.ratio ?? DEFAULT_STRENGTH_RATIO });
+
 // ---------- running ----------
-export function runScoreboard({ out, tasks = SCOREBOARD_TASKS, only = null, policy = DEFAULT_POLICY, notify = () => {}, runWorkflow = workflow, fingerprint = runtimeFingerprint, gems = null } = {}) {
+export function runScoreboard({ out, tasks = SCOREBOARD_TASKS, only = null, policy = DEFAULT_POLICY, notify = () => {}, runWorkflow = workflow, fingerprint = runtimeFingerprint, gems = null, baseline = null, strengthRatio: ratio = DEFAULT_STRENGTH_RATIO, seedScope: scope = 'fallback' } = {}) {
   if (!out) throw Error('--out is required');
+  strengthRatio(ratio); seedScope(scope);
   const dir = path.resolve(out), file = path.join(dir, 'scoreboard.json');
   const selected = only ? tasks.filter(t => only.includes(t.id)) : tasks;
   if (only && selected.length !== only.length) throw Error('Unknown task id; see scoreboard tasks');
@@ -146,23 +158,23 @@ export function runScoreboard({ out, tasks = SCOREBOARD_TASKS, only = null, poli
       catch (e) { error = e.message; try { report = readJson(rep); } catch {} }
       if (fingerprint() !== sb.fingerprint) throw Error('Code/data changed during scoreboard run');
       sb.rows.push(scoreTask(task, report, tdir, { gems, policy, ms: Date.now() - t0, error }));
-      sb.summary = summarizeScoreboard(sb.rows); atomicJson(file, sb);
+      withStrength(sb, dir, { baseline, ratio, scope }); atomicJson(file, sb);
     }
     sb.complete = tasks.every(t => sb.rows.some(r => r.task === t.id));
     if (sb.complete) sb.finished_at ??= new Date().toISOString();
     sb.limits = ['PoB numbers are conditional calculations, not gameplay tests', 'Wall time depends on machine load', 'Prices: only frozen local evidence; unknown is never zero'];
-    sb.summary = summarizeScoreboard(sb.rows); atomicJson(file, sb); return sb;
+    withStrength(sb, dir, { baseline, ratio, scope }); atomicJson(file, sb); return sb;
   } finally { if (oldToken == null) delete process.env.POE_OPERATION_TOKEN; else process.env.POE_OPERATION_TOKEN = oldToken; release(); }
 }
 
 // Re-score stored workflow reports with the current scorer (no engine runs). The run fingerprint stays the run's own;
 // rescored_at records that the scoring changed after the run.
-export function rescoreScoreboard(out, { tasks = SCOREBOARD_TASKS, gems = loadGems() } = {}) {
+export function rescoreScoreboard(out, { tasks = SCOREBOARD_TASKS, gems = loadGems(), baseline = undefined, ratio = undefined, scope = undefined } = {}) {
   const dir = path.resolve(out), file = path.join(dir, 'scoreboard.json'), sb = readJson(file);
   sb.rows = sb.rows.map(row => { const task = tasks.find(t => t.id === row.task), tdir = path.join(dir, 'tasks', row.task); let report = null;
     try { report = readJson(path.join(tdir, 'report.json')); } catch {}
     return task ? scoreTask(task, report, tdir, { gems, policy: sb.policy, ms: row.wall_ms, error: row.error }) : row; });
-  sb.summary = summarizeScoreboard(sb.rows); sb.rescored_at = new Date().toISOString(); atomicJson(file, sb); return sb;
+  withStrength(sb, dir, storedStrength(sb, { baseline, ratio, scope })); sb.rescored_at = new Date().toISOString(); atomicJson(file, sb); return sb;
 }
 
 // ---------- comparing two stored runs ----------
@@ -180,32 +192,33 @@ export function compareScoreboards(a, b, thresholds = {}) {
 
 // ---------- CLI ----------
 const compact = sb => ({ complete: !!sb.complete, fingerprint: sb.fingerprint, budget_per_task: sb.budget_per_task, summary: sb.summary,
-  rows: sb.rows.map(r => ({ task: r.task, tier: r.tier, status: r.status, fit: tri(r.constraints.request_fit), boss_dps: r.metrics.boss_dps, ehp: r.metrics.ehp, max_hit: r.metrics.weakest_max_hit, mana: r.metrics.mana_sustain, calcs: r.calculations.used, min: Math.round((r.wall_ms ?? 0) / 600) / 100, error: r.error })) });
+  rows: sb.rows.map(r => ({ task: r.task, tier: r.tier, status: r.status, fit: tri(r.constraints.request_fit), boss_dps: r.metrics.boss_dps, ehp: r.metrics.ehp, max_hit: r.metrics.weakest_max_hit, mana: r.metrics.mana_sustain, calcs: r.calculations.used, strength: strengthStatus(sb.strength_warnings, r.task), min: Math.round((r.wall_ms ?? 0) / 600) / 100, error: r.error })) });
 export function scoreboardCommand(args) {
-  const [op, ...rest] = args, { options, positional } = flags(rest, ['out', 'dir', 'tasks', 'generation-calcs', 'refinement-calcs', 'robustness-calcs'], []);
+  const [op, ...rest] = args, { options, positional } = flags(rest, ['out', 'dir', 'tasks', 'generation-calcs', 'refinement-calcs', 'robustness-calcs', 'baseline', 'strength-ratio', 'seed-scope'], []);
+  const strengthOpts = { baseline: options.baseline, ratio: options['strength-ratio'] != null ? strengthRatio(options['strength-ratio']) : undefined, scope: options['seed-scope'] != null ? seedScope(options['seed-scope']) : undefined };
   if (op === 'tasks') return { task_set_sha256: taskSetDigest(SCOREBOARD_TASKS), default_policy: DEFAULT_POLICY, budget_per_task: taskBudget(DEFAULT_POLICY), tasks: SCOREBOARD_TASKS.map(t => ({ id: t.id, tier: t.tier, kind: t.kind })) };
   if (op === 'run') {
     const problem = projectRootProblem(); if (problem) throw Error('scoreboard run refused: ' + problem);
     const policy = { ...DEFAULT_POLICY };
     for (const k of ['generation', 'refinement', 'robustness']) if (options[`${k}-calcs`] != null) policy[`${k}_calcs`] = Number(options[`${k}-calcs`]);
     if (![policy.generation_calcs, policy.refinement_calcs].every(n => Number.isInteger(n) && n >= 4) || !(Number.isInteger(policy.robustness_calcs) && policy.robustness_calcs >= 3)) throw Error('Stage limits: generation/refinement >= 4, robustness >= 3');
-    return compact(runScoreboard({ out: options.out, policy, only: options.tasks ? options.tasks.split(',') : null, notify: m => process.stderr.write(m + '\n') }));
+    return compact(runScoreboard({ out: options.out, policy, only: options.tasks ? options.tasks.split(',') : null, notify: m => process.stderr.write(m + '\n'), baseline: strengthOpts.baseline ?? null, strengthRatio: strengthOpts.ratio ?? DEFAULT_STRENGTH_RATIO, seedScope: strengthOpts.scope ?? 'fallback' }));
   }
-  if (op === 'rescore') { if (!positional[0]) throw Error('scoreboard rescore <dir>'); return compact(rescoreScoreboard(positional[0])); }
-  if (op === 'show') { if (!positional[0]) throw Error('scoreboard show <dir>'); return compact(readJson(path.join(path.resolve(positional[0]), 'scoreboard.json'))); }
+  if (op === 'rescore') { if (!positional[0]) throw Error('scoreboard rescore <dir>'); return compact(rescoreScoreboard(positional[0], strengthOpts)); }
+  if (op === 'show') { if (!positional[0]) throw Error('scoreboard show <dir>'); const sb = readJson(path.join(path.resolve(positional[0]), 'scoreboard.json')); return compact(withStrength(sb, positional[0], storedStrength(sb, strengthOpts))); }
   if (op === 'compare') { if (positional.length < 2) throw Error('scoreboard compare <baseline dir> <candidate dir>'); return compareScoreboards(...positional.slice(0, 2).map(d => readJson(path.join(path.resolve(d), 'scoreboard.json')))); }
   if (op === 'qa') {
     const problem = projectRootProblem();
-    const qa = compactQa(qaScoreboard({ dir: options.dir ?? positional[0], out: options.out, only: options.tasks ? options.tasks.split(',') : null, fingerprint: runtimeFingerprint, notify: m => process.stderr.write(m + '\n') }));
+    const qa = compactQa(qaScoreboard({ dir: options.dir ?? positional[0], out: options.out, only: options.tasks ? options.tasks.split(',') : null, fingerprint: runtimeFingerprint, strength: strengthOpts, notify: m => process.stderr.write(m + '\n') }));
     return problem ? { warning: problem, ...qa } : qa;
   }
   throw Error('Use scoreboard tasks|run|show|rescore|compare|qa');
 }
 export const scoreboardHelp = {
   'scoreboard tasks': 'Frozen neutral end-to-end tasks (validation/independent tiers) and the default per-task workflow policy',
-  'scoreboard run --out <dir> [--tasks id,id] [--generation-calcs 160] [--refinement-calcs 24] [--robustness-calcs 30]': 'Run design workflow on every task and score delivery (valid replay, request fit, metrics, unknowns, calculations, time); resumable on the same code version; refused outside the project root; long CPU run under the operation lock, only with user consent',
-  'scoreboard show <dir>': 'Compact scorecard of a stored run',
-  'scoreboard rescore <dir>': 'Re-score stored workflow reports with the current scorer (no engine runs); keeps the run fingerprint and records rescored_at',
-  'scoreboard qa --dir <scoreboard dir> [--out <dir>] [--tasks id,id]': `Artifact QA of delivered prototypes: share export/import round trip, fresh replay without cache, state key/main skill, ASCII Notes, RU guide, support evidence; classifies ready/conditional/no_delivery (qa_failed/unverified otherwise). Metered: ${QA_CALLS_PER_TASK} engine calls per delivered task; a run stopped by the limit is partial, not pass. Writes <out or dir/qa>/qa.json; run from the project root`,
+  'scoreboard run --out <dir> [--tasks id,id] [--generation-calcs 160] [--refinement-calcs 24] [--robustness-calcs 30] [--baseline <old dir>] [--strength-ratio 0.25] [--seed-scope fallback|all]': 'Run design workflow on every task and score delivery (valid replay, request fit, metrics, unknowns, calculations, time) plus informational strength_warnings (delivered far below the best seed or the --baseline run; never a gate); resumable on the same code version; refused outside the project root; long CPU run under the operation lock, only with user consent',
+  'scoreboard show <dir> [--baseline <old dir>] [--strength-ratio 0.25] [--seed-scope fallback|all]': 'Compact scorecard of a stored run; strength warnings recomputed read-only (no write)',
+  'scoreboard rescore <dir> [--baseline <old dir>] [--strength-ratio 0.25] [--seed-scope fallback|all]': 'Re-score stored workflow reports with the current scorer (no engine runs); keeps the run fingerprint and records rescored_at',
+  'scoreboard qa --dir <scoreboard dir> [--out <dir>] [--tasks id,id] [--baseline <old dir>] [--strength-ratio 0.25] [--seed-scope fallback|all]': `Artifact QA of delivered prototypes: share export/import round trip, fresh replay without cache, state key/main skill, ASCII Notes, RU guide, support evidence; classifies ready/conditional/no_delivery (qa_failed/unverified otherwise). Metered: ${QA_CALLS_PER_TASK} engine calls per delivered task; a run stopped by the limit is partial, not pass. Strength warnings are informational (no effect on qa/classification). Writes <out or dir/qa>/qa.json; run from the project root`,
   'scoreboard compare <baseline dir> <candidate dir>': 'Verdict between two stored runs of the same task set and policy (any regression blocks; improvement needs independent tasks)'
 };

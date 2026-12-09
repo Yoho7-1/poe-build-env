@@ -11,6 +11,7 @@ import { calculatedState, replayDifferences } from './design-state.mjs';
 import { calculationControl, withCalculationControl } from './calculation-control.mjs';
 import { operationLock } from './operation-lock.mjs';
 import { atomicJson, readJson, dbRoot, projectRoot } from './workspace.mjs';
+import { strengthWarnings, compactStrength, strengthRatio, seedScope, DEFAULT_STRENGTH_RATIO } from './scoreboard-strength.mjs';
 
 export const QA_SCHEMA = 'poe-scoreboard-qa/1';
 // exportCode: base + reimport (2); importCode: import + re-save recompute + answer (3); fresh replay (1).
@@ -199,11 +200,15 @@ export function summarizeQa(rows, control) {
     complete, verdict: !complete ? 'partial' : qa.fail ? 'fail' : qa.unknown ? 'unknown' : 'pass' };
   const est = countBudgetEstimates(rows.map(r => r.budget_estimate));
   if (est) out.budget_estimate = est;
+  // Informational only: computed after verdict/classification and never read by them.
+  if (rows.some(r => r.strength)) out.strength_warnings = { tasks_with_warning: count(r => r.strength?.status === 'warning'), unknown_tasks: count(r => r.strength?.status === 'unknown'),
+    warnings: rows.flatMap(r => r.strength?.warnings ?? []), informational: true, note: 'Does not change qa, classification or verdict' };
   return out;
 }
 
-export function qaScoreboard({ dir, out = null, only = null, engine = DEFAULT_ENGINE, lock = operationLock, perTask = QA_CALLS_PER_TASK, fingerprint = null, notify = () => {} } = {}) {
+export function qaScoreboard({ dir, out = null, only = null, engine = DEFAULT_ENGINE, lock = operationLock, perTask = QA_CALLS_PER_TASK, fingerprint = null, strength = {}, notify = () => {} } = {}) {
   if (!dir) throw Error('--dir <scoreboard dir> is required');
+  strengthRatio(strength?.ratio ?? DEFAULT_STRENGTH_RATIO); seedScope(strength?.scope ?? 'fallback');
   const root = path.resolve(dir), sb = readJson(path.join(root, 'scoreboard.json'));
   const rows = only ? sb.rows.filter(r => only.includes(r.task)) : sb.rows;
   if (only && rows.length !== only.length) throw Error('Task id not in this scoreboard: ' + only.filter(id => !sb.rows.some(r => r.task === id)).join(','));
@@ -219,10 +224,14 @@ export function qaScoreboard({ dir, out = null, only = null, engine = DEFAULT_EN
       for (const row of rows) { notify(`${row.task}: qa`); results.push(qaTask({ row, taskDir: path.join(root, 'tasks', row.task), outDir, engine, control: state })); }
     });
   } finally { release?.(); }
+  // Strength: read-only artifacts, no engine calls; failure to read a baseline is reported, not fatal.
+  let sw = null, strengthError = null;
+  try { sw = strengthWarnings({ ...sb, rows }, { dir: root, baseline: strength?.baseline ?? null, ratio: strength?.ratio ?? DEFAULT_STRENGTH_RATIO, scope: strength?.scope ?? 'fallback' }); } catch (e) { strengthError = e.message; }
+  for (const r of results) { const t = sw?.tasks.find(x => x.task === r.task); r.strength = t ? { status: t.status, warnings: sw.warnings.filter(w => w.startsWith(r.task + ':')), seed_notes: t.seed_notes.length, unknown: t.unknown.length } : { status: 'unknown', warnings: [], unknown: null, error: strengthError }; }
   const fp = fingerprint?.() ?? null;
   const qa = { schema: QA_SCHEMA, scoreboard: rel(root), scoreboard_fingerprint: sb.fingerprint ?? null, scoreboard_complete: !!sb.complete,
     code_fingerprint: fp, same_code: fp == null ? null : fp === sb.fingerprint, checked_at: new Date().toISOString(),
-    selection: only ?? 'all', summary: summarizeQa(results, state), rows: results,
+    selection: only ?? 'all', summary: summarizeQa(results, state), strength: sw ? compactStrength(sw) : { error: strengthError }, rows: results,
     limits: ['PoB numbers are conditional calculations, not gameplay tests', 'QA re-verifies delivered artifacts; it does not certify gameplay strength or acquisition', 'Unknown never passes; a partial QA (call limit) is not a pass'] };
   atomicJson(path.join(outDir, 'qa.json'), qa);
   return qa;
@@ -230,4 +239,4 @@ export function qaScoreboard({ dir, out = null, only = null, engine = DEFAULT_EN
 
 export const compactQa = qa => ({ scoreboard: qa.scoreboard, same_code: qa.same_code, summary: qa.summary,
   rows: qa.rows.map(r => ({ task: r.task, classification: r.classification, qa: r.qa, fit: r.request_fit == null ? 'unknown' : r.request_fit ? 'pass' : 'fail',
-    checks: Object.fromEntries(Object.entries(r.checks).map(([k, c]) => [k, c.status])), support: r.support ? `${r.support.probes ?? 0} probes, non-positive ${r.support.non_positive?.length ?? '?'}` : null })) });
+    checks: Object.fromEntries(Object.entries(r.checks).map(([k, c]) => [k, c.status])), support: r.support ? `${r.support.probes ?? 0} probes, non-positive ${r.support.non_positive?.length ?? '?'}` : null, strength: r.strength?.status ?? null })) });

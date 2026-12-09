@@ -1,24 +1,49 @@
-# Следующая сессия (передача 30.11.2026)
+# Следующая сессия (передача 09.12.2026)
 
 ## Старт
 
-`AGENTS.md` → `node poe-db/scripts/agent.mjs bootstrap` → этот файл → `HANDOFF.local.md` (если есть) → [SYSTEM-ROADMAP.md](SYSTEM-ROADMAP.md). Карта документов — [HANDOFF.md](HANDOFF.md). Один integration owner, без параллельных сессий, пока их не попросят.
+`AGENTS.md` → `node poe-db/scripts/agent.mjs bootstrap` → этот файл → `HANDOFF.local.md` (если есть) → [SYSTEM-ROADMAP.md](SYSTEM-ROADMAP.md). Карта документов — [HANDOFF.md](HANDOFF.md).
+
+Режим с 09.12: **координатор + исполнители.** Координатор читает отчёты, пишет прогнозы и планы, принимает пакеты, делает commit. Работу ведут отдельные сессии, **не больше 3 одновременно**, в общей папке (без worktree), каждая только в своих файлах (таблица волны ниже).
 
 ## Состояние
 
-- Код: `da980b5` и новее, ветка `wp2-wp9-corpus-generator`; push/PR/merge не делались. Тесты 527/527 (`node --test` из `poe-db`, ~60 с).
-- Табло (fingerprint 58c4f21b, 160 + 24 + 30, ~4 мин с кэшем): 10/10 replay-valid, 9 request-fit (unknown — Saboteur budget), 0 certified. Artifact QA 10/10. Подробности: [progress/metered-budget-acceptance.md](progress/metered-budget-acceptance.md).
-- Последние исправления: неоплаченный build degen (RF, Blood Rage) роняет resource check; бюджет задачи учитывает фактические вызовы PoB; refinement находит XML при запуске не из корня; в выдаче есть справочные рыночные цены.
-- Почему 0 certified: у всех 10 `items` unknown (легальность авторских предметов) и неподтверждённый бюджет. Это первый пункт плана; шаг 1 (PoB-роллы, ilvl) сделан, следующий — источники implicit.
+- Ветка `wp2-wp9-corpus-generator`; push/PR/merge не делались.
+- **Волна 0 принята (09.12):** 7 пакетов 09.12 (пп. 1–7 roadmap) и baseline закоммичены отдельными коммитами; тесты 588/588 (`node --test` из `poe-db`, ~50 с). Отчёты — `progress/*-20261209.md`, итог и остаток для волны 1 — [progress/baseline-20261209.md](progress/baseline-20261209.md).
+- Последнее табло (30.11, fingerprint 58c4f21b): 10/10 replay-valid, 9 request-fit, 0 certified. Ожидается при следующем прогоне: 5 задач invalid из-за доказанно нелегальных предметов (legacy Amethyst Ring и др., item-legality шаг 2), если замена rare их не закроет.
+- Локальные цены poe.ninja свежие на 09.12 (Currency — exchange overview).
+
+## План волн
+
+Цель серии — первая certified задача на табло без ослабления gates. Волна начинается, когда координатор принял отчёты предыдущей.
+
+| Волна | Сессии | Что | Файлы (владение) | Готово, когда |
+|---|---|---|---|---|
+| 0 ✓ | 1: «Baseline» | Починить тест свежести цен; отчёт `progress/rare-replacement-20261209.md` по private-замерам; применить оставшиеся запросы на проводку из отчётов 09.12 (кроме движка и UI); полный `node --test` | все изменённые файлы 09.12 | полный набор зелёный, отчёт написан; commit делает координатор |
+| 1 | A: «Легальность, остаток» | Генератор больше не выдаёт legacy implicit (проверить, закрыл ли это `legalizeBuildItems`); решатель merged lines с гибридами; масштаб магнитуды (Simplex, Heist defence, catalyst); enchant без `{enchant}`; класс предмета у Lab enchant | `item-appraise.mjs`, `item-legality*.mjs`, `build-feasibility.mjs` + их тесты | unknown по 85 rare снижается без ложных pass; замер против прогноза |
+| 1 | B: «Цена и замена rare» | Bench-стоимость sockets/links/colours в craft estimate; база по ilvl; связать замену rare с craft estimate; счётчики табло и имена полей бюджета в QA; Saboteur получает estimated-вердикт или причину | `rare-craft-price.mjs`, `rare-replacement.mjs`, `craft-estimate.mjs`, `design-acquisition.mjs`, `design-generate.mjs`, `price-*.mjs`, `scoreboard*.mjs`, `experiments/craft-lab` | офлайн-замер Saboteur/jugg против прогноза; ни один estimate не стал confirmed |
+| 1 | C: «Движок и обучение, инфраструктура» | Детерминированный порядок `engine_warnings`; ключ кэша по версии контракта; encounter через постоянные хосты (с проверкой равенства результатов); подпись `deferred` в UI; скрипт протокола 7a (без долгого прогона) | `pob*.mjs`, `pob-worker.lua`, `learning*.mjs`, `search-compare.mjs`, `ui/*` | контрольный набор даёт те же числа до/после; протокол 7a готов к запуску |
+| 2 | 1: «Приёмка» (код заморожен) | Прогноз координатора → полный `node --test` → `scoreboard run` → `scoreboard qa` по 10 задачам | только запуск | результаты записаны против прогноза; долгий прогон — с согласия пользователя |
+| 3 | 1–2 (код заморожен) | 7a: генератор с активной моделью против без модели; `learning evaluate` по schema 4 и пересмотр 5 отклонённых кандидатов | только запуск | решение по модели записано в lab; долгий прогон — с согласия пользователя |
+| 4 | до 3 | По итогам 2–3: следующий блокер табло; 7c/7d (цель обучения, решения модели) или 7f (данные); польза Supports при сконфигурированных зарядах | по новому плану | — |
+
+Нужны решения пользователя: сеть для сверки доступности Heist enchant / Harvest alt quality / Scourge / Crucible в 3.30 (патчноуты); согласие на волны 2–3; пользовательские quotes для калибровки `k` (иначе `k` остаётся `assumed`).
+
+## Правила для сессий-исполнителей
+
+- Менять только файлы своей строки; нужна правка чужого файла — раздел «Запросы на проводку» в отчёте с точной правкой.
+- Не делать commit, push, PR; не трогать git index. Commit делает координатор после приёмки.
+- Прогноз записать до замера: private `research/lab/plan-<дата>/<пакет>-forecast.json` (или `lab predict`).
+- Тесты: `node --check` и целевые тесты своих модулей; полный `node --test` — только в волнах 0 и 2.
+- Долгие прогоны (табло, `learning evaluate`, `corpus ablate-all`, большие generate) и сеть — только по поручению координатора с согласия пользователя.
+- Отчёт: `progress/<пакет>-<дата>.md` — что сделано, тесты, замер против прогноза, запросы на проводку, открытые вопросы.
 
 ## Правила, которые легко нарушить
 
-- Табло и CLI запускать **из корня проекта**: `node poe-db/scripts/agent.mjs scoreboard run --out research/lab/benchmarks/<имя> --generation-calcs 160 --refinement-calcs 24 --robustness-calcs 30`. Прогон долгий — только с согласия пользователя; на время прогона код и данные не менять.
-- Прогноз записывать до прогона (private `research/lab/request-fit-20261127/*-forecast.json` или `lab predict`).
-- Unknown не становится pass или нулём; market reference — не quote; positive damage Support — не «сильный Support».
-- Сеть (цены, ссылки) — только по запросу; main build, профиль, активная модель и глобальные настройки не менять.
-- Commits законченных пакетов в текущую ветку разрешены; push/PR/merge — нет.
+- Табло и CLI запускать **из корня проекта**: `node poe-db/scripts/agent.mjs scoreboard run --out research/lab/benchmarks/<имя> --generation-calcs 160 --refinement-calcs 24 --robustness-calcs 30`. На время прогона код и данные не менять.
+- Unknown не становится pass или нулём; market reference и craft estimate — не quote; positive damage Support — не «сильный Support».
+- Main build, профиль, активная модель и глобальные настройки не менять.
 
 ## Private evidence
 
-`research/lab/request-fit-20261127/` (прогнозы, логи, контроли, `delivery-metered/manifest.json`), табло в `research/lab/benchmarks/scoreboard-item-legality-1-20261130`. Прежняя история: `research/lab/architecture-boundary-20261127/delivery-final/INDEX-RU.md`.
+`research/lab/plan-20261209/` (прогнозы и замеры пакетов 09.12), `research/lab/request-fit-20261127/` (прогнозы, логи, `delivery-metered/manifest.json`), табло в `research/lab/benchmarks/scoreboard-item-legality-1-20261130`. Прежняя история: `research/lab/architecture-boundary-20261127/delivery-final/INDEX-RU.md`.

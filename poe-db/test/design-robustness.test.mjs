@@ -64,6 +64,13 @@ test('robustness: calculation limit gives a partial report with omitted scenario
   assert.equal(r.summary.criteria.minimum_rare_dps.status, 'not_checked');
   assert.notEqual(r.summary.overall, 'pass');
   assert.deepEqual(r.summary.missing_mandatory, ['rare']);
+  assert.deepEqual(r.summary.missing_mandatory_detail.map(d => [d.id, d.reason]), [['rare', 'calculation_limit']]);
+  assert.deepEqual(r.request_assessment.missing_mandatory_detail, r.summary.missing_mandatory_detail);
+  // Mandatory scenarios run before stress ones: with one calculation left the mandatory rare is calculated.
+  const first = robustnessReport({ xml, budgetCalcs: 3, mapMods: ['exposure'], bossTiers: ['map_boss', 'uber'], unbuffed: false, progression: false, mandatoryScenarios: ['rare'],
+    request: request({ minimum_requirements: { rare_dps: 1 } }) });
+  assert.deepEqual(first.scenarios.map(s => s.id), ['rare']);
+  assert.deepEqual(first.summary.missing_mandatory, []);
 });
 
 test('map mod verdict includes sustained recovery loss', async () => {

@@ -232,7 +232,11 @@ export function robustnessReport({ xml, request, out = null, budgetCalcs = 40, m
 
     // 2. Scenarios: each runs only if its whole cost fits; a scenario that does not fit is omitted, cheaper ones still run.
     const rows = new Map();
-    for (const s of plan.scenarios) {
+    // Mandatory scenarios run first, then their clean twins (the fallback when a flask twin is omitted as equivalent,
+    // and the baseline summary source), so a tight budget cuts stress scenarios before mandatory ones. Reported order
+    // stays the plan order.
+    const priority = s => (mandatoryScenarios === 'all' ? 0 : mandatoryScenarios.includes(s.id) ? 0 : mandatoryScenarios.some(id => id.replace(/:partial_flasks$/, '') === s.id) ? 1 : 2);
+    for (const s of [...plan.scenarios].sort((a, b) => priority(a) - priority(b))) {
       if (haltReason) { omitted.push({ id: s.id, reason: haltReason }); continue; }
       // Flask scenarios that cannot differ from the baseline are omitted before the budget is checked.
       if ((s.flasksOff || s.flasksPartial) && !flaskOff().replace_items.length) { omitted.push({ id: s.id, reason: 'no_flasks_in_build' }); continue; }
@@ -289,20 +293,24 @@ export function robustnessReport({ xml, request, out = null, budgetCalcs = 40, m
   const scenarioStatuses = mandatory.map(s => s.status);
   // A mandatory scenario that was not calculated leaves its criteria unknown.
   const missingMandatory = mandatoryResolved === 'all' ? [] : mandatoryResolved.filter(id => !scenarios.some(s => s.id === id));
+  // Why each missing mandatory scenario was not calculated: its omission (with cost/left), its error, or that the
+  // options never planned it (e.g. --boss-tiers without map_boss, --no-partial-flasks).
+  const missingDetail = missingMandatory.map(id => { const o = omitted.find(x => x.id === id), e = errors.find(x => x.id === id);
+    return o ? { id, ...o } : e ? { id, reason: 'error', error: e.error } : { id, reason: 'not_planned' }; });
   report.budget.used = control.used;
   report.stop_reason = haltReason ?? (omitted.some(o => o.reason === 'calculation_limit') ? 'calculation_limit' : null);
   report.status = !report.baseline ? 'partial' : haltReason || omitted.some(o => o.reason === 'calculation_limit') || errors.length ? 'partial' : 'done';
   // A requested criterion that no calculated scenario covered is unknown for the whole report.
   const overallStatuses = [...scenarioStatuses.filter(s => s !== 'no_request_criteria'), ...Object.values(criteria).map(c => (c.status === 'not_checked' ? 'unknown' : c.status)), ...(missingMandatory.length ? ['unknown'] : [])];
   report.summary = { overall: report.baseline?.export?.valid === false ? 'fail' : worst(overallStatuses),
-    export_valid: report.baseline?.export?.valid ?? null, criteria, missing_mandatory: missingMandatory, mandatory_scenarios: mandatoryResolved,
+    export_valid: report.baseline?.export?.valid ?? null, criteria, missing_mandatory: missingMandatory, missing_mandatory_detail: missingDetail, mandatory_scenarios: mandatoryResolved,
     stress: { criteria: stressCriteria, failed: stress.filter(s => s.status === 'fail').map(s => s.id), unknown: stress.filter(s => s.status === 'unknown').map(s => s.id), note: 'Stress scenarios do not decide overall unless made mandatory' },
     scenarios: Object.fromEntries(scenarios.map(s => [s.id, s.status])),
     map_mods_to_avoid: scenarios.filter(s => s.verdict === 'avoid').map(s => s.id), map_mods_caution: scenarios.filter(s => s.verdict === 'caution').map(s => s.id) };
   // Endgame request coverage is separate from optional stress/progression coverage. A completed
   // mandatory failure stays a failure even when an unrelated progression sweep did not fit.
   // Certification continues to require the full report's original status === done.
-  report.request_assessment={scope:'mandatory_endgame_only',status:report.baseline?.export?.valid===true&&!missingMandatory.length&&mandatory.length&&(mandatoryResolved!=='all'||report.status==='done')&&['pass','fail'].includes(report.summary.overall)?'done':'partial',overall:report.summary.overall,missing_mandatory:missingMandatory};
+  report.request_assessment={scope:'mandatory_endgame_only',status:report.baseline?.export?.valid===true&&!missingMandatory.length&&mandatory.length&&(mandatoryResolved!=='all'||report.status==='done')&&['pass','fail'].includes(report.summary.overall)?'done':'partial',overall:report.summary.overall,missing_mandatory:missingMandatory,missing_mandatory_detail:missingDetail};
   Object.assign(report, { scenarios, omitted, errors, not_checked: NOT_CHECKED, disclaimer });
   if (out) { fs.mkdirSync(out, { recursive: true }); atomicJson(path.join(out, 'report.json'), report); report.report = rel(path.join(out, 'report.json')); }
   return report;

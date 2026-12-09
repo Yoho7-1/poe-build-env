@@ -100,7 +100,12 @@
 
 `price import --file <snapshot.json>` принимает объект с `game`, `patch`, `mode`, `league`, `platform`, `observed_at` (ISO с часовым поясом), `source_url`, `category`, `lines[]`. Для каждой строки обязательны `name` и числовое `chaosValue`; варианты, corruption, links и свойства камня сохраняются. Коллектор `fetch-economy.mjs` нормализует публичные Currency/item overview; `--cached-only` работает без сети. Состав и свежесть снимков — `price status`.
 
-Цена компонента в `analyze upgrades` и `design generate` идёт с классом стоимости: `exact` (уники, камни, валюта, кластеры), `estimated` (редкие: цена базы × полоса тиров аффиксов), `unknown` (нет данных, не ноль); у каждой — источник, дата, платформа и уверенность. Суммы `exact` и `estimated` ведутся раздельно; при `inconsistent_currency_conversion` общая сумма в Divine не выводится.
+Два уровня цен:
+
+- **Ранжирование** (`analyze candidates|upgrades`, `design optimize`, отбор в `design generate`): `exact` (уники, камни, валюта, кластеры), `estimated` (редкие: цена базы × полоса тиров аффиксов), `unknown` (нет данных, не ноль). Это сравнение вариантов, а не подтверждённый бюджет.
+- **Подтверждённая цена комплекта** (ledger в `design workflow` и `price ledger`; решения пользователя 09.12.2026): `exact` — quote пользователя с датированным v2-доказательством; `market_snapshot_confirmed` — датированная строка poe.ninja точного варианта (уники, камни, Tattoo/Runegraft), не старше 7 дней; `craft_upper_bound_confirmed` — rare или магический флакон с полной оценкой крафта (верхняя граница p90, `k` assumed, видимая пометка в гайде); `rule_confirmed` — цена по правилу (камни у NPC). Остальное — `estimated`/`unknown`, бюджет не подтверждает. Без league/platform ledger берёт рынок локальной базы цен (`pricing_context`). Подробно — `dev/LOCAL-PRICES.md`.
+
+У каждой цены — источник, дата, платформа и уверенность. При `inconsistent_currency_conversion` общая сумма в Divine не выводится.
 
 `price get <точное имя>` поддерживает `--variant`, `--corrupted true|false`, `--links`, `--gem-level`, `--gem-quality`, `--base-type`, `--platform`, `--history`. Учитывать `total_matches` даже при `--limit 1`: первый вариант не обязательно нужный. По умолчанию поиск использует последний полный снимок категории; пропавшая цена не заменяется старой молча. Число наблюдений и времена рыночной выборки сохраняются. При `inconsistent_currency_conversion` нельзя смешивать исходные Chaos/Divine-оценки в единую сумму без дополнительного выяснения курса. Наличие цены не доказывает получение, продажу или работоспособность варианта. Карточка: `market-quote-identity`.
 

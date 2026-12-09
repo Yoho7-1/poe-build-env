@@ -8,22 +8,23 @@
 
 ## Состояние
 
-- Ветка `wp2-wp9-corpus-generator`, всё закоммичено; push/PR/merge не делались. Тесты 650/650 (`node --test` из `poe-db`, ~55 с).
+- Ветка `wp2-wp9-corpus-generator`, всё закоммичено; push/PR/merge не делались. Тесты 676/676 (`node --test` из `poe-db`, ~60 с), craft-lab 38/38.
 - Последняя полная приёмка — 3b (код `3ed0b09`): 7/10 valid, 6 fit, 0 certified, QA 7/7 pass ([отчёт](progress/acceptance-wave3-20261209.md)).
 - Пакет L закрыт (`9a7db15`): резерв ремонта seeds больше не урезает доли seed jobs; частичное табло на 3 задачах регрессии — 3/3 valid ([отчёт](progress/regressions-wave4-20261209.md)).
 - Цены poe.ninja свежие на 09.12 (Currency с биржи). Main build, профиль и активная модель не менялись.
+- Волна 4 M/N/O закоммичена (`6d41412`, `720acd9`, `8d5db5b`, проводка `8298e6a`), P0-инварианты `6d4ffcd`. Офлайн: unknown цен на 3b 201 → 89 (M); rare с полной оценкой крафта на волне 2 10 → 15/88 (N); abyss jewel elem легализуется без PoB (O). Идёт smoke-табло (private `research/lab/wave4-20261209/smoke-mno`).
 - План пересмотрен 09.12 вечером: [SYSTEM-ROADMAP.md](SYSTEM-ROADMAP.md) (P0–P7).
 
-## Волна 4 (остаток) — по новому плану
+## Волна 5 — фаза A плана редакции 3 (код, без долгих прогонов)
 
-| Сессия | Задача (ROADMAP) | Свои файлы | Отчёт |
+| Сессия | Пакет (ROADMAP) | Свои файлы | Отчёт |
 |---|---|---|---|
-| координатор | **P0:** smoke-набор и порог записать сюда (см. ниже), юнит-инварианты бюджета расчётов | `test/*`, этот файл | — |
-| M | **P1:** контекст рынка в ledger при league/platform = null; флаконы → `craft_upper_bound_confirmed`; Tattoo/Runegraft из economy API; guard абсурдных верхних границ | `price-*.mjs`, `prices-model.mjs`, `fetch-economy.mjs`, `design-acquisition.mjs`, новый `flask-craft-price.mjs`, `LOCAL-PRICES.md` | `progress/prices-wave4-20261209.md` |
-| N | **P3 (ограниченно):** essence/fossil по целевым модам, eldritch implicit Ember/Ichor; `structure_unknown` — только классификация | `rare-craft-price.mjs`, `craft-estimate.mjs`, `experiments/craft-lab/*`, `item-appraise.mjs` (только распознавание) | `progress/craft-coverage-wave4-20261209.md` |
-| O | **P2:** замена `fail`/unknown предметов в выдаче (вкл. abyss jewel при ремонте seed); tie-break по классу цены | `design-generate.mjs`, `rare-replacement.mjs`, `design-seed-repair.mjs`, `design-kit.mjs` | `progress/priceable-delivery-wave4-*.md` |
+| R | Replay и табло, P4 | `scoreboard*.mjs`, новый `scoreboard-replay.mjs`, группа `scoreboard` в `agent.mjs`, свои тесты | `progress/replay-wave5-20261209.md` |
+| A | Аналитический крафт | новый `craft-analytic.mjs`, `rare-craft-price.mjs`, `craft-estimate.mjs`, `flask-craft-price.mjs`, `experiments/craft-lab/*`, свои тесты | `progress/craft-analytic-wave5-20261209.md` |
+| G | Генератор-остаток | `design-generate.mjs`, `design-seed-repair.mjs`, `rare-replacement.mjs`, `analysis-candidates.mjs`, `design-acquisition.mjs`, `item-builder.mjs`, свои тесты | `progress/generator-wave5-20261209.md` |
+| координатор | Слой агента-сборщика | `.agents/skills/*`, `docs/BUILDING.md`, `design-workflow.mjs` (проводка) | — |
 
-`design-workflow.mjs` — только через проводку координатора (нужен и M, и O). Затем **P4** (координатор: три счётчика в `scoreboard.mjs`) и **приёмка 4b** с `--baseline research/lab/benchmarks/scoreboard-wave3-20261209`.
+**Заморозка на время smoke-табло волны 4** (`research/lab/wave4-20261209/smoke-mno`): до сообщения координатора «код разморожен» — только новые файлы (не импортируемые существующим кодом) и прогнозы; существующие файлы в `poe-db/scripts`, `poe-db/ui`, `poe-db/experiments`, `poe-db/data` не менять.
 
 ### Smoke-табло (P0)
 
@@ -45,6 +46,7 @@ node poe-db/scripts/agent.mjs scoreboard run --out research/lab/<волна>/smo
 | 2b D+F, E | slayer, fail-rare, `strength_warnings`; 631/631 |
 | 3 G, H, I + 3b | цены poe.ninja, enchant 3.30, ремонт seeds; 7/10 valid, сила выросла |
 | 4 L | регрессии 3b исправлены (3/3 на частичном табло); 650/650 |
+| 4 M, N, O | цены (рынок в ledger, флаконы, Tattoo), крафт rare, выдача оцениваемых предметов; 676/676 |
 
 ## Решения пользователя (действуют)
 

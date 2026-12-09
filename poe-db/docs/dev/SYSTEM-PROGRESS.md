@@ -2,6 +2,14 @@
 
 Новые записи сверху. Записи до 27.11.2026 — [archive/SYSTEM-PROGRESS-journal-20261127.md](archive/SYSTEM-PROGRESS-journal-20261127.md) и [archive/SYSTEM-PROGRESS-journal-20261125.md](archive/SYSTEM-PROGRESS-journal-20261125.md).
 
+## 09.12.2026 — волна 4: M, N, O
+
+- M [отчёт](progress/prices-wave4-20261209.md), `6d41412`: ledger берёт рынок локальной базы при league/platform = null (причина 0 подтверждений на 3b); флаконы — `craft_upper_bound_confirmed` (база NPC, alteration, Bauble, bench enchant); Tattoo/Runegraft из exchange overview (53/31); граница выше цены Mirror — unknown с пометкой. Офлайн на 3b: unknown 201 → 89, market 95, craft 17.
+- N [отчёт](progress/craft-coverage-wave4-20261209.md), `720acd9`: essence/fossil по целевым модам, eldritch implicit, перевод шкалы тиров. Волна 2: 10 → 15/88 (с эскалацией 23/88); волна 3: 7/57 без изменений. Остаток требует ≥ 1.7·10⁵ бросков — не лечится эпизодами (бэклог alt-regal-exalt).
+- O [отчёт](progress/priceable-delivery-wave4-20261209.md), `8d5db5b`: legacy explicit → тир 3.30 не сильнее авторского (abyss jewel elem — pass без PoB), `fail` rare → ремонтируемые слоты, tie-break по классу цены, видимая цена замены. Замена unknown-предметов при текущих долях не получает расчётов.
+- Проводка `8298e6a`: полный ledger с крафтом только у выданного прототипа (генератор — `craft:false`), tie-break в `prototypeHandoff`, поля `rare_replacement.unknown/unknown_calcs`. Тесты 676/676.
+- Не взято в работу (бэклог): экспорт цели в шкале craft-lab и essence-only моды в `design-acquisition.mjs`, текст Item Rarity 3.30, эскалация эпизодов по умолчанию, uniques для abyss-слотов.
+
 ## 09.12.2026 — пакет L и пересмотр плана
 
 [Отчёт L](progress/regressions-wave4-20261209.md), `9a7db15`: регрессии 3b вызваны резервом ремонта seeds, который урезал доли seed jobs (обрывался подбор supports). Резерв теперь оплачивают scratch jobs (`reserveLedger`, тест). Частичное табло на elem, necro, occultist: 3/3 valid, fit pass (прогноз 2–3). Тесты 650/650. План переписан: [SYSTEM-ROADMAP.md](SYSTEM-ROADMAP.md) — P0 smoke-табло перед commit, P1 дешёвые рычаги цены, P2 генератор выбирает оцениваемые предметы, P3 ограниченный охват крафта, P4 раздельные счётчики качества и бюджета, P5 приёмка 4b, P6 расширение набора задач, P7 обучение по критерию. Уборка: удалены промежуточные табло 25–30.11, бэкапы 26.11, устаревший архив данных 24b.

@@ -191,9 +191,10 @@ export function validateRequest(r) {
 export function validateRareReplacement(v) {
   if (v == null) return;
   if (!isObj(v)) throw new Error('request.rare_replacement must be an object or null');
-  for (const k of Object.keys(v)) if (!['max_calcs', 'budget', 'apply_budget', 'craft_price'].includes(k)) throw new Error('Unknown request.rare_replacement field ' + k);
+  for (const k of Object.keys(v)) if (!['max_calcs', 'budget', 'apply_budget', 'craft_price', 'unknown', 'unknown_calcs'].includes(k)) throw new Error('Unknown request.rare_replacement field ' + k);
   if (v.max_calcs != null && (!Number.isInteger(v.max_calcs) || v.max_calcs < 0 || v.max_calcs > 64)) throw new Error('request.rare_replacement.max_calcs must be an integer 0..64');
-  for (const k of ['budget', 'apply_budget', 'craft_price']) if (v[k] != null && typeof v[k] !== 'boolean') throw new Error(`request.rare_replacement.${k} must be a boolean`);
+  for (const k of ['budget', 'apply_budget', 'craft_price', 'unknown']) if (v[k] != null && typeof v[k] !== 'boolean') throw new Error(`request.rare_replacement.${k} must be a boolean`);
+  if (v.unknown_calcs != null && (!Number.isInteger(v.unknown_calcs) || v.unknown_calcs < 0 || v.unknown_calcs > 8)) throw new Error('request.rare_replacement.unknown_calcs must be an integer 0..8');
 }
 
 // ---------- skill analysis ----------

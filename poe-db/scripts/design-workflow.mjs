@@ -8,6 +8,8 @@ import {deliveryGate} from './build-feasibility.mjs';
 import {atomicJson,projectRoot,readJson} from './workspace.mjs';
 import {quoteRequests,quoteDraft,marketReferences,craftPricedRequests,craftBudgetReport} from './price-finalize.mjs';
 import {craftPricingOptions} from './rare-craft-price.mjs';
+import {quoteKit,kitManifest} from './price-ledger.mjs';
+import {priceTieBreak,confirmedPositions,TIE_BREAK_DEFAULTS} from './rare-replacement.mjs';
 
 // A prototype is a separate handoff, never an affordable selection. Exact saved
 // state and caller hard filters are mandatory; only named monetary rejections
@@ -32,6 +34,12 @@ export function prototypeHandoff(rows,request){
  const cost=r=>r.ledger?.status==='within_budget'||r.ledger?.status==='priced'?r.ledger.exact_chaos?.high:null;
  const value=r=>priority==='cost'?cost(r):r.metrics?.[priority];
  pool.sort((a,b)=>{const x=value(a),y=value(b);return x==null?y==null?0:1:y==null?-1:(priority==='cost'?1:-1)*(x-y);});
+ // Wave 4 (O): among handoffs within the threshold of the strongest, prefer more confirmed price positions.
+ const tie=request.price_tie_break??{};
+ if(priority!=='cost'&&tie.enabled!==false&&pool.length>1){
+  const tb=priceTieBreak(pool,{metric:priority,threshold:tie.threshold??TIE_BREAK_DEFAULTS.threshold,valueOf:r=>r.metrics?.[priority]??null,ehpOf:r=>r.metrics?.ehp??null,confirmedOf:r=>confirmedPositions(r.ledger??r.budget?.complete_kit)?.confirmed??null});
+  return {...tb.order[0],price_tie_break:tb.record};
+ }
  return pool[0]??null;
 }
 
@@ -85,8 +93,11 @@ function workflowUnlocked({request,out,generationCalcs=40,refinementCalcs=12,run
   try{report.final_support_evidence=finalSupportEvidence({xml:fs.readFileSync(path.join(dir,'prototype.xml')),state,budgetCalcs:Math.min(6,remaining)});}
   catch(e){report.final_support_evidence={policy:'shadow',status:'unknown',reason:e.message,budget:{limit:0,used:0}};}
   atomicJson(path.join(dir,'final-support-evidence.json'),report.final_support_evidence);
-  report.prototype='prototype.xml';report.prototype_gate=candidate.prototype_gate;report.metrics=candidate.metrics;
-  report.budget=candidate.ledger??candidate.budget?.complete_kit??null;
+  report.prototype='prototype.xml';report.prototype_gate=candidate.prototype_gate;report.metrics=candidate.metrics;report.price_tie_break=candidate.price_tie_break??null;
+  // Wave 4 (M): the generator prices kits without craft simulation (craft:false, ~30 s per rare); the delivered
+  // prototype alone gets the full ledger with craft upper bounds and the local market context.
+  try{report.budget=quoteKit(kitManifest(path.join(dir,'prototype.xml'),{requiredWeaponSets:request.acquisition?.required_weapon_sets??[]}),localPrices,{request,budgetChaos:request.budget?.currency==='chaos'?request.budget.amount??null:null});report.budget.source='delivered_prototype_full_ledger';}
+  catch(e){report.budget=candidate.ledger??candidate.budget?.complete_kit??null;if(report.budget)report.budget={...report.budget,source:'generator_ledger',full_ledger_error:e.message};}
   report.robustness={status:'omitted',reason:'not_requested'};
   if(request.robustness){try{const r=robustnessReport({xml:path.join(dir,'prototype.xml'),request,out:path.join(dir,'robustness'),budgetCalcs:request.robustness.budget_calcs,...(request.robustness.mandatory_scenarios?{mandatoryScenarios:request.robustness.mandatory_scenarios}:{})});report.robustness={status:r.status,overall:r.summary.overall,request_assessment:r.request_assessment,summary:r.summary,budget:r.budget,xml_sha256:r.xml_sha256,baseline:r.baseline,request:r.request};}catch(e){report.robustness={status:'failed',reason:e.message};}}
   report.coverage={replay:candidate.export_verification??{status:'unknown'},mechanics:state.checks?.mechanics??{status:'unknown'},scenarios:report.robustness,acquisition:state.checks?.acquisition??{status:'unknown'},request_fit:{status:candidate.prototype_gate.eligible?'pass':'unknown',gate:candidate.prototype_gate}};

@@ -16,7 +16,7 @@ const mod = {
   learning: lazy('./learning.mjs'), query: lazy('./compact-query.mjs'), environment: lazy('./environment.mjs'), mechanics: lazy('./mechanics.mjs'),
   store: lazy('./build-store.mjs'), pob: lazy('./pob.mjs'), pobPool: lazy('./pob-pool.mjs'), pobCli: lazy('./pob-cli.mjs'), analysis: lazy('./analysis-cli.mjs'),
   craftKnowledge: lazy('./crafting-knowledge.mjs'), reference: lazy('./reference-store.mjs'), data: lazy('./data-cli.mjs'), craftSim: lazy('../experiments/craft-lab/v2/cli.mjs'),
-  item: lazy('./item-builder.mjs'), appraise: lazy('./item-appraise.mjs'), acquire: lazy('./design-acquisition.mjs'), robustness: lazy('./design-robustness.mjs'), compare: lazy('./search-compare.mjs'), searchBench: lazy('./bench-design-search.mjs'), observe: lazy('./observations.mjs'), lab: lazy('./lab.mjs'),
+  item: lazy('./item-builder.mjs'), appraise: lazy('./item-appraise.mjs'), legality: lazy('./item-legality-report.mjs'), craftPrice: lazy('./rare-craft-price.mjs'), acquire: lazy('./design-acquisition.mjs'), robustness: lazy('./design-robustness.mjs'), compare: lazy('./search-compare.mjs'), searchBench: lazy('./bench-design-search.mjs'), observe: lazy('./observations.mjs'), lab: lazy('./lab.mjs'),
   bench: lazy('./lab-bench.mjs'), card: lazy('./build-card.mjs'), corpus: lazy('./corpus.mjs'), learn: lazy('./corpus-learn.mjs'),
   discover: lazy('./corpus-discover.mjs'), novelty: lazy('./novelty.mjs'), norms: lazy('./corpus-norms.mjs'), design: lazy('./design-generate.mjs'),
   taxonomy: lazy('./mechanic-taxonomy.mjs'), principles: lazy('./corpus-principles.mjs'), scoreboard: lazy('./scoreboard.mjs')
@@ -86,6 +86,7 @@ function agentUnlocked(args) {
   if(command==='eval') return mod.analysis().evaluate(rest);
   if(mod.data().dataCommands.has(command)) return mod.data().dataCommand(command,rest);
   if(command==='item'&&rest[0]==='appraise') return mod.appraise().appraiseCommand(rest.slice(1));
+  if(command==='item'&&rest[0]==='legality') return mod.legality().itemLegalityCommand(rest.slice(1));
   if(command==='item'&&rest[0]==='acquire') return mod.acquire().acquireCommand(rest.slice(1));
   if(command==='item') return mod.item().itemCommand(rest);
   if(command==='observe') return mod.observe().observeCommand(rest);
@@ -103,6 +104,7 @@ function agentUnlocked(args) {
   if(command==='scoreboard') return mod.scoreboard().scoreboardCommand(rest);
   if(command==='design') return mod.design().designCommand(rest);
   // price status|refresh (freshness, network refresh) live in price-refresh.mjs; list|get|import stay below.
+  if(command==='price'&&rest[0]==='craft-calibrate') return mod.craftPrice().calibrateCommand(rest.slice(1));
   if(command==='price'&&priceOperations.has(rest[0])) return priceCommand(rest);
   if(command==='doctor') {
     const { options }=flags(rest,['report'],['deep']);
@@ -228,6 +230,8 @@ function agentUnlocked(args) {
     ...mod.data().dataHelp,
     ...mod.item().itemHelp,
     ...mod.appraise().appraiseHelp,
+    ...mod.legality().itemLegalityHelp,
+    ...mod.craftPrice().calibrateHelp,
     ...mod.acquire().acquireHelp,
     [mod.robustness().robustnessHelp.usage]:mod.robustness().robustnessHelp.note,
     ...mod.compare().searchCompareHelp,

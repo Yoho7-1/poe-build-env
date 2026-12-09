@@ -8,21 +8,21 @@
 
 ## Состояние
 
-- Ветка `wp2-wp9-corpus-generator`, волны 0–2b и пакеты H, I волны 3 закоммичены; G и проводка координатора (`reference-store.mjs`, `design-workflow.mjs`, `enrichment.test.mjs`) — нет; push/PR/merge не делались. Тесты 648/648 (`node --test` из `poe-db`, ~60 с).
-- Табло волны 2 (код `9ea902d`): 10/10 replay-valid, 9 request-fit, 0 certified, QA 10/10 conditional. Главный блокер — budget 10/10 (нет подтверждённых quotes). Подробно — [SYSTEM-ROADMAP.md](SYSTEM-ROADMAP.md) «Где мы» и [progress/acceptance-wave2-20261209.md](progress/acceptance-wave2-20261209.md).
+- Ветка `wp2-wp9-corpus-generator`, всё закоммичено до волны 4; push/PR/merge не делались. Тесты 649/649 (`node --test` из `poe-db`, ~60 с).
+- Последнее табло — 3b (код `3ed0b09`): 7/10 valid, 6 fit, 0 certified, QA 7/7 pass. [Отчёт](progress/acceptance-wave3-20261209.md).
 - Цены poe.ninja свежие на 09.12 (Currency с биржи). Main build, профиль и активная модель не менялись.
 
-## Волна 3 — закрывается (09.12, вечер)
+## Волна 4 — в работе (план 09.12 после приёмки 3b)
 
-2b принята: D+F `e75e062` (контракт PoB v2, кэш пересчитается; slayer repro 0 → 61.5M), E `1aef778` (`strength_warnings`: deadeye, slayer). Тесты 631/631.
+Волна 3 закрыта: G `3ed0b09`, H `9dcd163`, I `60e0fe7`; тесты 649/649. Приёмка 3b: 7/10 valid, 0 certified, QA 7/7 pass. Сила выросла: slayer 44.2M, jugg 4.74M, deadeye 1.88M. Регрессии — 3 задачи `no_prototype`, подтверждение poe.ninja не работает без league в request. [Отчёт](progress/acceptance-wave3-20261209.md).
 
 | Сессия | Задача | Свои файлы | Отчёт |
 |---|---|---|---|
-| G — код готов, итоговый замер идёт, не закоммичен | poe.ninja exact → `market_snapshot_confirmed`; rare → `craft_upper_bound_confirmed` (решения пользователя 09.12); 43 строки «нет в feed» | `price-*.mjs`, `prices-model.mjs`, `rare-craft-price.mjs`, `craft-estimate.mjs`, `design-acquisition.mjs`, `LOCAL-PRICES.md` | `progress/ninja-confirmed-20261209.md` |
-| H ✓ `9dcd163` | Легальность, остаток: 14 unknown rare в активных наборах 6 задач волны 2 (`not_in_base_pool`, merged/structural, `text_not_in_3_30`, `unique_modifier_on_rare`); ложные unknown исправить в коде, настоящие — оставить; enchant-источники 3.30 требуют сети — не трогать | `item-legality*.mjs`, `item-appraise.mjs`, `build-feasibility.mjs` | `progress/legality-wave3-20261209.md` |
-| I ✓ `60e0fe7` | Спасение seeds: отклонённый по ресурсам/предмету seed (deadeye Ornate Quiver; jugg `mana_not_sustained` 7.1M против выданных 0.81M; seed_notes 6 задач) чинится ограниченными ходами до fallback; gates не меняются | `design-generate.mjs`, `rare-replacement.mjs`, новый `design-seed-repair.mjs` | `progress/seed-repair-wave3-20261209.md` |
+| L | Регрессии генератора: occultist seed (мана −114.9/s, в волне 2 держалась), supports source-3 1 → 0 (necro, elem), замена недоступного abyss jewel при ремонте seed, `requirements_unmet` у scratch elem. Воспроизвести на волнах 2 и 3b, найти причину (контракт v2 в worker, легализация, резерв ремонта), исправить, тест | `pob-worker.lua`, `pob.mjs`, `pob-edit.lua`, `design-generate.mjs`, `rare-replacement.mjs`, `design-seed-repair.mjs` | `progress/regressions-wave4-20261209.md` |
+| M | Цены: контекст рынка из локальной базы в ledger при league/platform = null (как в `marketReferences`); флаконы (база у NPC, Glassblower's Bauble, Instilling Orb, alteration/augment) — `craft_upper_bound_confirmed`; Tattoo/Runegraft в feed, если есть в economy API; проверка абсурдных верхних границ (до 3·10¹¹) | `price-*.mjs`, `prices-model.mjs`, `fetch-economy.mjs`, `design-workflow.mjs`, `design-acquisition.mjs`, новый `flask-craft-price.mjs`, `LOCAL-PRICES.md` | `progress/prices-wave4-20261209.md` |
+| N | Охват модели крафта rare: `no_success_in_episodes` (37 — маршруты essence/fossil по целевым модам, alt-regal-exalt, больше эпизодов там, где это окупается), eldritch implicit Ember/Ichor (20), разбор `structure_unknown` (14) | `rare-craft-price.mjs`, `craft-estimate.mjs`, `experiments/craft-lab/*`, `item-appraise.mjs` (только распознавание) | `progress/craft-coverage-wave4-20261209.md` |
 
-**Затем (волна 3b):** приёмка на замороженном коде (согласие есть): прогноз в private `research/lab/wave3-20261209/forecast.json` → полный `node --test` → `scoreboard run --out research/lab/benchmarks/scoreboard-wave3-<дата> --generation-calcs 160 --refinement-calcs 24 --robustness-calcs 30 --baseline research/lab/benchmarks/scoreboard-wave2-20261209` → `scoreboard qa` → `item legality`. Ожидание: первые certified (бюджет на классах G), slayer 25–54M, deadeye выше 31k.
+**Затем (4b):** приёмка на замороженном коде с `--baseline research/lab/benchmarks/scoreboard-wave3-20261209`. Цель: 10/10 valid, первые budget-confirmed и certified.
 
 ## Волны
 
@@ -32,9 +32,10 @@
 | 1 A/B/C | ✓ | Легальность, цена крафта, движок; 617/617 |
 | 2 Приёмка | ✓ | 10/10 valid, 9 fit, 0 certified; найдена регрессия slayer |
 | 2b D+F, E | ✓ | slayer, fail-rare, strength_warnings; 631/631 |
-| 3 G, H, I | H, I ✓; G идёт | цены, легальность, спасение seeds; затем приёмка 3b; затем волна 4 — охват модели крафта (roadmap п. 2) |
-| 4 Обучение | ждёт согласия | `learning effect run` (7a, 16 задач × 2 стороны, оценка — несколько часов), затем `learning evaluate` schema 4 и пересмотр 5 отклонённых кандидатов; код заморожен |
-| 5 | по итогам | приоритеты 2–6 [SYSTEM-ROADMAP.md](SYSTEM-ROADMAP.md) |
+| 3 G, H, I + 3b | ✓ | 7/10 valid, 0 certified, сила выросла; регрессии 3 no_prototype |
+| 4 L, M, N | идёт | регрессии, цены и флаконы, охват крафта; затем приёмка 4b |
+| 5 Обучение | после 4b (согласие есть) | `learning effect run` (7a, 16 задач × 2 стороны, оценка — несколько часов), затем `learning evaluate` schema 4 и пересмотр 5 отклонённых кандидатов; код заморожен |
+| 6 | по итогам | приоритеты 2–6 [SYSTEM-ROADMAP.md](SYSTEM-ROADMAP.md) |
 
 **Решение пользователя 09.12:** источник подтверждённой цены — датированные цены poe.ninja (отдельный класс, не quote пользователя); пакет G (волна 3). Замер волны 2: из 206 позиций poe.ninja покрывает 44 (unique/gem), 43 «нет в feed», 119 — rare/трансформации дерева без цены в любой задаче (7–38 на задачу), поэтому одно это решение certified не даёт.
 

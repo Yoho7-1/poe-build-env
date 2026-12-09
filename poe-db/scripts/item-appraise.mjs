@@ -13,6 +13,7 @@ import { emptyItem, itemTags, capacity, isAffix } from '../experiments/craft-lab
 import { tierInfo, pool as craftPool } from '../experiments/craft-lab/v2/draw.mjs';
 import { renderRoll } from '../experiments/craft-lab/v2/export.mjs';
 import { firstWeight } from '../experiments/craft-lab/engine.mjs';
+import { classifyImplicit } from './item-legality.mjs';
 
 const SCOPE = 'Mod matching uses pinned RePoE 3.30.0.4 (Craft Lab v2 catalog). Tiers and roll quality are descriptive; they are not a market price. '
   + 'Rare items have no price in the local snapshots (poe.ninja does not price rares); build value comes only from --check (PoB estimate, not a game test).';
@@ -99,10 +100,12 @@ export function parseItemText(raw) {
       if (format === 'pob' && /^\{(tags|range|variant):[^}]*\}/.test(line) && !/\}\s*\S/.test(line)) { item.skipped.push(line); continue; }
       // Mod line: markers "(implicit)" etc. in game text, "{crafted}" etc. in PoB text.
       let body = line, marker = null, range = null;
+      const seen = new Set();
       for (;;) {
         const pob = /^\{([a-z]+)(?::([^}]*))?\}/.exec(body);
         if (!pob) break;
-        if (MARKERS.includes(pob[1])) marker = pob[1];
+        if (MARKERS.includes(pob[1])) { marker = pob[1]; seen.add(pob[1]); }
+        if (pob[1] === 'exarch' || pob[1] === 'eater') seen.add(pob[1]);
         if (pob[1] === 'range' && Number.isFinite(Number(pob[2]))) range = Number(pob[2]);
         body = body.slice(pob[0].length);
       }
@@ -111,8 +114,15 @@ export function parseItemText(raw) {
       if (suffix) { marker = suffix[1]; body = body.slice(0, suffix.index); }
       body = cleanLine(body);
       if (!body) continue;
-      const entry = { text: body, header };
-      if (format === 'pob' && pobImplicitsLeft > 0 && marker !== 'enchant') { pobImplicitsLeft--; item.implicits.push({ ...entry, marker: marker ?? 'implicit' }); continue; }
+      const entry = { text: body, header, ...(seen.has('exarch') || seen.has('eater') ? { eldritch_flag: seen.has('exarch') ? 'exarch' : 'eater' } : {}) };
+      // Pinned Item.lua: "Implicits: N" counts enchant, scourge and implicit lines; inside it {enchant} or {crafted} is an
+      // enchant (older exports wrote enchants as crafted), {scourge} a scourge line, anything else an implicit.
+      if (format === 'pob' && pobImplicitsLeft > 0) {
+        pobImplicitsLeft--;
+        if (seen.has('enchant') || seen.has('crafted')) item.enchants.push(entry);
+        else item.implicits.push({ ...entry, marker: seen.has('scourge') ? 'scourge' : 'implicit' });
+        continue;
+      }
       if (marker === 'implicit' || header?.kind === 'implicit') item.implicits.push({ ...entry, marker: 'implicit' });
       else if (marker === 'enchant') item.enchants.push(entry);
       else item.mods.push({ ...entry, marker: header?.kind === 'crafted' ? 'crafted' : header?.fractured ? 'fractured' : marker });
@@ -126,10 +136,30 @@ export function parseItemText(raw) {
 
 // ---------- catalogue indexes (built lazily, cached per process)
 const cache = new WeakMap();
+// Fallback when the Craft Lab translation cannot render a stat (5k+ mods in 3.30.0.4, among them every
+// local "% increased Physical Damage" tier, freeze/bleed chance and the Focus bench crafts): the game text
+// RePoE stores with the mod, "(110-134)% increased Physical Damage", "-(21-18)% to [Id|Item Rarity]".
+// Eldritch "Presence" variants are excluded: their stored text omits the presence condition, so they
+// would explain an ordinary line.
+const RANGE_OR_NUM = /([+-]?)\((-?\d+(?:\.\d+)?)-(-?\d+(?:\.\d+)?)\)|-?\d+(?:\.\d+)?/g;
+export function textTemplates(mod) {
+  if (!mod?.text || mod.stats?.some(stat => /^local_influence_mod_requires_/.test(stat.id))) return null;
+  return String(mod.text).split('\n').map(raw => {
+    const line = raw.replace(/\[([^|\]]+)\|([^\]]+)\]/g, '$2').replace(/\[([^\]]+)\]/g, '$1');
+    const lo = [], hi = [];
+    const shape = line.replace(RANGE_OR_NUM, (match, sign, a, b) => {
+      if (a === undefined) { lo.push(Number(match)); hi.push(Number(match)); return '#'; }
+      const x = (sign === '-' ? -1 : 1) * Number(a), y = (sign === '-' ? -1 : 1) * Number(b);
+      lo.push(Math.min(x, y)); hi.push(Math.max(x, y));
+      return sign === '+' ? '+#' : '#';
+    });
+    return { templates: [template(shape)], lo, hi };
+  });
+}
 function lineTemplates(cat, mod) {
   const low = mod.stats.map(stat => Math.min(stat.min, stat.max)), high = mod.stats.map(stat => Math.max(stat.min, stat.max));
   let a, b;
-  try { a = renderRoll(cat, { id: mod.id, values: low }); b = renderRoll(cat, { id: mod.id, values: high }); } catch { return null; }
+  try { a = renderRoll(cat, { id: mod.id, values: low }); b = renderRoll(cat, { id: mod.id, values: high }); } catch { return textTemplates(mod); }
   if (!a.length || a.length !== b.length) return null;
   return a.map((line, index) => {
     const lo = numbers(line), hi = numbers(b[index]);
@@ -155,6 +185,21 @@ function catalogIndex(cat, key, build) {
   const store = cache.get(cat);
   if (!store.has(key)) store.set(key, build());
   return store.get(key);
+}
+// Every template a 3.30 mod usable on items can render, with the kinds of mods that render it (affix, unique,
+// other): tells a stale or foreign line ("increased Rarity of Items found" became "to Item Rarity" in 3.30)
+// from a merged or out-of-range one.
+const ITEM_DOMAINS = new Set(['item', 'crafted', 'delve', 'veiled', 'unveiled', 'abyss_jewel', 'jewel']);
+function templateKinds(cat) {
+  return catalogIndex(cat, 'template-kinds', () => {
+    const kinds = new Map();
+    for (const mod of cat.mods.values()) {
+      if (!ITEM_DOMAINS.has(mod.domain) || /Royale/.test(mod.id)) continue;
+      const kind = isAffix(mod) ? 'affix' : mod.generation_type === 'unique' ? 'unique' : 'other';
+      for (const line of lineTemplates(cat, mod) ?? []) for (const t of line.templates) { if (!kinds.has(t)) kinds.set(t, new Set()); kinds.get(t).add(kind); }
+    }
+    return kinds;
+  });
 }
 function benchMods(cat, itemClass) {
   const ids = new Set();
@@ -304,28 +349,64 @@ export function appraiseItem(rawText, cat = loadCatalog()) {
   const tags = itemTags(cat, item);
   const corrupted = parsed.flags.includes('Corrupted'), mirrored = parsed.flags.includes('Mirrored');
 
-  // Implicits: base implicits first, then any implicit-type mod of the domain.
-  const implicitLines = parsed.implicits.map(row => ({ text: row.text, template: template(row.text), nums: numbers(row.text), marker: 'implicit' }));
-  const implicitIdx = () => catalogIndex(cat, `implicit:${base.domain}`, () => indexMods(cat, (cat.byDomain.get(base.domain) ?? []).filter(mod => !isAffix(mod) && !/Royale/.test(mod.id))));
+  // Implicits, staged by source: lines the base explains stay base implicits even when other lines are eldritch
+  // or corrupted (one unmatched line used to re-solve every line against the whole domain, so "+23% to Chaos
+  // Resistance" on an Amethyst Ring became a unique's implicit). Eldritch pools only for flagged items; within a
+  // source, mods that can spawn on this base in 3.30 are tried before zero-weight (legacy) ones.
+  const implicitLines = parsed.implicits.map(row => ({ text: row.text, template: template(row.text), nums: numbers(row.text), marker: 'implicit', eldritch_flag: row.eldritch_flag ?? null }));
   const baseImplicitIdx = indexMods(cat, base.implicits.map(id => cat.mods.get(id)));
-  let implicitSolution = solve(implicitLines, baseImplicitIdx);
-  if (implicitSolution.best.unmatched.length) implicitSolution = solve(implicitLines, implicitIdx(), { maxSolutions: 2 });
-  const implicits = implicitSolution.best.mods.map(row => ({ id: row.mod.id, type: row.mod.type, generation_type: row.mod.generation_type,
+  const eldritch = parsed.flags.some(f => f === 'Searing Exarch Item' || f === 'Eater of Worlds Item') || implicitLines.some(line => line.eldritch_flag);
+  const domainImplicits = () => (cat.byDomain.get(base.domain) ?? []).filter(mod => !isAffix(mod) && !/Royale/.test(mod.id));
+  const spawnable = mod => firstWeight(mod.spawn_weights, tags, 0) > 0;
+  const tagKey = [...tags].sort().join(',');
+  const pool = (key, keep) => () => catalogIndex(cat, `implicit:${base.domain}:${key}`, () => indexMods(cat, domainImplicits().filter(keep)));
+  const isEldritch = mod => ['searing_exarch_implicit', 'eater_of_worlds_implicit'].includes(mod.generation_type);
+  const stages = [() => baseImplicitIdx,
+    ...(eldritch ? [pool(`eldritch:${tagKey}`, mod => isEldritch(mod) && spawnable(mod))] : []),
+    pool(`corrupted:${tagKey}`, mod => mod.generation_type === 'corrupted' && spawnable(mod)),
+    ...(eldritch ? [pool('eldritch', isEldritch)] : []),
+    pool('corrupted', mod => mod.generation_type === 'corrupted'),
+    pool('all', () => true)];
+  let remaining = implicitLines.map((_, i) => i);
+  const stagedMods = [];
+  for (const [k, stage] of stages.entries()) {
+    if (!remaining.length) break;
+    const sub = solve(remaining.map(i => implicitLines[i]), stage(), k === stages.length - 1 ? { maxSolutions: 2 } : {});
+    for (const row of sub.best.mods) stagedMods.push({ ...row, lines: row.lines.map(n => remaining[n]) });
+    remaining = sub.best.unmatched.map(n => remaining[n]);
+  }
+  stagedMods.sort((a, b) => Math.min(...a.lines) - Math.min(...b.lines));
+  const implicits = stagedMods.map(row => ({ id: row.mod.id, type: row.mod.type, generation_type: row.mod.generation_type,
     from_base: base.implicits.includes(row.mod.id), lines: row.lines.map(n => implicitLines[n].text) }));
-  const unmatchedImplicits = implicitSolution.best.unmatched.map(n => implicitLines[n].text);
+  const unmatchedImplicits = remaining.map(n => implicitLines[n].text);
+  // A line with the template of this base's implicit but outside its 3.30 range (stale text from an older patch).
+  const legacyBaseImplicit = n => {
+    if (stagedMods.some(row => row.mod && base.implicits.includes(row.mod.id) && row.lines.includes(n))) return null;
+    const line = implicitLines[n];
+    // A base implicit already explained by another line cannot be this line's stale version too.
+    const used = new Set(stagedMods.map(row => row.mod?.id));
+    for (const [id, info] of baseImplicitIdx.info) if (!used.has(id) && info.lines.some(row => row.templates.includes(line.template) && !fits(row, line.nums))) return id;
+    return null;
+  };
 
   // Explicit affixes: natural/fractured lines against the base pool (then all affixes), crafted against bench options.
   const explicitLines = parsed.mods.map(row => ({ text: row.text, template: template(row.text), nums: numbers(row.text), marker: row.marker === 'crafted' ? 'crafted' : 'natural',
     fractured: row.marker === 'fractured' || !!row.header?.fractured, header: row.header }));
   const poolIds = new Set(craftPool(cat, item, { ignore_capacity: true, ignore_level: true }).rows.map(row => row.id));
   const poolIdx = catalogIndex(cat, `pool:${base.id}:${[...tags].sort().join(',')}`, () => indexMods(cat, [...poolIds].map(id => cat.mods.get(id))));
-  const affixIndex = () => catalogIndex(cat, `affix:${base.domain}`, () => indexMods(cat, (cat.candidates.get(base.domain + ':affix') ?? []).filter(mod => !/Royale/.test(mod.id))));
+  // Fallback for lines outside the base pool: every affix of the domain, then fossil-forced mods (Hollow Fossil's
+  // "Has 1 Abyssal Socket" lives in the delve domain) and bench mods (an unmarked crafted line). Insertion order
+  // keeps ordinary affixes first on equal fits; a bench match stays visible as such to the legality check.
+  const affixIndex = () => catalogIndex(cat, `affix:${base.domain}`, () => indexMods(cat, [
+    ...(cat.candidates.get(base.domain + ':affix') ?? []).filter(mod => !/Royale/.test(mod.id)),
+    ...(base.domain === 'item' ? [...cat.fossils.values()].flatMap(f => [...(f.forced_mods ?? []), ...(f.added_mods ?? [])]).map(id => cat.mods.get(id)) : []),
+    ...(base.domain === 'item' ? [...cat.mods.values()].filter(mod => mod.domain === 'crafted' && isAffix(mod)) : [])]));
   const benchIdx = catalogIndex(cat, `bench:${base.item_class}`, () => indexMods(cat, benchMods(cat, base.item_class)));
   const cap = capacity(cat, item);
   const merged = { byTemplate: new Map(), info: new Map() };
   for (const idx of [poolIdx, benchIdx]) { for (const [k, v] of idx.info) merged.info.set(k, v); for (const [t, ids] of idx.byTemplate) merged.byTemplate.set(t, [...(merged.byTemplate.get(t) ?? []), ...ids]); }
   const allowedFor = line => id => line.marker === 'crafted' ? benchIdx.info.has(id) : poolIdx.info.has(id);
-  let ambiguous = false, solution;
+  let ambiguous = false, solution, exactGrouping = false;
   if (parsed.advanced && explicitLines.some(line => line.header)) {
     // Advanced copy: each header owns its lines -> match per group (exact, no cross-mod ambiguity).
     const groups = [];
@@ -334,6 +415,7 @@ export function appraiseItem(rawText, cat = loadCatalog()) {
       if (last && line.header && last.header === line.header) last.indexes.push(n); else groups.push({ header: line.header, indexes: [n] });
     }
     solution = { mods: [], unmatched: [] };
+    exactGrouping = true;
     for (const group of groups) {
       const sub = group.indexes.map(n => explicitLines[n]);
       const sideOk = id => !group.header?.side || (merged.info.get(id) ?? affixIndex().info.get(id))?.mod.generation_type === group.header.side;
@@ -360,6 +442,38 @@ export function appraiseItem(rawText, cat = loadCatalog()) {
     }
   }
 
+  // Merged lines (plain copy only; an advanced copy names every mod): the game shows two mods with the same stat as
+  // one line. An unmatched natural line is explained when two single-line mods of the natural base pool with its
+  // template, no affix group in common with each other or with the matched mods, sum to its value and still fit
+  // the prefix/suffix capacity. That is an existence proof of a legal item, not the author's exact grouping.
+  if (!exactGrouping && solution.unmatched.length) {
+    const groups = new Set(solution.mods.flatMap(row => row.mod.groups)), sides = { prefix: 0, suffix: 0 };
+    for (const row of solution.mods) if (row.mod.generation_type in sides) sides[row.mod.generation_type]++;
+    const singles = line => [...new Set(poolIdx.byTemplate.get(line.template) ?? [])].map(id => poolIdx.info.get(id))
+      .filter(info => info.lines.length === 1 && info.lines[0].lo.length === line.nums.length).sort((a, b) => (a.mod.id < b.mod.id ? -1 : 1));
+    const added = [], left = [];
+    for (const n of solution.unmatched) {
+      const line = explicitLines[n];
+      let pick = null;
+      if (line.marker !== 'crafted' && !line.fractured && line.nums.length) {
+        const cands = singles(line).filter(info => !info.mod.groups.some(g => groups.has(g)));
+        search: for (const [i, a] of cands.entries()) for (const b of cands.slice(i + 1)) {
+          if (a.mod.groups.some(g => b.mod.groups.includes(g))) continue;
+          const need = { ...sides }; for (const m of [a.mod, b.mod]) if (m.generation_type in need) need[m.generation_type]++;
+          if (need.prefix > cap.prefix || need.suffix > cap.suffix) continue;
+          const sum = { lo: a.lines[0].lo.map((v, k) => v + b.lines[0].lo[k]), hi: a.lines[0].hi.map((v, k) => v + b.lines[0].hi[k]) };
+          if (fits(sum, line.nums)) { pick = [a.mod, b.mod]; break search; }
+        }
+      }
+      if (!pick) { left.push(n); continue; }
+      for (const m of pick) { m.groups.forEach(g => groups.add(g)); if (m.generation_type in sides) sides[m.generation_type]++; added.push({ mod: m, lines: [n], merged: true }); }
+    }
+    if (added.length) {
+      solution = { ...solution, mods: [...solution.mods, ...added], unmatched: left };
+      warnings.push({ code: 'merged_lines_resolved', detail: `${added.length / 2} line(s) explained as the sum of two natural-pool mods (existence of a legal grouping, not the exact one)` });
+    }
+  }
+
   const mods = solution.mods.map(row => {
     const { mod } = row, crafted = explicitLines[row.lines[0]].marker === 'crafted';
     const modLines = (merged.info.get(mod.id) ?? affixIndex().info.get(mod.id)).lines;
@@ -368,7 +482,7 @@ export function appraiseItem(rawText, cat = loadCatalog()) {
     return { id: mod.id, name: mod.name || null, kind: crafted ? 'crafted' : 'natural', fractured: row.lines.some(n => explicitLines[n].fractured),
       side: mod.generation_type, type: mod.type, groups: mod.groups, tags: mod.implicit_tags, required_level: mod.required_level,
       tier: tier.tier, tier_count: tier.count, tier_scope: tier.scope, game_tier: row.header?.tier ?? null,
-      roll_quality: rollQuality(modLines, row.lines, explicitLines), in_base_pool: crafted ? null : poolIds.has(mod.id),
+      roll_quality: row.merged ? null : rollQuality(modLines, row.lines, explicitLines), ...(row.merged ? { merged_line: true } : {}), in_base_pool: crafted ? null : poolIds.has(mod.id),
       above_item_level: !crafted && mod.required_level > itemLevel, essence_only: !!mod.is_essence_only, spawn_weight: crafted ? null : weight,
       lines: row.lines.map(n => explicitLines[n].text) };
   });
@@ -419,6 +533,41 @@ export function appraiseItem(rawText, cat = loadCatalog()) {
       note: 'Manual search suggestion: minimums are 90% of this item\'s values; drop the weakest filters until 5-20 listings remain and read the lowest asking prices. Not run; no network.' },
   };
 
+  // Legality inputs (item-legality.mjs): source of each implicit and enchant line, class of each unmatched line.
+  const corruptedCount = implicits.filter(row => row.generation_type === 'corrupted').length;
+  const IMPOSSIBLE_HERE = /^(corrupted_implicit_without_corrupted_flag|unique_modifier_on_rare|implicit_of_other_base|eldritch_implicit_without_item_flag):/;
+  const legalityImplicits = stagedMods.map((row, k) => {
+    const shown = { ...implicits[k], eldritch_line_flag: row.lines.some(n => implicitLines[n].eldritch_flag) };
+    const c = classifyImplicit(cat, { base, tags, flags: parsed.flags, row: shown, corruptedCount });
+    const legacy = row.lines.map(legacyBaseImplicit).find(Boolean);
+    // The only 3.30 source of this text on this item is its base implicit, and the value is outside its range.
+    if (legacy && IMPOSSIBLE_HERE.test(c.reason ?? '')) return { id: shown.id, source: 'legacy_base_implicit_range', availability: 'unavailable_in_league', reason: `legacy_base_implicit_range:${legacy}`, lines: shown.lines };
+    return { id: shown.id, ...c, lines: shown.lines };
+  });
+  const lineClass = (line, known) => {
+    const kinds = templateKinds(cat).get(line.template);
+    return known ? 'merged_or_out_of_range' : !kinds ? 'text_not_in_3_30' : kinds.has('affix') ? 'merged_or_out_of_range' : kinds.has('unique') ? 'unique_modifier_text' : 'other_source_text';
+  };
+  // Enchant block: labyrinth enchants, Heist enchants and Harvest alternate quality (two-line) mods, solved together.
+  const enchantIdx = catalogIndex(cat, `enchant:${base.domain}`, () => indexMods(cat, (cat.byDomain.get(base.domain) ?? [])
+    .filter(mod => /enchantment/.test(mod.generation_type) || /EnchantmentHeist|^HarvestAlternate/.test(mod.id))));
+  const enchantLines = parsed.enchants.map(row => ({ text: row.text, template: template(row.text), nums: numbers(row.text), marker: 'enchant' }));
+  const enchantRows = enchantLines.map((line, n) => ({ n, line })).filter(({ line }) => !/^Allocates /.test(line.text));
+  const enchantSolution = solve(enchantRows.map(row => row.line), enchantIdx).best;
+  const legalityEnchants = [
+    ...enchantLines.filter(line => /^Allocates /.test(line.text)).map(line => ({ text: line.text, source: 'anoint', availability: 'available', reason: null })),
+    ...enchantSolution.mods.map(({ mod, lines }) => {
+      const text = lines.map(k => enchantRows[k].line.text).join(' | ');
+      if (mod.generation_type === 'enchantment') return { text, id: mod.id, source: 'labyrinth_enchant', availability: 'available', reason: null };
+      const source = /EnchantmentHeist/.test(mod.id) ? 'heist_enchant' : /^HarvestAlternate/.test(mod.id) ? 'harvest_alternate_quality' : mod.generation_type;
+      return { text, id: mod.id, source, availability: 'unknown', reason: `enchant_source_unverified_3_30:${source}:${mod.id}` };
+    }),
+    ...enchantSolution.unmatched.map(k => ({ text: enchantRows[k].line.text, source: null, availability: 'unknown', reason: `unmatched_enchant:${lineClass(enchantRows[k].line, false)}` }))];
+  const legality = { tags: [...tags].sort(), implicits: legalityImplicits,
+    unmatched_implicits: remaining.map(n => ({ text: implicitLines[n].text, legacy_base_implicit: legacyBaseImplicit(n), class: lineClass(implicitLines[n], false) })),
+    enchants: legalityEnchants,
+    unmatched_mods: solution.unmatched.map((n, k) => ({ text: explicitLines[n].text, class: lineClass(explicitLines[n], unmatched[k].possibly_merged) })) };
+
   // PoB text (normalized) for --check and item check.
   const header = [`Rarity: ${parsed.rarity.toUpperCase()}`];
   if (parsed.rarity === 'rare') header.push(/^[\x20-\x7e]+$/.test(parsed.name ?? '') ? parsed.name : 'Appraised Rare');
@@ -439,7 +588,7 @@ export function appraiseItem(rawText, cat = loadCatalog()) {
     item: { name: parsed.name, base: base.name, base_id: base.id, item_class: base.item_class, rarity: parsed.rarity, item_level: parsed.item_level, quality: parsed.quality,
       sockets: parsed.sockets, influences: item.influences, flags: parsed.flags, default_slot: SLOT_BY_CLASS[base.item_class] ?? null },
     implicits, unmatched_implicits: unmatchedImplicits, enchants: parsed.enchants.map(row => row.text),
-    mods, unmatched_mods: unmatched, summary, pseudo, market, warnings,
+    mods, unmatched_mods: unmatched, legality, summary, pseudo, market, warnings,
     pob_text: pobText, game_tested: false, scope: SCOPE,
   };
 }

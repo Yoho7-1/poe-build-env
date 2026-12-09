@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { parseItemText, pseudoTotals, appraiseItem, appraiseCommand, appraiseHelp, resolvePobRanges } from '../scripts/item-appraise.mjs';
+import { parseItemText, pseudoTotals, appraiseItem, appraiseCommand, appraiseHelp, resolvePobRanges, textTemplates } from '../scripts/item-appraise.mjs';
 import { buildItem } from '../scripts/item-builder.mjs';
 import { agent } from '../scripts/agent.mjs';
 
@@ -148,4 +148,66 @@ test('PoB range syntax resolves to the rolled value inside its own range (pinned
   // Game advanced text keeps the shown value and drops the range annotation.
   const game = parseItemText('Item Class: Rings\nRarity: Rare\nX\nAmethyst Ring\n--------\n+30(23-37)% to Chaos Resistance');
   assert.equal(game.mods[0].text, '+30% to Chaos Resistance');
+});
+
+// Implicits are solved in stages by source (base -> Eldritch only on flagged items -> corruption -> whole domain).
+const ring = (implicits, extra = '') => `Rarity: RARE\nStaged\nAmethyst Ring\nItem Level: 84\n${extra}Implicits: ${implicits.length}\n${implicits.join('\n')}\n+70 to maximum Life`;
+const legalityRows = a => a.legality.implicits.map(r => [r.id, r.source, r.availability]);
+
+test('staged implicits: the base explains its line, a corrupted second line stays a corruption implicit', { skip: !cacheReady }, () => {
+  const a = appraiseItem(ring(['+17% to Chaos Resistance', '+25% to Chaos Resistance']) + '\nCorrupted');
+  assert.deepEqual(legalityRows(a), [['ChaosResistImplicitRing1', 'base', 'available'], ['V2ChaosResistanceCorrupted', 'corruption', 'available']]);
+  assert.deepEqual(a.unmatched_implicits, []);
+  // Without "Corrupted" the corruption implicit is not a 3.30 source on this item.
+  const plain = appraiseItem(ring(['+17% to Chaos Resistance', '+25% to Chaos Resistance']));
+  assert.equal(plain.legality.implicits[1].availability, 'unknown');
+  assert.match(plain.legality.implicits[1].reason, /^corrupted_implicit_without_corrupted_flag:/);
+});
+
+test('staged implicits: a stale base implicit range on an uncorrupted ring is legacy, not a corruption or unique implicit', { skip: !cacheReady }, () => {
+  const a = appraiseItem(ring(['{range:1}+(17-23)% to Chaos Resistance']));
+  assert.deepEqual(legalityRows(a), [['V2ChaosResistanceCorrupted', 'legacy_base_implicit_range', 'unavailable_in_league']]);
+  assert.equal(a.legality.implicits[0].reason, 'legacy_base_implicit_range:ChaosResistImplicitRing1');
+});
+
+const helmet = (flags, implicits) => `Rarity: RARE\nStaged\nHubris Circlet\nItem Level: 84\n${flags}Implicits: ${implicits.length}\n${implicits.join('\n')}\n+70 to maximum Life`;
+test('staged implicits: Eldritch pools only for flagged items; zero-weight Eldritch mods are legacy', { skip: !cacheReady }, () => {
+  const flagged = appraiseItem(helmet('Searing Exarch Item\nEater of Worlds Item\n', ['{exarch}10% increased Cast Speed', '{eater}8% of Physical Damage from Hits taken as Lightning Damage']));
+  assert.deepEqual(flagged.legality.implicits.map(r => [r.source, r.availability]), [['eldritch', 'available'], ['eldritch', 'available']]);
+  assert.ok(flagged.implicits.every(r => /EldritchImplicit/.test(r.id) && !/Presence/.test(r.id)));
+  const unflagged = appraiseItem(helmet('', ['10% increased Cast Speed']));
+  assert.ok(unflagged.legality.implicits.every(r => r.availability !== 'available'), 'an unflagged item never gets an Eldritch source');
+  const legacy = appraiseItem(helmet('Searing Exarch Item\n', ['{exarch}26% reduced Mana Cost of Attacks']));
+  assert.deepEqual(legacy.legality.implicits.map(r => [r.source, r.availability]), [['eldritch', 'unavailable_in_league']]);
+  assert.match(legacy.legality.implicits[0].reason, /^eldritch_implicit_not_spawnable:/);
+});
+
+test('mods whose stat the Craft Lab translation cannot render match through the RePoE text', { skip: !cacheReady }, () => {
+  const a = appraiseItem('Rarity: RARE\nT\nDespot Axe\nItem Level: 84\nImplicits: 0\n128% increased Physical Damage\nAdds 35 to 68 Physical Damage\n25% increased Attack Speed');
+  assert.deepEqual(a.mods.map(m => m.id).sort(), ['LocalAddedPhysicalDamageTwoHand8', 'LocalIncreasedAttackSpeed7', 'LocalIncreasedPhysicalDamagePercent5']);
+  assert.deepEqual(a.unmatched_mods, []);
+  assert.deepEqual(textTemplates({ text: '-(21-18)% to [PlayerItemRarity|Item Rarity]', stats: [] }), [{ templates: ['#% to item rarity'], lo: [-21], hi: [-18] }]);
+  assert.equal(textTemplates({ text: '5% increased Action Speed', stats: [{ id: 'local_influence_mod_requires_unique_monster_presence' }] }), null, 'Presence text omits its condition');
+});
+
+test('PoB "Implicits: N" counts enchant lines; {enchant}{crafted} is an enchant, the next line an explicit', () => {
+  const item = parseItemText('Rarity: RARE\nX\nTaurus Talisman\nImplicits: 1\n{tags:endurance_charge}{enchant}{crafted}+1 to Maximum Endurance Charges\n{suffix}+42 to Intelligence');
+  assert.deepEqual(item.enchants.map(r => r.text), ['+1 to Maximum Endurance Charges']);
+  assert.deepEqual(item.implicits, []);
+  assert.deepEqual(item.mods.map(r => r.text), ['+42 to Intelligence']);
+});
+
+test('unmatched lines are classed: pre-3.30 stat text vs merged/out of range; Hollow Fossil abyssal socket matches', { skip: !cacheReady }, () => {
+  const a = appraiseItem('Rarity: RARE\nT\nHubris Circlet\nItem Level: 84\nImplicits: 0\n+70 to maximum Life\n20% increased Rarity of Items found\nHas 1 Abyssal Socket\n+300 to maximum Energy Shield');
+  assert.deepEqual(a.legality.unmatched_mods.map(r => [r.text, r.class]), [['20% increased Rarity of Items found', 'text_not_in_3_30'], ['+300 to maximum Energy Shield', 'merged_or_out_of_range']]);
+  assert.ok(a.mods.some(m => m.id === 'DelveAbyssJewelSocket1'));
+});
+
+test('a line that is the sum of two natural-pool mods of different groups is a legal (merged) grouping', { skip: !cacheReady }, () => {
+  const a = appraiseItem('Rarity: RARE\nT\nAmethyst Ring\nItem Level: 84\nImplicits: 1\n+15% to Chaos Resistance\n+50% to Item Rarity');
+  assert.deepEqual(a.unmatched_mods, []);
+  const merged = a.mods.filter(m => m.merged_line);
+  assert.equal(merged.length, 2);
+  assert.deepEqual(merged.map(m => m.side).sort(), ['prefix', 'suffix']);
+  assert.ok(a.warnings.some(w => w.code === 'merged_lines_resolved') && !a.warnings.some(w => w.code === 'merged_lines_possible'));
 });

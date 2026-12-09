@@ -2,6 +2,20 @@ import {readBuild} from './analysis-candidates.mjs';
 import {isRareText,rareAcquisition} from './design-acquisition.mjs';
 import {requiredEquipment,requiredJewels} from './delivered-identity.mjs';
 import {physicalSocketCheck} from './physical-sockets.mjs';
+import {appraiseItem} from './item-appraise.mjs';
+import {itemLegality} from './item-legality.mjs';
+import {loadCatalog} from '../experiments/craft-lab/v2/catalog.mjs';
+let cat=null;const appraisals=new Map();
+// Item legality refines the acquisition structural verdict with line sources (item-legality.mjs). A line that
+// cannot exist in the 3.30 league ("unavailable_in_league") is a failure for every consumer that only knows
+// pass/unknown/fail; legality_status keeps the distinct status.
+export function rareLegality(text,acq){
+ if(!acq)return null;
+ cat??=loadCatalog();
+ if(!appraisals.has(text)){let a=null;try{a=appraiseItem(text,cat);}catch{}if(appraisals.size>400)appraisals.delete(appraisals.keys().next().value);appraisals.set(text,a);}
+ return itemLegality(acq,appraisals.get(text),cat);
+}
+const itemStatus=l=>l.status==='unavailable_in_league'?'fail':l.status;
 export const REQUIRED_DELIVERY_CHECKS=['tree','ascendancy','masteries','items','requirements','sockets','resources','configuration','scenarios','engine','export'];
 
 export function feasibilityOf(build,{requiredWeaponSets=[],colours=null}={}){
@@ -9,15 +23,17 @@ export function feasibilityOf(build,{requiredWeaponSets=[],colours=null}={}){
  for(const row of equipment.items){
   const acq=isRareText(row.text)?rareAcquisition(row.text,{slot:row.slot}):null;
   const identity=build.item_identities?.get(row.item_id);
-  items.push({slot:row.slot,slots:row.slots,variant:identity?.variant??null,status:identity?.issues?.length?'fail':acq?.structural?.status??(acq?'unknown':'pass'),reasons:identity?.issues?.length?identity.issues:acq?.structural?.reasons??[],acquisition:acq});
+  const legality=rareLegality(row.text,acq);
+  items.push({slot:row.slot,slots:row.slots,variant:identity?.variant??null,status:identity?.issues?.length?'fail':legality?itemStatus(legality):'pass',reasons:identity?.issues?.length?identity.issues:legality?.reasons??[],...(legality?{legality_status:legality.status,legality}:{}),acquisition:acq});
  }
  for(const [node,text] of requiredJewels(build).jewels){
   if(!text)continue;
   const acq=isRareText(text)?rareAcquisition(text,{slot:'jewel:'+node}):null;
   const identity=build.item_identities?.get(build.jewel_item_ids?.get(node));
   const nested=node>=65536&&/Cluster Jewel/i.test(text);
-  const status=identity?.issues?.length||acq?.structural?.status==='fail'?'fail':nested||acq&&!acq.structural?'unknown':acq?.structural?.status??'pass';
-  items.push({slot:'jewel:'+node,status,reasons:[...(identity?.issues??[]),...(nested?['nested_cluster_reproduction_omitted']:[]),...(acq?.structural?.reasons??[])],acquisition:acq});
+  const legality=rareLegality(text,acq);
+  const status=identity?.issues?.length||legality&&itemStatus(legality)==='fail'?'fail':nested?'unknown':legality?itemStatus(legality):'pass';
+  items.push({slot:'jewel:'+node,status,reasons:[...(identity?.issues??[]),...(nested?['nested_cluster_reproduction_omitted']:[]),...(legality?.reasons??[])],...(legality?{legality_status:legality.status,legality}:{}),acquisition:acq});
  }
  const sockets=physicalSocketCheck(build,{colours});
  for(const set of equipment.required_weapon_sets)if(set!==(build.use_second_weapon_set?2:1))items.push({slot:'weapon_set:'+set,status:'unknown',reasons:['alternate_weapon_set_replay_unverified']});
@@ -26,7 +42,7 @@ export function feasibilityOf(build,{requiredWeaponSets=[],colours=null}={}){
 }
 export function inspectFeasibility(xml,options){return feasibilityOf(readBuild(null,xml),options);}
 export function feasibilityFailures(report){return [
- ...report.items.filter(i=>i.status==='fail').map(i=>({code:'item_structural_failure',status:'fail',slot:i.slot,detail:i.reasons.join(', ')})),
+ ...report.items.filter(i=>i.status==='fail').map(i=>({code:i.legality_status==='unavailable_in_league'?'item_unavailable_in_league':'item_structural_failure',status:'fail',slot:i.slot,detail:i.reasons.join(', ')})),
  ...report.sockets.issues.filter(i=>i.status==='fail').map(i=>({code:i.code,status:'fail',slot:i.slot}))
 ];}
 

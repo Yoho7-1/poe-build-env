@@ -13,7 +13,8 @@ import {rareConflictDrops} from './design-acquisition.mjs';
 import {architectureRepairPlans} from './design-architecture-repair.mjs';
 import {resourceModel} from './analysis-core.mjs';
 import {supportUtility} from './support-utility.mjs';
-import {legalizeBuildItems,rareSlotLegality,proposeRareReplacements,generatorItemLegality,legalizeInactiveItemSets} from './rare-replacement.mjs';
+import {legalizeBuildItems,rareSlotLegality,proposeRareReplacements,generatorItemLegality,legalizeInactiveItemSets,slotCandidates,legalizeItemText} from './rare-replacement.mjs';
+import {triageSeed,repairMoves,mergeChanges,screenVerdict,requirementNames,repairReserve,DEFAULTS as SEED_REPAIR_DEFAULTS,SCHEMA as SEED_REPAIR_SCHEMA} from './design-seed-repair.mjs';
 import {replacementCraftOptions,craftPriceFor,withCraftPrices} from './rare-craft-price.mjs';
 // WP5 Build Request Mode: request -> candidate architectures -> PoB prototypes -> hard filters -> Pareto front.
 // Every choice is made by code over local data or by PoB probes; the agent picks the request and interprets.
@@ -1132,6 +1133,77 @@ function evaluateSeeded({ dir, row, request, gems, budget, concurrency, links, s
     budget_steps: { supports: { cap: supBudget.max, used: supBudget.used }, tail_reserved: SEED_TAIL_CALCS }, tree: { main_notables: [], ascendancy: [], unspent: null, enablers: [], source: 'corpus_seed' }, supports: sup, utility: { kept_groups: kept.map(x => x.label || x.gems[0]?.name).filter(Boolean), ...split }, repairs: seedRepairs, kit_notes: [`seed: ${seed.file}`] };
 }
 
+// Wave 3 (package I): bounded repair of one rejected corpus seed (design-seed-repair.mjs move table). Moves are
+// change sets on the seed's delivered XML; each is screened by one counted PoB run; per failure code the best passing
+// move (priority metric) is kept and the next code is screened on top of it. The final XML goes through
+// finishPrototype (same gates: replay/export, sockets, main link, item legality, mechanics, encounters) with a
+// fixed finish share, so no optional author repair can spend the repair budget. Returns { record, result|null }.
+const BEFORE_DEFICIT = { mana_not_sustained: 'mana', cannot_pay_cost: 'cannot_pay', life_cost_not_sustained: 'life', es_cost_not_sustained: 'es' };
+export function repairSeed({ r, job, dir, request, gems, budget, concurrency, links, metric, options, triage }) {
+  const xmlAbs = path.resolve(projectRoot, r.xml), build = readBuild(xmlAbs), seedXml = fs.readFileSync(xmlAbs);
+  const record = { ...triage, attempted: true, steps: [], chosen: [], outcome: null, calcs: { limit: budget.max, used: 0 } };
+  const done = outcome => { record.outcome ??= outcome; record.calcs.used = budget.used; return { record, result: null }; };
+  // The seed's own deficits / unmet requirements come from its failure codes (no extra run): a move must remove its
+  // target and may not add another.
+  const before = { deficits: new Set(r.failures.map(f => BEFORE_DEFICIT[f.code]).filter(Boolean)), unmet: new Set(r.failures.filter(f => f.code === 'requirements_unmet').flatMap(f => requirementNames(f.detail))) };
+  const budgetChaos = Number.isFinite(request.budget?.amount) && /^chaos$/i.test(request.budget.currency ?? 'chaos') ? request.budget.amount : null;
+  const itemCandidates = slot => withPriceContext(ctx => {
+    const text = build.slots.get(slot); if (!text) return [];
+    const s = slotCandidates({ file: xmlAbs, slot, text, legal: legalizeItemText(text, { slot }), ctx, budgetChaos, neighbourLimit: 1, uniqueLimit: 1, baseSwapLimit: 2 });
+    record.steps.push({ step: 'item_pool', slot, candidates: s.candidates.map(c => ({ id: c.id, source: c.source, legality: c.legality })), omitted: s.omitted.filter(o => o.pool) });
+    return s.candidates.filter(c => !['unavailable_in_league', 'fail'].includes(c.legality));
+  }, { platform: request.platform ?? undefined, league: request.league ?? undefined });
+  const valueOfRun = run => metric === 'ehp' ? run.output?.TotalEHP ?? null : metric === 'weakest_max_hit' ? Math.min(...['Physical', 'Fire', 'Cold', 'Lightning', 'Chaos'].map(k => run.output?.[k + 'MaximumHitTaken'] ?? Infinity)) : selectedDamage(run).value ?? null;
+  let acc = {}, last = null, n = 0;
+  for (const code of triage.targets) {
+    for (const failure of r.failures.filter(f => f.code === code)) {
+      const moves = repairMoves({ code, failure, build, gems, evidence: r.final_support_evidence, itemCandidates, limit: options.moves_per_code });
+      if (!moves.length) { record.steps.push({ code, slot: failure.slot ?? null, outcome: 'no_moves' }); return done('no_moves:' + code); }
+      const screened = [];
+      for (const move of moves) {
+        const row = { code, move: move.move, detail: move.detail };
+        record.steps.push(row);
+        if (budget.left() < options.finish_calcs + 1) { row.skipped = 'omitted_budget'; continue; }
+        const changes = mergeChanges(acc, move.changes);
+        if (!changes) { row.skipped = 'conflicting_edit'; continue; }
+        const target = path.join(dir, 'repairs', `${r.id}-seedrepair-${n++}.xml`);
+        fs.mkdirSync(path.dirname(target), { recursive: true }); if (fs.existsSync(target)) fs.rmSync(target);
+        let run; try { run = runPob({ input: seedXml, scenario: 'sustained', changes, saveXml: target, full: true }); } catch (e) { run = { error: String(e.message).slice(0, 200) }; }
+        budget.take(1);
+        const verdict = screenVerdict({ code, run, before, targetNames: code === 'requirements_unmet' ? requirementNames(failure.detail) : [] });
+        Object.assign(row, { calculation_id: run.calculation_id ?? null, passed: verdict.passed, reasons: verdict.reasons, damage: round(verdict.value), mana_sustain: verdict.mana_sustain != null ? round(verdict.mana_sustain, 1) : null });
+        if (verdict.passed) screened.push({ move, changes, run, target, value: valueOfRun(run) });
+      }
+      const pick = screened.sort((a, b) => (b.value ?? -Infinity) - (a.value ?? -Infinity))[0];
+      if (!pick) return done('no_passing_move:' + code);
+      acc = pick.changes; last = pick;
+      record.chosen.push({ code, move: pick.move.move, detail: pick.move.detail, calculation_id: pick.run.calculation_id ?? null });
+      // Later codes are judged against the state after this move.
+      if (BEFORE_DEFICIT[code]) before.deficits.delete(BEFORE_DEFICIT[code]);
+    }
+  }
+  if (!last) return done('no_moves');
+  if (budget.left() < options.finish_calcs) return done('omitted_budget_finish');
+  // Gates: the same finishPrototype as every prototype, on the moved XML, with no further search (joint search off)
+  // and a fixed share (curse/architecture/rare repairs need more than the share and are skipped).
+  const moved = readBuild(last.target), id = r.id + '--repair';
+  const mainIndex = moved.main_socket_group, mainGems = moved.groups.find(g => g.index === mainIndex)?.gems.filter(x => x.enabled) ?? [];
+  const finalGroups = moved.groups.filter(g => g.enabled && !g.source).map(g => typedGroup({ ...g, main: g.index === mainIndex, gems: g.gems.filter(x => x.enabled) }, gems));
+  const proto = { gem: gems.get(r.blueprint.damage_chain.source.gem_id), supportState: null, itemRepairVariants: [], legalization: null };
+  const seedLinks = Math.max(2, Math.min(links, mainGems.length));
+  const finish = finishPrototype({ id, dir, file: last.target, final: last.run, finalChanges: {}, request: { ...request, joint_search: false }, row: job.row, budget: budget.sub(options.finish_calcs), concurrency, proto, finalGroups, authorItems: r.metrics?.author_unparsed_item_modifiers ?? true, links: seedLinks });
+  const supportNames = new Set([...gems.values()].filter(g => g.is_support).map(g => g.name));
+  const chosenSupports = (readBuild(path.join(projectRoot, finish.xml)).groups.find(g => g.index === mainIndex)?.gems ?? []).filter(x => x.enabled && supportNames.has(x.name)).map(x => x.name);
+  const manaCond = manaCondition(finish.metrics?.mana_sustain, 0);
+  record.calcs.used = budget.used;
+  const ratio = (a, b) => Number.isFinite(a) && Number.isFinite(b) && b > 0 ? Math.round(a / b * 1000) / 1000 : null;
+  record.result = { id, status: finish.status, failures: finish.failures.map(f => f.code), metrics: { [metric]: finish.metrics?.[metric] ?? null, ehp: finish.metrics?.ehp ?? null }, ratio_to_seed: ratio(finish.metrics?.[metric], r.metrics?.[metric]) };
+  const result = { ...finish, blueprint: { ...structuredClone(r.blueprint), id }, seed: r.seed, layers: r.layers, config_reset: r.config_reset, conditions: manaCond ? [manaCond] : [], budget_steps: r.budget_steps, tree: r.tree,
+    supports: { ...r.supports, chosen: chosenSupports, origin: 'seed_repair' }, utility: r.utility, repairs: [...(r.repairs ?? []), { code: 'seed_repair', from: r.id, moves: record.chosen }], kit_notes: [...(r.kit_notes ?? []), `seed repair of ${r.id}`],
+    candidate: r.candidate, budget_share: { cap: budget.max, used: budget.used, metered: budget.spent() } };
+  return { record, result };
+}
+
 // ---------- run ----------
 // WP11 coverage: every requested ascendancy gets an equal screening quota (diversity key inside it); slots an
 // ascendancy cannot fill go to the best remaining rows of any ascendancy.
@@ -1247,6 +1319,12 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
     }
   }
   let weightLeft = jobs.reduce((x, j) => x + j.weight, 0);
+  // Wave 3 (package I): a share of the generation budget is held for the bounded repair of rejected strong seeds
+  // (design-seed-repair.mjs); jobs share the rest. request.seed_repair = { enabled:false } turns it off.
+  const repairOptions = { ...SEED_REPAIR_DEFAULTS, ...(request.seed_repair ?? {}) };
+  const seedRepairCalcs = jobs.some(j => j.kind === 'seed') ? Math.min(repairReserve(budgetCalcs - reserveFinal, repairOptions), Math.floor(budget.left() / 4)) : 0;
+  const jobBudget = budget.sub(Math.max(0, budget.left() - seedRepairCalcs));
+  const seedJobs = new Map(jobs.filter(j => j.kind === 'seed').map(j => [j.row.id + '--seed', j]));
   for (const [jobIndex, job] of jobs.entries()) {
     const saved = journal?.state.steps['architecture:' + jobIndex];
     if (saved) {
@@ -1257,13 +1335,13 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
     const conflictSlots=job.kind==='seed'?[...readBuild(job.seed.xml).slots].filter(([slot,text])=>rareConflictDrops({slot,text}).length===2):[];
     const requiredRepair=job.kind==='seed'&&(Object.values(request.minimum_requirements??{}).some(v=>v!=null)||Object.values(request.mandatory??{}).some(v=>v===true));
     const jobMinimum=(JOB_MIN_CALCS[job.kind]??0)+(conflictSlots.length===1?2:0)+(requiredRepair?2:0);
-    if (headroom() < Math.max(8, jobMinimum) + reserveFinal - finalBudget.used) {
+    if (headroom() < Math.max(8, jobMinimum) + reserveFinal - finalBudget.used + seedRepairCalcs) {
       weightLeft -= job.weight;
       results.push({ id: job.row.id + (job.kind === 'seed' ? '--seed' : ''), status: 'not_evaluated', reason: 'calculation limit: not started, remaining engine headroom reserved for finished prototypes' });
       continue;
     }
     const jobStart = control.used;
-    const share = budget.sub(Math.max(jobMinimum, Math.min(budget.left() * job.weight / weightLeft, headroom() - (reserveFinal - finalBudget.used) - 4)), () => control.used - jobStart);
+    const share = jobBudget.sub(Math.max(jobMinimum, Math.min(jobBudget.left() * job.weight / weightLeft, headroom() - (reserveFinal - finalBudget.used) - seedRepairCalcs - 4)), () => control.used - jobStart);
     weightLeft -= job.weight;
     const { row, candidate } = job;
     const evaluate = () => {
@@ -1293,6 +1371,49 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
       throw Object.assign(Error('no_progress_limit'), {stopped:true});
     }
     journal?.flush();
+  }
+
+  // 3a. Wave 3 (package I): bounded repair of rejected corpus seeds that are much stronger than the best prototype that
+  // passed (design-seed-repair.mjs). Every move is screened by one PoB run; the chosen XML passes the same
+  // finishPrototype gates, then the same novelty / pricing / delivery stages as any prototype. Calculations come from
+  // the held reserve plus what the jobs left, never from the final-check reserve.
+  const seedRepairs = { schema: SEED_REPAIR_SCHEMA, reserve: seedRepairCalcs, used: 0, options: { min_ratio: repairOptions.min_ratio, max_seeds: repairOptions.max_seeds, per_seed_calcs: repairOptions.per_seed_calcs }, rows: [] };
+  if (repairOptions.enabled !== false && seedJobs.size) {
+    const metric = ['boss_dps', 'ehp', 'weakest_max_hit'].includes(request.preferences?.priority) ? request.preferences.priority : 'boss_dps';
+    const bestOf = () => results.filter(r => r.status === 'passed' && Number.isFinite(r.metrics?.[metric])).reduce((b, r) => !b || r.metrics[metric] > b.value ? { id: r.id, value: r.metrics[metric] } : b, null);
+    const order = results.filter(r => r.status === 'rejected' && r.seed && r.metrics).sort((a, b) => (b.metrics[metric] ?? -Infinity) - (a.metrics[metric] ?? -Infinity));
+    const repairStart = control.used;
+    let tried = 0;
+    for (const r of order) {
+      const triage = triageSeed(r, { best: bestOf(), priority: metric, minRatio: repairOptions.min_ratio });
+      const job = seedJobs.get(r.id);
+      let record = { ...triage, attempted: false };
+      if (triage.eligible && !job) record = { ...record, outcome: 'job_unknown' };
+      else if (triage.eligible && tried >= repairOptions.max_seeds) record = { ...record, outcome: 'max_seeds' };
+      else if (triage.eligible) {
+        const available = Math.min(repairOptions.per_seed_calcs, budget.left(), headroom() - (reserveFinal - finalBudget.used) - 4);
+        if (available < repairOptions.finish_calcs + 1) record = { ...record, outcome: 'omitted_budget', available: Math.max(0, available) };
+        else {
+          tried++;
+          const start = control.used, share = budget.sub(available, () => control.used - start);
+          const attempt = () => repairSeed({ r, job, dir, request, gems, budget: share, concurrency, links, metric, options: repairOptions, triage });
+          const out = journal ? journal.step('seed-repair:' + r.id, [share.max, 0], attempt) : attempt();
+          control.boundary();
+          record = out.record;
+          if (out.result) {
+            for (const failure of B.hardFilters(out.result.metrics, request)) if (!out.result.failures.some(f => f.code === failure.code)) out.result.failures.push(failure);
+            out.result.status = out.result.failures.length ? 'rejected' : 'passed';
+            record = { ...record, result: { ...record.result, status: out.result.status, failures: out.result.failures.map(f => f.code) }, outcome: out.result.status === 'passed' ? 'passed' : 'rejected_by_gates' };
+            out.result.seed_repair = { ...record, repaired_from: r.id };
+            results.push(out.result);
+          }
+          journal?.flush();
+        }
+      }
+      r.seed_repair = record;
+      seedRepairs.rows.push({ prototype: r.id, eligible: record.eligible, reason: record.reason, outcome: record.outcome ?? null, targets: record.targets, blockers: record.blockers, strength: record.strength, repaired: record.result?.id ?? null, calcs: record.calcs ?? null });
+    }
+    seedRepairs.used = control.used - repairStart;
   }
 
   // 3b. WP8: structural novelty of every evaluated prototype against the quality-filtered corpus (BuildCard of the
@@ -1443,7 +1564,7 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
     excluded_skills: cand.excluded,
     screen: screened.map(r => ({ id: r.id, skill: r.skill, ascendancy: r.ascendancy, form: r.form, damage: r.damage_types, score: r.score, themes_met: r.themes_met.map(x => `${x.theme}:${x.by}`), screen_dps: r.screen_dps, exploration_score:r.screen_quality, exploration_dps_scope:'generic preference proxy; encounter constraints unknown', error: r.screen_error ?? undefined, warnings: r.screen_warnings?.length ? r.screen_warnings : undefined })),
     prototypes: results.map(r => r.status === 'passed' || r.status === 'rejected' ? {
-      id: r.id, status: r.status, failures: r.failures, architecture_repair:r.architecture_repair,seed_action:r.candidate?.seed_action,item_repair:r.item_repair,item_legality:r.item_legality,rare_replacement:r.rare_replacement,inactive_item_sets:r.inactive_item_sets??null,final_support_evidence:r.final_support_evidence??null,joint_search:r.joint_search,curse_repair:r.curse_repair,skill: r.blueprint.damage_chain.source.skill, ascendancy: r.blueprint.ascendancy, form: r.blueprint.damage_chain.form, damage: r.blueprint.damage_chain.damage_types,
+      id: r.id, status: r.status, failures: r.failures, seed_repair:r.seed_repair??undefined, architecture_repair:r.architecture_repair,seed_action:r.candidate?.seed_action,item_repair:r.item_repair,item_legality:r.item_legality,rare_replacement:r.rare_replacement,inactive_item_sets:r.inactive_item_sets??null,final_support_evidence:r.final_support_evidence??null,joint_search:r.joint_search,curse_repair:r.curse_repair,skill: r.blueprint.damage_chain.source.skill, ascendancy: r.blueprint.ascendancy, form: r.blueprint.damage_chain.form, damage: r.blueprint.damage_chain.damage_types,
       origin: r.seed ? 'corpus_seed' : 'scratch', novelty: r.novelty ?? null, seed: r.seed ? { file: r.seed.file, main_skill: r.seed.main_skill, score: r.seed.score, reasons: r.seed.reasons, source: r.seed.source } : undefined,
       foundation: r.foundation?.error ? r.foundation : r.foundation ? { status: r.foundation.status, counts: r.foundation.counts, warnings: r.foundation.warnings?.map(w => `${w.code}: ${w.detail}`),
         layer_decisions: r.foundation.layer_decisions?.map(d => `${d.code} (${d.detail}): ${d.decision}`) } : null,
@@ -1452,7 +1573,7 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
         life: r.metrics.life, energy_shield:r.metrics.energy_shield,max_hit:r.metrics.max_hit,hits_to_die_boss:r.metrics.hits_to_die_boss,dps_basis:r.metrics.dps_basis,mana_cost:r.metrics.mana_cost,mana_unreserved:r.metrics.mana_unreserved,mana_payable_pool:r.metrics.mana_payable_pool,resource_use_rate:r.metrics.resource_use_rate,mana_sustain_continuous:r.metrics.mana_sustain_continuous,life_cost_sustain:r.metrics.life_cost_sustain,es_cost_sustain:r.metrics.es_cost_sustain, resists: r.metrics.resists, mana_sustain: r.metrics.mana_sustain, buttons: r.metrics.buttons, clear_score: r.metrics.clear_score, explosions: r.metrics.explosions.map(explosionText) } } : r),
     coverage: request.classes.map(c => ({ ascendancy: c.ascendancy, screened: screened.filter(r => r.ascendancy === c.ascendancy).length, viable: viable.filter(r => r.ascendancy === c.ascendancy).length,
       evaluated: results.filter(r => r.metrics && r.blueprint?.ascendancy === c.ascendancy).length, not_evaluated: results.filter(r => !r.metrics && r.id.includes('--' + slug(c.ascendancy))).length })),
-    front: front.front.map(r => r.id), dominated: front.dominated, objectives, lab_failures: labRecords,
+    front: front.front.map(r => r.id), dominated: front.dominated, objectives, lab_failures: labRecords, seed_repairs: seedRepairs,
     priors: priors.map(p => ({ id: p.id, kind: p.kind, status: p.status, active: p.active, node: p.node ?? p.slot ?? null })),
     pricing: { budget: budgetReq, mode: budgetReq ? 'budget' : 'unpriced_comparison', note: budgetReq ? 'Selection by gain per chaos inside the request budget; exact and estimated costs kept apart; unknown prices listed, never free.' : 'Request without budget: variants compared by gain only, prices attached for information (explicitly unpriced).' },
     calculations: { used: control.used, budget: budgetCalcs, final_budget_checks: finalBudget.used, accounting:'reserved PoB evaluations including cache lookups, auxiliary calls and explicit variants; batch reservations retained on interruption', legacy_stage_used:budget.used+finalBudget.used }, timing_s: round((Date.now() - started) / 1000),

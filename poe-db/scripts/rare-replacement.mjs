@@ -187,8 +187,39 @@ export function rarePrice(text, slot, craftPrice) {
     note: 'craft-backed estimate (rare-craft-price); never a quote or confirmed budget' };
 }
 
+// A rare on a base that 3.30 does not drop (base_not_released: unique_only / legacy) keeps its explicit lines on a
+// released base of the same item class; the implicit block becomes the new base's own implicits (PoB range default).
+// Each text is re-appraised: a swap that leaves the item unavailable or failing is omitted, unknown stays unknown.
+// Bases of the class are tried from the highest drop level (endgame bases first); trade-legacy duplicates are skipped.
+export function baseSwapCandidates(text, { slot = null, limit = 2, legalityOf = defaultLegality } = {}) {
+  const lines = lineList(text), omitted = [];
+  if (!/^Rarity:\s*RARE/i.test(lines[0] ?? '')) return { candidates: [], omitted: [{ pool: 'base_swap', reason: 'not_rare' }] };
+  const from = lines[2]?.trim(), all = [...catalog().allBases.values()], old = all.find(b => b.name === from);
+  if (!old) return { candidates: [], omitted: [{ pool: 'base_swap', reason: 'unknown_base' }] };
+  if (old.release_state === 'released') return { candidates: [], omitted: [{ pool: 'base_swap', reason: 'base_released' }] };
+  const block = implicitBlock(lines);
+  if (!block) return { candidates: [], omitted: [{ pool: 'base_swap', reason: 'no_implicit_block' }] };
+  const ilvl = Number(/^Item Level:\s*(\d+)/m.exec(text)?.[1] ?? 100);
+  const names = new Map(); for (const b of all.filter(b => b.release_state === 'released')) names.set(b.name, (names.get(b.name) ?? 0) + 1);
+  const pool = all.filter(b => b.item_class === old.item_class && b.domain === old.domain && b.release_state === 'released' && (b.drop_level ?? 0) <= ilvl
+    && !(names.get(b.name) > 1 && (b.tags ?? []).includes('trade_market_legacy_item'))).sort((a, b) => (b.drop_level ?? 0) - (a.drop_level ?? 0) || a.name.localeCompare(b.name));
+  const out = [], dropped = lines.slice(block.at + 1, block.at + 1 + block.count);
+  for (const base of pool) {
+    if (out.length >= limit) { omitted.push({ pool: 'base_swap', id: base.id, reason: 'base_swap_limit' }); continue; }
+    const added = (base.implicits ?? []).map(id => catalog().mods.get(id)?.text).filter(Boolean).flatMap(t => t.split('\n'));
+    if (added.length !== (base.implicits ?? []).length) { omitted.push({ pool: 'base_swap', id: base.id, reason: 'implicit_text_unknown' }); continue; }
+    const next = [...lines.slice(0, 2), base.name, ...lines.slice(3, block.at), `Implicits: ${added.length}`, ...added, ...lines.slice(block.at + 1 + block.count)].join('\n');
+    const l = legalityOf(next, slot);
+    if (l?.status === 'unavailable_in_league' || l?.status === 'fail') { omitted.push({ pool: 'base_swap', id: base.id, reason: 'base_swap_' + l.status }); continue; }
+    out.push({ id: `base-${key(base.name)}`, slot, source: 'released_base_swap', text: next, legality: l?.status ?? 'unknown',
+      edits: [{ op: 'base_swap', from, to: base.name, base_id: base.id, dropped_implicits: dropped, added_implicits: added, source: 'pinned RePoE 3.30.0.4 base' }] });
+  }
+  return { candidates: out, omitted };
+}
+
 // Pure: candidate list for one slot. Order = preference: the legalized author item, cheaper rare neighbours
-// (drop one affix, one tier down), then priced uniques (cheapest first within the budget).
+// (drop one affix, one tier down), released-base swaps of a rare on an unreleased base, then priced uniques
+// (cheapest first within the budget).
 // Unique preselection (heuristic; PoB decides): axis value of its lines (design-search itemProposalScore) plus one
 // point per line template it shares with the replaced author item (keeps the slot's role, e.g. life + resists).
 export function uniqueScore(candidate, authorText, axes = broadAxes, family = null) {
@@ -196,7 +227,7 @@ export function uniqueScore(candidate, authorText, axes = broadAxes, family = nu
   const shared = new Set(lineList(candidate.changes.replace_items[0].text).map(lineTemplate).filter(t => own.has(t))).size;
   return itemProposalScore(candidate, axes, family) + shared;
 }
-export function slotCandidates({ file, slot, text, legal = null, ctx = null, budgetChaos = null, neighbourLimit = 2, uniqueLimit = 2, craftPrice = null, uniquesOf = generateUniqueCandidates, legalityOf = defaultLegality, axes = broadAxes, family = null, marketPriceOf = marketPrice }) {
+export function slotCandidates({ file, slot, text, legal = null, ctx = null, budgetChaos = null, neighbourLimit = 2, uniqueLimit = 2, baseSwapLimit = 2, craftPrice = null, uniquesOf = generateUniqueCandidates, legalityOf = defaultLegality, axes = broadAxes, family = null, marketPriceOf = marketPrice }) {
   const out = [], omitted = [], sockets = socketsOf(text);
   const start = legal?.status === 'legalized' ? legal.text : text;
   if (legal?.status === 'legalized') out.push({ id: `legalize-${key(slot)}`, slot, source: 'author_item_legalized', edits: legal.edits, text: legal.text, legality: legal.after?.status ?? 'unknown', price: rarePrice(legal.text, slot, craftPrice) });
@@ -210,6 +241,11 @@ export function slotCandidates({ file, slot, text, legal = null, ctx = null, bud
       out.push({ id: x.id, slot, source: 'rare_neighbour', operation: x.operation, text: t, legality: l?.status ?? 'unknown', price: rarePrice(t, slot, craftPrice) });
     }
     if (v.coverage?.skipped) omitted.push({ pool: 'rare_neighbours', reason: v.coverage.skipped });
+  }
+  if (baseSwapLimit > 0 && (legal?.unresolved ?? []).some(r => r.startsWith('base_not_released:'))) {
+    const s = baseSwapCandidates(text, { slot, limit: baseSwapLimit, legalityOf });
+    for (const c of s.candidates) out.push({ ...c, price: rarePrice(c.text, slot, craftPrice) });
+    omitted.push(...s.omitted.filter(o => o.reason !== 'base_swap_limit'));
   }
   let pool = { candidates: [] };
   try { pool = uniquesOf({ file, slot }); } catch (e) { omitted.push({ pool: 'uniques', reason: String(e.message).slice(0, 120) }); }

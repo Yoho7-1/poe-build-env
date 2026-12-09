@@ -12,6 +12,9 @@ import {kitManifest,quoteKit,importLocalQuotes} from './price-ledger.mjs';
 import {rareConflictDrops} from './design-acquisition.mjs';
 import {architectureRepairPlans} from './design-architecture-repair.mjs';
 import {resourceModel} from './analysis-core.mjs';
+import {supportUtility} from './support-utility.mjs';
+import {legalizeBuildItems,rareSlotLegality,proposeRareReplacements,generatorItemLegality} from './rare-replacement.mjs';
+import {craftPricingOptions,rareCraftPrice,withCraftPrices} from './rare-craft-price.mjs';
 // WP5 Build Request Mode: request -> candidate architectures -> PoB prototypes -> hard filters -> Pareto front.
 // Every choice is made by code over local data or by PoB probes; the agent picks the request and interprets.
 //   candidates : knowledge DB active gems (types/tags) x requested ascendancies, scored by design-blueprint rules
@@ -841,6 +844,12 @@ function finishPrototype({ id, dir, file, final, finalChanges, request, row, bud
       architectureRepair={selected:pick?.kind??null,attempts:attempts.map(a=>({kind:a.kind,changes:a.changes,xml:path.relative(projectRoot,a.target),calculation_id:a.run?.calculation_id??null,state_key:a.state?.key??null,eligible:a.eligible,failures:a.state?.validation.failures??null,resources:a.state?.checks.resources??null,error:a.error??null})),basis:'legal item pool, exact tree/resource alternatives; main damage link preserved, no cadence assumption'};
     }
   }
+  // Roadmap 3: rares still unavailable in 3.30 (not legalizable from pinned data) get PoB-gated replacements; with a
+  // request budget, unpriced author rares get priced proposals (market reference / craft estimate), reported and
+  // applied only when request.rare_replacement.apply_budget is true. Unknown legality stays a reported unknown.
+  const rareReplacement=replaceUnavailableRares({id,dir,xml,final,request,budget,authorItems,legalization:proto.legalization??null});
+  if(rareReplacement?.applied?.length&&rareReplacement.final_artifact){fs.copyFileSync(rareReplacement.final_artifact,xml);final=rareReplacement.final_run;}
+  if(rareReplacement){delete rareReplacement.final_run;delete rareReplacement.final_artifact;}
   const exported=verifyStateExport({state:calculatedState({xml:fs.readFileSync(xml,'utf8'),run:final,scenario:'sustained',authorItems}),expectedRun:final,scenario:'sustained'}); budget.take(1);
   final=exported.run; atomicJson(xml+'.state.json',exported.state);
   // Evidence is bound to the exported artifact, never to the earlier shortlist combination.
@@ -853,8 +862,11 @@ function finishPrototype({ id, dir, file, final, finalChanges, request, row, bud
     const i=mainGroup.gems.indexOf(support)+1;
     const r=runPob({input:fs.readFileSync(xml),scenario:'sustained',changes:{skills:{groups:[{group:mainGroup.index,remove_gems:[i]}]}},full:true});budget.take(1);
     const without=selectedDamage(r),whole=selectedDamage(final);
-    finalSupportEvidence.probes.push({name:support.name,status:without.value==null||whole.value==null?'unknown':whole.value>without.value?'positive':'damage_nonpositive_utility_unknown',without,calculation_id:r.calculation_id});
+    // Support utility from the same two full calculations (support-utility.mjs; no extra PoB call, never a strength claim).
+    const status=without.value==null||whole.value==null?'unknown':whole.value>without.value?'positive':'damage_nonpositive_utility_unknown';
+    finalSupportEvidence.probes.push({name:support.name,status,without,calculation_id:r.calculation_id,...(status==='damage_nonpositive_utility_unknown'?{utility:supportUtility({withOutput:final.output,withoutOutput:r.output,sameSelection:JSON.stringify(final.main_skill)===JSON.stringify(r.main_skill)})}:{})});
   }
+  const itemLegality=generatorItemLegality(exported.state);
   let boss = null, rare = null;
   if (budget.left() >= 2) {
     boss = analyzeEncounter({ file: xml, spec: { enemy: 'map_boss', tier: request.map_tier, mods: [] }, concurrency });
@@ -870,6 +882,8 @@ function finishPrototype({ id, dir, file, final, finalChanges, request, row, bud
     if (main && n < need) failures.push({ code: 'main_skill_supports_below_minimum', detail: `${n} supports on the main skill, ${need} required (${links}L)` }); }
   // Probe-stage marginal evidence is diagnostic only: it is not evidence about the transformed final XML.
   if(!exported.valid)failures.push({code:'export_not_verified',detail:JSON.stringify({differences:exported.differences,failures:exported.state.validation.failures})});
+  // A prototype is never accepted with an item the 3.30 data proves unavailable; unknown legality stays reported.
+  for(const row of itemLegality.unavailable)failures.push({code:'item_unavailable_in_league',slot:row.slot,detail:row.reasons.join(', ')});
   // Author items of a corpus seed: summarise counts only lines the author's build did not have (S1 A, delta); the author's
   // own lines are reported apart (author_unparsed_item_mods, PoB numbers a lower bound), not a generator kit error.
   // WP9 mechanic rules (curse for Profane Bloom, Blasphemy hex, curse limit, corpses...): fail = hard failure.
@@ -892,9 +906,37 @@ function finishPrototype({ id, dir, file, final, finalChanges, request, row, bud
   let foundation = null;
   try { const fr = foundationReport({ file: xml, ascendancy: row.ascendancy ?? null }); foundation = { ...reconcileFoundation(fr.check, layers), norm_group: fr.norm_group, profile: fr.foundation }; }
   catch (e) { foundation = { error: e.message.slice(0, 300) }; }
-  return { id, status: failures.length ? 'rejected' : 'passed', failures, metrics: m, architecture_repair:architectureRepair,final_support_evidence:finalSupportEvidence,item_repair:itemRepair,curse_repair:curseRepair,joint_search:joint,xml: path.relative(projectRoot, xml),
+  return { id, status: failures.length ? 'rejected' : 'passed', failures, metrics: m, architecture_repair:architectureRepair,final_support_evidence:finalSupportEvidence,item_legality:itemLegality,rare_replacement:rareReplacement,item_repair:itemRepair,curse_repair:curseRepair,joint_search:joint,xml: path.relative(projectRoot, xml),
     export_verification:{valid:exported.valid,key:exported.state.key,differences:exported.differences,state_file:path.relative(projectRoot,xml+'.state.json')}, calculation_id: final.calculation_id, encounters: { boss: boss?.calculation_id ?? null, rare: rare?.calculation_id ?? null },
     mechanics: mechanics && (mechanics.error ? mechanics : { valid: mechanics.valid, counts: mechanics.counts, flagged: mechanics.checks.filter(c => ['fail', 'warn'].includes(c.status)) }), foundation };
+}
+
+// Roadmap 3 driver (rare-replacement.mjs): PoB-gated replacements for rares still unavailable in 3.30 and, for a
+// seed under a request budget, priced proposals for unpriced author rares. Each proposal is one full PoB run of
+// the saved XML with the replaced item(s), judged by the same validation/resource/defence/main-link gate. A finish
+// reserve stays for supports evidence, encounters and export. Returns null when nothing is targeted.
+export const RARE_REPLACEMENT_RESERVE = 8;
+function replaceUnavailableRares({ id, dir, xml, final, request, budget, authorItems, legalization }) {
+  const rows = rareSlotLegality(readBuild(xml)), unavailable = rows.filter(r => r.status === 'unavailable_in_league');
+  const opt = request.rare_replacement ?? {}, budgetMode = !!authorItems && Number.isFinite(request.budget?.amount) && opt.budget !== false && rows.length > 0;
+  if (!unavailable.length && !budgetMode) return legalization?.slots?.length ? { schema: 'poe-rare-replacement/1', legalization: legalization.slots, slots: [], calcs: { used: 0, limit: 0 } } : null;
+  const want = opt.max_calcs ?? (unavailable.length * 2 + (budgetMode ? 2 : 0));
+  const maxCalcs = Math.max(0, Math.min(want, budget.left() - RARE_REPLACEMENT_RESERVE));
+  const original = fs.readFileSync(xml, 'utf8');
+  const baselineFailures = calculatedState({ xml: original, run: final, scenario: 'sustained', authorItems }).validation.failures;
+  let n = 0;
+  const evaluate = changes => {
+    const target = path.join(dir, 'repairs', `${id}-rare-${n++}.xml`); fs.mkdirSync(path.dirname(target), { recursive: true }); if (fs.existsSync(target)) fs.rmSync(target);
+    const run = runPob({ input: original, scenario: 'sustained', changes, saveXml: target, full: true }); budget.take(1);
+    return { run, state: calculatedState({ xml: fs.readFileSync(target, 'utf8'), run, scenario: 'sustained', authorItems }), artifact: target };
+  };
+  const craft = opt.craft_price === true ? craftPricingOptions(request) : null;
+  const go = (ctx, prices) => proposeRareReplacements({ file: xml, request: budgetMode ? request : { ...request, budget: null }, ctx, baseline: final, baselineFailures, evaluate, maxCalcs, applyBudget: opt.apply_budget === true,
+    craftPrice: craft ? acq => rareCraftPrice(acq, { prices, routes: craft.routes, episodes: craft.episodes, seed: craft.seed, max_steps: craft.max_steps, base_cost: craft.base_cost }) : null });
+  const report = withPriceContext(ctx => craft ? withCraftPrices(prices => go(ctx, prices)) : go(ctx, null));
+  const out = { ...report, legalization: legalization?.slots ?? [], final_artifact: report.final?.artifact ?? null };
+  if (out.final) out.final = { ...out.final, artifact: out.final.artifact ? path.relative(projectRoot, out.final.artifact) : null };
+  return out;
 }
 
 // WP5b item 3: seeded prototype. The closest corpus build of the ascendancy (design-seed.mjs) keeps its tree, items,
@@ -952,8 +994,14 @@ function evaluateSeeded({ dir, row, request, gems, budget, concurrency, links, s
   const actionIdentity=authorActionIdentity(grp,g,authorRun);
   const nc = neutralConfig(author, defaults, Object.keys(scenarios.sustained.config), pobConfigVars(), { sameAction: actionIdentity.same_action });
   const config = {...nc.config,customMods:''};
-  let base = { config,selection:{character_level:request.level}, skills: { remove_groups: [idx], add_groups: [{ label: 'Main', slot: grp.slot ?? 'Body Armour', main: true, gems: [gemSpec(g)] }] } };
-  const conflictSets=[...build.slots].map(([slot,text])=>rareConflictDrops({slot,text})).filter(v=>v.length===2);
+  // Roadmap 3: author rares with a line the 3.30 data proves unavailable (legacy base implicit range, Synthesis,
+  // zero-weight Eldritch) are legalized from pinned data before any probe, so every later run measures the legal
+  // item; what cannot be legalized goes to the PoB-gated replacement in finishPrototype.
+  const legalization=legalizeBuildItems(build);
+  const legalItems=legalization.replace_items.length?{replace_items:legalization.replace_items}:{};
+  let base = { config,selection:{character_level:request.level},...legalItems, skills: { remove_groups: [idx], add_groups: [{ label: 'Main', slot: grp.slot ?? 'Body Armour', main: true, gems: [gemSpec(g)] }] } };
+  const seedSlots=new Map(build.slots);for(const x of legalization.replace_items)seedSlots.set(x.slot,x.text);
+  const conflictSets=[...seedSlots].map(([slot,text])=>rareConflictDrops({slot,text})).filter(v=>v.length===2);
   const itemRepairVariants=conflictSets.length===1&&totalShare>=SEED_MIN_CALCS+2?conflictSets[0]:[];
   if(itemRepairVariants.length)budget=budget.sub(Math.max(0,budget.left()-itemRepairVariants.length));
   let supBudget = budget.sub(budget.left() - SEED_TAIL_CALCS);
@@ -996,7 +1044,7 @@ function evaluateSeeded({ dir, row, request, gems, budget, concurrency, links, s
   // The seed slot can block linked supports (an item that grants its own support or forbids others). Then probe the
   // group without a slot: PoB applies the gems' supports, the item's socketed-gem modifiers are lost (reported).
   if (!sup.chosen.length && (sup.probes?.length ?? 0) <= 1 && grp.slot) {
-    const free = { config,selection:{character_level:request.level}, skills: { remove_groups: [idx], add_groups: [{ label: 'Main', main: true, gems: [gemSpec(g)] }] } };
+    const free = { config,selection:{character_level:request.level},...legalItems, skills: { remove_groups: [idx], add_groups: [{ label: 'Main', main: true, gems: [gemSpec(g)] }] } };
     const sup2 = probeSupports({ file, base: free, g, request, gems, budget: supBudget, concurrency, links: seedLinks });
     if (sup2.chosen.length) { base = free; sup = { ...sup2, slot_note: `supports did not apply in ${grp.slot} (item-granted/blocked); group moved off the item, its socketed-gem bonuses no longer count` }; }
   }
@@ -1048,7 +1096,7 @@ function evaluateSeeded({ dir, row, request, gems, budget, concurrency, links, s
   if (dropped.length) seedRepairs.push({ code: 'seed_reservation_drop', dropped, mana_unreserved: final.output?.ManaUnreserved ?? null, mana_cost: final.output?.ManaCost ?? null, still_short: manaShort(final) });
   // A seed's mana deficit is not repaired by removing supports (docs/BUILDING.md): it stays a rejection or condition.
   const finalGroups = groups.map(gr => typedGroup(gr, gems));
-  const proto = { gem: g,supportState:sup,itemRepairVariants };
+  const proto = { gem: g,supportState:sup,itemRepairVariants,legalization };
   const done = finishPrototype({ id, dir, file, final, finalChanges, request, row, budget:tailBudget, concurrency, proto, finalGroups, authorItems: authorRun.unparsed_item_modifiers ?? true, links: seedLinks });
   // Buttons of a seeded build: PoB's own active-skill flags (BuildCard rule), since the author's groups carry triggers,
   // item-granted skills and utility gems the generator's type rule cannot see.
@@ -1388,7 +1436,7 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
     excluded_skills: cand.excluded,
     screen: screened.map(r => ({ id: r.id, skill: r.skill, ascendancy: r.ascendancy, form: r.form, damage: r.damage_types, score: r.score, themes_met: r.themes_met.map(x => `${x.theme}:${x.by}`), screen_dps: r.screen_dps, exploration_score:r.screen_quality, exploration_dps_scope:'generic preference proxy; encounter constraints unknown', error: r.screen_error ?? undefined, warnings: r.screen_warnings?.length ? r.screen_warnings : undefined })),
     prototypes: results.map(r => r.status === 'passed' || r.status === 'rejected' ? {
-      id: r.id, status: r.status, failures: r.failures, architecture_repair:r.architecture_repair,seed_action:r.candidate?.seed_action,item_repair:r.item_repair,joint_search:r.joint_search,curse_repair:r.curse_repair,skill: r.blueprint.damage_chain.source.skill, ascendancy: r.blueprint.ascendancy, form: r.blueprint.damage_chain.form, damage: r.blueprint.damage_chain.damage_types,
+      id: r.id, status: r.status, failures: r.failures, architecture_repair:r.architecture_repair,seed_action:r.candidate?.seed_action,item_repair:r.item_repair,item_legality:r.item_legality,rare_replacement:r.rare_replacement,joint_search:r.joint_search,curse_repair:r.curse_repair,skill: r.blueprint.damage_chain.source.skill, ascendancy: r.blueprint.ascendancy, form: r.blueprint.damage_chain.form, damage: r.blueprint.damage_chain.damage_types,
       origin: r.seed ? 'corpus_seed' : 'scratch', novelty: r.novelty ?? null, seed: r.seed ? { file: r.seed.file, main_skill: r.seed.main_skill, score: r.seed.score, reasons: r.seed.reasons, source: r.seed.source } : undefined,
       foundation: r.foundation?.error ? r.foundation : r.foundation ? { status: r.foundation.status, counts: r.foundation.counts, warnings: r.foundation.warnings?.map(w => `${w.code}: ${w.detail}`),
         layer_decisions: r.foundation.layer_decisions?.map(d => `${d.code} (${d.detail}): ${d.decision}`) } : null,

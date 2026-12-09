@@ -1,0 +1,287 @@
+// Rare replacement under budget and legality (SYSTEM-ROADMAP item 3).
+// A generator prototype keeps author rares (corpus seeds) whose text can be illegal in 3.30 (legacy base implicit
+// ranges such as Amethyst Ring "+(17-23)% to Chaos Resistance", Synthesis or non-spawnable Eldritch implicits) or
+// unpriced (no feed prices a finished rare). This module
+//   1. legalizes an author rare from pinned 3.30 data: a legacy base implicit is rewritten to the 3.30 range of the
+//      same base implicit (the roll position {range:r} is kept); a Synthesis / zero-weight Eldritch implicit is
+//      removed. The item is re-appraised; anything still unavailable stays unavailable (never guessed legal);
+//   2. proposes replacements per slot: the legalized item, cheaper rare neighbours (drop one affix / one tier down,
+//      design-acquisition rareVariants) and uniques of the slot with a dated market reference;
+//   3. runs each proposal through the caller's PoB gate (replay validation, resources, defences, main link).
+// Price classes are kept apart and never promoted: market_reference (poe.ninja snapshot, not a quote),
+// craft_estimated (rare-craft-price, an estimate), unknown (with a reason). Nothing here becomes a quote, confirmed
+// budget or certification.
+import { rareLegality } from './build-feasibility.mjs';
+import { isRareText, rareAcquisition, rareVariants } from './design-acquisition.mjs';
+import { generateUniqueCandidates, readBuild } from './analysis-candidates.mjs';
+import { componentsFromItem, quoteAny } from './design-variants.mjs';
+import { resourceModel, selectedDamage } from './analysis-core.mjs';
+import { loadCatalog } from '../experiments/craft-lab/v2/catalog.mjs';
+import { broadAxes, itemProposalScore } from './design-search.mjs';
+
+export const SCHEMA = 'poe-rare-replacement/1';
+const ELEMENTS = ['Fire', 'Cold', 'Lightning'];
+let cat = null;
+const catalog = () => (cat ??= loadCatalog());
+
+const NUM = /\((-?\d+(?:\.\d+)?)-(-?\d+(?:\.\d+)?)\)|-?\d+(?:\.\d+)?/g;
+const PREFIX = /^(?:\{[^}]*\})+/;
+// Template of one item line: PoB markers ({tags:..}{range:..}{crafted}) removed, numbers and (a-b) ranges -> #.
+export const lineTemplate = line => String(line).replace(PREFIX, '').replace(NUM, '#').trim();
+const lineList = text => String(text ?? '').replace(/\r\n?/g, '\n').split('\n');
+function implicitBlock(lines) {
+  const at = lines.findIndex(l => /^Implicits:\s*\d+\s*$/.test(l.trim()));
+  return at < 0 ? null : { at, count: Number(/\d+/.exec(lines[at])[0]) };
+}
+const findLine = (lines, block, template) => {
+  for (let k = 1; k <= block.count; k++) if (lineTemplate(lines[block.at + k]) === template) return block.at + k;
+  return -1;
+};
+const fmt = n => (Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100));
+
+// Pure: rewrite the numbers of one line to the stat ranges of a 3.30 mod (token count must equal stat count).
+// "(a-b)" -> "(min-max)" (the {range:r} prefix keeps the roll position); a fixed number is clamped into [min, max].
+export function rewriteToRange(line, stats) {
+  const prefix = PREFIX.exec(line)?.[0] ?? '', body = line.slice(prefix.length);
+  const tokens = [...body.matchAll(NUM)];
+  if (tokens.length !== stats.length) return null;
+  let k = 0;
+  const next = body.replace(NUM, (whole, a) => {
+    const { min, max } = stats[k++];
+    if (a != null) return min === max ? fmt(min) : `(${fmt(min)}-${fmt(max)})`;
+    const v = Number(whole);
+    return fmt(Math.min(Math.max(v, Math.min(min, max)), Math.max(min, max)));
+  });
+  return prefix + next;
+}
+
+// One rare text -> 3.30-legal text where the pinned data allows it.
+// Returns { status: unchanged | legalized | not_legalizable | not_rare, text, edits, unresolved, before, after }.
+export function legalizeItemText(text, { slot = null, legalityOf = defaultLegality } = {}) {
+  if (!isRareText(text)) return { status: 'not_rare', text, edits: [], unresolved: [], before: null, after: null };
+  const before = legalityOf(text, slot);
+  if (before?.status !== 'unavailable_in_league') return { status: 'unchanged', text, edits: [], unresolved: [], before, after: before };
+  const lines = lineList(text), block = implicitBlock(lines), edits = [], unresolved = [], drop = new Set();
+  for (const reason of before.unavailable ?? []) {
+    const [kind, ...rest] = reason.split(':');
+    const mod = catalog().mods.get(rest[0]);
+    const template = mod?.text && !mod.text.includes('\n') ? lineTemplate(mod.text) : null;
+    const at = block && template ? findLine(lines, block, template) : -1;
+    if (kind === 'legacy_base_implicit_range' && at >= 0) {
+      const next = rewriteToRange(lines[at], mod.stats ?? []);
+      if (next == null) { unresolved.push(reason); continue; }
+      edits.push({ op: 'implicit_to_3_30_range', mod: mod.id, from: lines[at], to: next, source: 'pinned RePoE 3.30.0.4 base implicit' });
+      lines[at] = next;
+    } else if ((kind === 'synthesis_implicit' || kind === 'eldritch_implicit_not_spawnable') && at >= 0) {
+      edits.push({ op: 'drop_unavailable_implicit', mod: mod.id, from: lines[at], to: null, source: kind });
+      drop.add(at);
+    } else unresolved.push(reason);
+  }
+  if (!edits.length) return { status: 'not_legalizable', text, edits, unresolved, before, after: before };
+  if (drop.size) lines[block.at] = `Implicits: ${block.count - drop.size}`;
+  const next = lines.filter((_, k) => !drop.has(k)).join('\n');
+  const after = legalityOf(next, slot);
+  return { status: after?.status === 'unavailable_in_league' ? 'not_legalizable' : 'legalized', text: next, edits, unresolved, before, after };
+}
+function defaultLegality(text, slot) { return rareLegality(text, rareAcquisition(text, { slot })); }
+
+// Legality of every rare slot of a build: [{slot, status, reasons, unavailable}].
+export function rareSlotLegality(build, { legalityOf = defaultLegality } = {}) {
+  return [...(build.slots ?? [])].filter(([, text]) => isRareText(text)).map(([slot, text]) => {
+    const l = legalityOf(text, slot);
+    return { slot, text, status: l?.status ?? 'unknown', reasons: l?.reasons ?? ['legality_unavailable'], unavailable: l?.unavailable ?? [] };
+  });
+}
+
+// Every rare of a build legalized where possible (no PoB call): replace_items for the legalized slots plus a
+// per-slot record. Slots that stay unavailable are listed for PoB-gated replacement.
+export function legalizeBuildItems(build, { legalityOf = defaultLegality } = {}) {
+  const replace_items = [], slots = [];
+  for (const row of rareSlotLegality(build, { legalityOf })) {
+    if (row.status !== 'unavailable_in_league') continue;
+    const l = legalizeItemText(row.text, { slot: row.slot, legalityOf });
+    if (l.status === 'legalized') replace_items.push({ slot: row.slot, text: l.text });
+    slots.push({ slot: row.slot, status: l.status, before: row.unavailable, edits: l.edits, unresolved: l.unresolved, after: l.after?.status ?? null });
+  }
+  return { replace_items, slots, unavailable_left: slots.filter(s => s.status !== 'legalized').map(s => s.slot) };
+}
+
+// Pure: legality summary of a calculated state (design-state feasibility items) for the generator result.
+export function generatorItemLegality(state) {
+  const items = (state?.validation?.feasibility?.items ?? []).filter(i => i.legality_status);
+  const row = i => ({ slot: i.slot, reasons: i.legality?.reasons ?? i.reasons ?? [] });
+  return { schema: 'poe-generator-item-legality/1', counts: count(items.map(i => i.legality_status)),
+    unavailable: items.filter(i => i.legality_status === 'unavailable_in_league').map(row), unknown: items.filter(i => i.legality_status === 'unknown').map(row),
+    ...(state?.validation?.feasibility ? {} : { status: 'unknown', reason: 'feasibility_unavailable' }) };
+}
+
+// Copies the author's physical sockets into a replacement (gems stay in their slot); a missing line is added
+// right after the base header. The PoB socket warnings and feasibility check judge the result.
+export function withSockets(text, sockets) {
+  if (!sockets) return text;
+  const lines = lineList(text), at = lines.findIndex(l => /^Sockets:/.test(l));
+  if (at >= 0) { lines[at] = `Sockets: ${sockets}`; return lines.join('\n'); }
+  const impl = lines.findIndex(l => /^(Implicits:|LevelReq:|Item Level:)/.test(l));
+  lines.splice(impl >= 0 ? impl : Math.min(3, lines.length), 0, `Sockets: ${sockets}`);
+  return lines.join('\n');
+}
+const socketsOf = text => /^Sockets:\s*(.+)$/m.exec(text ?? '')?.[1]?.trim() ?? null;
+
+// Price record of a replacement. market_reference: dated snapshot value, never a quote of the delivered item.
+export function marketPrice(slot, text, ctx) {
+  const c = componentsFromItem(slot, text)[0];
+  if (!c || c.kind !== 'unique') return { price_class: 'unknown', chaos: null, reason: 'not_a_unique_component', quote: false };
+  const q = quoteAny(c, ctx);
+  if (q.cost_class === 'unknown' || !Number.isFinite(q.chaos)) return { price_class: 'unknown', chaos: null, reason: q.warnings?.[0]?.code ?? q.method ?? 'no_price', quote: false };
+  return { price_class: 'market_reference', chaos: q.chaos, chaos_range: q.chaos_range ?? null, snapshot_cost_class: q.cost_class, source: q.source ?? null, date: q.date ?? null,
+    method: q.method ?? null, quote: false, note: 'poe.ninja snapshot reference for the unique name/variant; delivered rolls, links and corruption not priced; not a quote' };
+}
+// Rare price: craft_estimated only through the injected rare-craft-price function, else unknown with a reason.
+export function rarePrice(text, slot, craftPrice) {
+  const acq = rareAcquisition(text, { slot });
+  if (!craftPrice) return { price_class: 'unknown', chaos: null, reason: 'rare_not_in_feed_craft_pricing_not_requested', quote: false };
+  let p; try { p = craftPrice(acq); } catch (e) { return { price_class: 'unknown', chaos: null, reason: 'craft_price_error:' + String(e.message).slice(0, 80), quote: false }; }
+  if (p?.cost_class !== 'craft_estimated') return { price_class: 'unknown', chaos: null, reason: p?.reason ?? p?.status ?? 'craft_estimate_unknown', quote: false };
+  return { price_class: 'craft_estimated', chaos: p.total?.high ?? null, chaos_range: p.total ? [p.total.low, p.total.high] : null, basis: 'p90 spend per success + base (rare-craft-price)', complete: p.total?.complete ?? null, lower_bound_only_for: p.total?.lower_bound_only_for ?? [], route: p.best_route ?? null, quote: false,
+    note: 'craft-backed estimate (rare-craft-price); never a quote or confirmed budget' };
+}
+
+// Pure: candidate list for one slot. Order = preference: the legalized author item, cheaper rare neighbours
+// (drop one affix, one tier down), then priced uniques (cheapest first within the budget).
+// Unique preselection (heuristic; PoB decides): axis value of its lines (design-search itemProposalScore) plus one
+// point per line template it shares with the replaced author item (keeps the slot's role, e.g. life + resists).
+export function uniqueScore(candidate, authorText, axes = broadAxes, family = null) {
+  const own = new Set(lineList(authorText).map(lineTemplate).filter(t => /#/.test(t)));
+  const shared = new Set(lineList(candidate.changes.replace_items[0].text).map(lineTemplate).filter(t => own.has(t))).size;
+  return itemProposalScore(candidate, axes, family) + shared;
+}
+export function slotCandidates({ file, slot, text, legal = null, ctx = null, budgetChaos = null, neighbourLimit = 2, uniqueLimit = 2, craftPrice = null, uniquesOf = generateUniqueCandidates, legalityOf = defaultLegality, axes = broadAxes, family = null }) {
+  const out = [], omitted = [], sockets = socketsOf(text);
+  const start = legal?.status === 'legalized' ? legal.text : text;
+  if (legal?.status === 'legalized') out.push({ id: `legalize-${key(slot)}`, slot, source: 'author_item_legalized', edits: legal.edits, text: legal.text, legality: legal.after?.status ?? 'unknown', price: rarePrice(legal.text, slot, craftPrice) });
+  if (isRareText(start)) {
+    const v = rareVariants({ text: start, slot, limit: 12, bench: 0 });
+    const cheaper = v.variants.filter(x => ['drop', 'lower'].includes(x.operation?.op));
+    for (const x of cheaper) {
+      if (out.filter(c => c.source === 'rare_neighbour').length >= neighbourLimit) { omitted.push({ id: x.id, reason: 'neighbour_limit' }); continue; }
+      const t = x.changes.replace_items[0].text, l = legalityOf(t, slot);
+      if (l?.status === 'unavailable_in_league' || l?.status === 'fail') { omitted.push({ id: x.id, reason: 'neighbour_' + l.status }); continue; }
+      out.push({ id: x.id, slot, source: 'rare_neighbour', operation: x.operation, text: t, legality: l?.status ?? 'unknown', price: rarePrice(t, slot, craftPrice) });
+    }
+    if (v.coverage?.skipped) omitted.push({ pool: 'rare_neighbours', reason: v.coverage.skipped });
+  }
+  let pool = { candidates: [] };
+  try { pool = uniquesOf({ file, slot }); } catch (e) { omitted.push({ pool: 'uniques', reason: String(e.message).slice(0, 120) }); }
+  const priced = pool.candidates.map(c => ({ c, text: withSockets(c.changes.replace_items[0].text, sockets) }))
+    .map(x => ({ ...x, price: marketPrice(slot, x.text, ctx) }))
+    .filter(x => { if (x.price.price_class !== 'market_reference') return false; if (budgetChaos != null && x.price.chaos > budgetChaos) { omitted.push({ id: x.c.id, reason: 'over_budget' }); return false; } return true; })
+    .map(x => ({ ...x, score: uniqueScore(x.c, text, axes, family) }))
+    .sort((a, b) => b.score - a.score || a.price.chaos - b.price.chaos || a.c.id.localeCompare(b.c.id));
+  const unpriced = pool.candidates.length - priced.length;
+  if (unpriced > 0) omitted.push({ pool: 'uniques', reason: 'no_market_reference_or_over_budget', count: unpriced });
+  for (const x of priced.slice(0, uniqueLimit)) out.push({ id: x.c.id, slot, source: 'unique_market', name: x.c.generated?.name ?? null, text: x.text, legality: 'not_applicable_unique', price: x.price, proposal_score: Math.round(x.score * 100) / 100 });
+  if (priced.length > uniqueLimit) omitted.push({ pool: 'uniques', reason: 'unique_limit', count: priced.length - uniqueLimit });
+  return { candidates: out, omitted };
+}
+const key = slot => String(slot).replace(/[^A-Za-z0-9]+/g, '');
+
+// Pure: the replay/resource/defence/main-link gate of one PoB-evaluated proposal against the baseline run.
+// Validation failures the baseline already had (other than item legality) are reported as preexisting, not new.
+export function gateVerdict({ run, state, baseline, baselineFailures = [], request = {} }) {
+  const reasons = [], preexisting = [], old = new Set(baselineFailures.filter(f => f !== 'item_unavailable_in_league'));
+  if (!run || run.error) return { passed: false, reasons: ['pob_error'], preexisting };
+  if (state && state.validation?.valid === false) for (const f of new Set(state.validation.failures)) (old.has(f) ? preexisting : reasons).push('validation:' + f);
+  if (state?.checks?.resources?.status === 'fail') reasons.push('resources_fail');
+  const m = resourceModel(run.output ?? {});
+  for (const k of ['mana', 'life', 'es']) if (m[k]?.cost_per_s > 0 && m[k].net < 0) reasons.push('resource_deficit:' + k);
+  if (!(selectedDamage(run).value > 0)) reasons.push('no_damage');
+  if (baseline?.main_skill?.id && run.main_skill?.id !== baseline.main_skill.id) reasons.push('main_skill_changed');
+  const applied = new Set((run.applied_supports ?? []).map(s => s.id ?? s.name));
+  const lost = (baseline?.applied_supports ?? []).map(s => s.id ?? s.name).filter(id => !applied.has(id));
+  if (lost.length) reasons.push('main_link_lost:' + lost.join(','));
+  const o = run.output ?? {}, b = baseline?.output ?? {};
+  for (const e of ELEMENTS) { const before = b[e + 'Resist'], now = o[e + 'Resist']; if (Number.isFinite(before) && Number.isFinite(now) && now < Math.min(75, before)) reasons.push(`resist_below_baseline_cap:${e}:${now}<${Math.min(75, before)}`); }
+  const min = request?.minimum_requirements ?? {};
+  if (Number.isFinite(min.life) && !(o.Life >= min.life)) reasons.push('below_minimum:life');
+  const weakest = Math.min(...['Physical', 'Fire', 'Cold', 'Lightning', 'Chaos'].map(k => o[k + 'MaximumHitTaken'] ?? -Infinity));
+  if (Number.isFinite(min.weakest_max_hit) && !(weakest >= min.weakest_max_hit)) reasons.push('below_minimum:weakest_max_hit');
+  return { passed: reasons.length === 0, reasons, preexisting };
+}
+
+// The gate judges validity, resources, defence caps and the main link; damage/EHP changes are trade-offs, reported
+// as percentages against the baseline and never hidden (a passing unique can cost a large share of damage).
+export function deltaOf(m, b) {
+  const pct = (x, y) => (Number.isFinite(x) && Number.isFinite(y) && y !== 0 ? Math.round((x / y - 1) * 1000) / 10 : null);
+  return { damage_pct: pct(m?.damage, b?.damage), ehp_pct: pct(m?.ehp, b?.ehp), life: Number.isFinite(m?.life) && Number.isFinite(b?.life) ? m.life - b.life : null,
+    chaos_resist_total: Number.isFinite(m?.chaos_resist_total) && Number.isFinite(b?.chaos_resist_total) ? m.chaos_resist_total - b.chaos_resist_total : null };
+}
+const metricsOf = run => {
+  const o = run?.output ?? {};
+  return { damage: selectedDamage(run ?? {}).value ?? null, life: o.Life ?? null, ehp: o.TotalEHP ?? null, chaos_resist: o.ChaosResist ?? null, chaos_resist_total: o.ChaosResistTotal ?? null,
+    weakest_max_hit: Number.isFinite(o.PhysicalMaximumHitTaken) ? Math.min(...['Physical', 'Fire', 'Cold', 'Lightning', 'Chaos'].map(k => o[k + 'MaximumHitTaken'] ?? Infinity)) : null };
+};
+
+// Proposals for one build. evaluate(changes) -> { run, state } (one PoB calculation, counted against maxCalcs).
+// Unavailable rares are always targets and their first passing proposal is applied (cumulatively, so later slots
+// are measured on the legal build). With a request budget, rares without a price (every finished rare) are budget
+// targets: priced proposals are measured singly on top of the applied set and reported; they are applied only with
+// applyBudget (a selection decision that belongs to the caller).
+export function proposeRareReplacements({ file, build: given = null, request = {}, ctx = null, baseline, baselineFailures = [], evaluate, maxCalcs = 6, applyBudget = false, neighbourLimit = 2, uniqueLimit = 2, craftPrice = null, uniquesOf = generateUniqueCandidates, legalityOf = defaultLegality, axes = broadAxes, family = null }) {
+  const build = given ?? readBuild(file), rows = rareSlotLegality(build, { legalityOf });
+  const budgetChaos = Number.isFinite(request?.budget?.amount) && /^chaos$/i.test(request.budget.currency ?? 'chaos') ? request.budget.amount : null;
+  const budgetMode = Number.isFinite(request?.budget?.amount);
+  const targets = [...rows.filter(r => r.status === 'unavailable_in_league').map(r => ({ ...r, reason: 'unavailable_in_league' })),
+    ...(budgetMode ? rows.filter(r => r.status !== 'unavailable_in_league').sort((a, b) => (a.status === 'unknown' ? 0 : 1) - (b.status === 'unknown' ? 0 : 1)).map(r => ({ ...r, reason: 'unpriced_rare_under_budget' })) : [])];
+  let used = 0, lastApplied = null; const applied = new Map(), slots = [], base = metricsOf(baseline);
+  const changesWith = extra => ({ replace_items: [...new Map([...applied, ...extra.map(x => [x.slot, x])]).values()].map(x => ({ slot: x.slot, text: x.text })) });
+  const plans = targets.map(t => {
+    const legal = t.reason === 'unavailable_in_league' ? legalizeItemText(t.text, { slot: t.slot, legalityOf }) : null;
+    const { candidates, omitted } = slotCandidates({ file, slot: t.slot, text: t.text, legal, ctx, budgetChaos, neighbourLimit, uniqueLimit, craftPrice, uniquesOf, legalityOf, axes, family });
+    const row = { slot: t.slot, target: t.reason, before: { legality: t.status, reasons: t.reasons, price_class: 'unknown', price_reason: 'rare_not_in_feed' }, legalize: legal ? { status: legal.status, edits: legal.edits, unresolved: legal.unresolved } : null, candidates: [], selected: null, omitted };
+    const recs = candidates.map(c => { const rec = { id: c.id, source: c.source, operation: c.operation ?? null, name: c.name ?? null, legality: c.legality, price: c.price, edits: c.edits ?? null, proposal_score: c.proposal_score ?? null, evaluated: false, gate: null }; row.candidates.push(rec); return { c, rec }; });
+    // Budget targets: only proposals that carry a price help the budget; unknown-priced neighbours are listed, not run.
+    const runnable = recs.filter(({ c, rec }) => { if (t.reason !== 'unavailable_in_league' && c.price.price_class === 'unknown') { rec.skipped = 'price_unknown'; return false; } return true; });
+    slots.push(row);
+    return { t, row, runnable };
+  });
+  const tryOne = (plan, { c, rec }) => {
+    // Two slots never get the same unique applied (unique-limited items and double counting are not modelled here).
+    if (c.name && [...applied.values()].some(a => a.name === c.name)) { rec.skipped = 'unique_already_applied'; return; }
+    if (used >= maxCalcs) { rec.skipped = 'omitted_budget'; return; }
+    let res; try { res = evaluate(changesWith([{ slot: c.slot, text: c.text }])); } catch (e) { res = { run: { error: String(e.message).slice(0, 200) } }; }
+    used++;
+    rec.evaluated = true; rec.calculation_id = res.run?.calculation_id ?? null; rec.metrics = metricsOf(res.run); rec.delta = deltaOf(rec.metrics, base);
+    rec.gate = gateVerdict({ run: res.run, state: res.state, baseline, baselineFailures, request });
+    // A legality failure counts against this proposal only when it is this slot (or an applied one) that stays unavailable.
+    rec.gate.reasons = rec.gate.reasons.filter(r => r !== 'validation:item_unavailable_in_league' || stillUnavailable(res.state, applied, c.slot));
+    rec.gate.passed = rec.gate.reasons.length === 0;
+    if (rec.gate.passed && !plan.row.selected) {
+      plan.row.selected = c.id;
+      if (plan.t.reason === 'unavailable_in_league' || applyBudget) { applied.set(c.slot, { slot: c.slot, text: c.text, id: c.id, name: c.name ?? null }); lastApplied = { run: res.run, artifact: res.artifact ?? null }; }
+    }
+  };
+  // Phase 1: unavailable slots in order, first passing proposal applied.
+  for (const plan of plans.filter(p => p.t.reason === 'unavailable_in_league'))
+    for (const x of plan.runnable) { if (plan.row.selected) { x.rec.skipped = 'slot_already_replaced'; continue; } tryOne(plan, x); }
+  // Phase 2: budget proposals round-robin over slots (every slot's first proposal before any second one).
+  const budgetPlans = plans.filter(p => p.t.reason !== 'unavailable_in_league');
+  for (let rank = 0; budgetPlans.some(p => p.runnable.length > rank); rank++)
+    for (const plan of budgetPlans) { const x = plan.runnable[rank]; if (!x) continue; if (plan.row.selected) { x.rec.skipped = 'slot_has_passing_proposal'; continue; } tryOne(plan, x); }
+  const all = slots.flatMap(s => s.candidates);
+  const unavailable = slots.filter(s => s.target === 'unavailable_in_league');
+  return { schema: SCHEMA, file, budget_chaos: budgetChaos, calcs: { used, limit: maxCalcs }, baseline: metricsOf(baseline), slots,
+    changes: applied.size ? changesWith([]) : null, applied: [...applied.values()].map(x => ({ slot: x.slot, id: x.id })),
+    // The evaluation that carried the whole applied set (each selection is measured on top of the earlier ones).
+    final: lastApplied && { calculation_id: lastApplied.run?.calculation_id ?? null, artifact: lastApplied.artifact }, final_run: lastApplied?.run ?? null,
+    counts: { rares: rows.length, by_legality: count(rows.map(r => r.status)), unavailable: unavailable.length, unavailable_replaced: unavailable.filter(s => s.selected).length,
+      budget_targets: slots.length - unavailable.length, budget_with_passing_priced_proposal: slots.filter(s => s.target !== 'unavailable_in_league' && s.selected).length,
+      proposals: all.length, evaluated: all.filter(c => c.evaluated).length, passed: all.filter(c => c.gate?.passed).length, by_price_class: count(all.map(c => c.price.price_class)),
+      passed_by_price_class: count(all.filter(c => c.gate?.passed).map(c => c.price.price_class)) },
+    rules: ['market_reference is a dated snapshot reference, never a quote or confirmed budget', 'craft_estimated is an estimate, never a quote', 'unknown stays unknown with a reason; nothing is priced at zero', 'unavailable rares are applied only through a passing PoB gate; budget proposals are reported, applied only on request'] };
+}
+// The legality failure of the evaluated XML belongs to the replaced slot only when that slot is still unavailable.
+function stillUnavailable(state, applied, slot) {
+  const items = state?.validation?.feasibility?.items ?? [];
+  return items.some(i => i.legality_status === 'unavailable_in_league' && (i.slot === slot || applied.has(i.slot)));
+}
+const count = list => list.reduce((o, k) => ((o[k] = (o[k] ?? 0) + 1), o), {});

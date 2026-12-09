@@ -25,7 +25,7 @@ export const canonicalChanges=value=>JSON.stringify(canonicalValue(value));
 function canonicalValue(value){if(Array.isArray(value))return value.map(canonicalValue);if(value&&typeof value==='object')return Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonicalValue(value[k])]));return value;}
 
 const measured=run=>({...valuesOf(run.output,run.minion_output),dps:damageOf(run.output??{},null,run.minion_output).best_dps??null});
-const broadAxes=[{axis:'offence',pattern:/damage|attack speed|cast speed|critical strike/i,weight:1},{axis:'pool',pattern:/maximum Life|maximum Energy Shield/i,weight:1},{axis:'defence',pattern:/resistance|block|suppression|armour|evasion/i,weight:0.7},{axis:'resource',pattern:/mana|reservation/i,weight:0.5}];
+export const broadAxes=[{axis:'offence',pattern:/damage|attack speed|cast speed|critical strike/i,weight:1},{axis:'pool',pattern:/maximum Life|maximum Energy Shield/i,weight:1},{axis:'defence',pattern:/resistance|block|suppression|armour|evasion/i,weight:0.7},{axis:'resource',pattern:/mana|reservation/i,weight:0.5}];
 export function dominates(a,b){const keys=['dps','ehp','maxhit',...(Number.isFinite(a.mana)&&Number.isFinite(b.mana)?['mana']:[])];const costKnown=Number.isFinite(a.cost)&&Number.isFinite(b.cost);return keys.every(k=>a[k]>=b[k])&&(!costKnown||a.cost<=b.cost)&&(keys.some(k=>a[k]>b[k])||costKnown&&a.cost<b.cost);}
 export function paretoStates(states){return states.filter((s,i)=>!states.some((x,j)=>i!==j&&dominates(x.values,s.values)));}
 export function packages(candidates,limit=6){

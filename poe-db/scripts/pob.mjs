@@ -172,11 +172,9 @@ export function validateVariants(changes) {
 // result. Changes applied on read in display() (e.g. sorting engine_warnings) need no bump. When unsure, bump: a
 // reset costs time, a stale cache costs truth. Each result also records adapter_files_sha256 (hash of the adapter
 // files, the former contract) so results computed by different code under one version stay traceable.
-// Version 1 pins the value of the former file-hash contract (adapter files as of 2026-12-09, commit fd25dfb), so
-// the cache computed with those files stays valid; the pin applies only while the PoB source fingerprint matches.
-export const ADAPTER_CONTRACT = Object.freeze({ version: 1, pinned: Object.freeze({
-  source_fingerprint: 'c3ea5206886a2c27ab0a0a3740d66220c52d0bd536d04059e7c46f2957a72d93',
-  contract_sha256: '3272da1a8132d722ab8850ce07946a958cd9b9a3b208019a55ed7f3e786fea10' }) });
+// Version 1 pinned the former file-hash contract value (adapter files as of 2026-12-09, commit fd25dfb).
+// Version 2: replace_items keeps item-granted skill groups in place and mainSocketGroup on the same group.
+export const ADAPTER_CONTRACT = Object.freeze({ version: 2, pinned: null });
 export function calculationContract(sourceFingerprint) {
   const pin = ADAPTER_CONTRACT.pinned;
   if (pin && pin.source_fingerprint === sourceFingerprint) return pin.contract_sha256;

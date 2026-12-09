@@ -128,7 +128,9 @@ export function legalizeInactiveItemSets(xml, { decode, legalityOf = defaultLega
     if (active.has(id) || !isRareText(texts.get(id))) continue;
     const slot = refs[0]?.slot.replace(/ Swap$/, '') ?? null, text = texts.get(id);
     const l = legalizeItemText(text, { slot, legalityOf });
-    if (l.status === 'unchanged') continue;
+    // A rare that cannot exist (legality fail: affix group conflict, too many prefixes...) is removed; unknown stays.
+    const failed = l.status === 'unchanged' && l.before?.status === 'fail';
+    if (l.status === 'unchanged' && !failed) continue;
     const block = new RegExp(`<Item id="${id}"[^>]*>[\\s\\S]*?</Item>`), m = block.exec(out);
     if (!m) { rows.push({ id, sets: refs, status: 'item_block_not_found' }); continue; }
     const inPlace = l.status === 'legalized' && l.edits.every(e => e.op === 'implicit_to_3_30_range');
@@ -140,7 +142,7 @@ export function legalizeInactiveItemSets(xml, { decode, legalityOf = defaultLega
     // Remove from every inactive set, then the element itself (it is referenced by no active slot or jewel socket).
     for (const r of new Set(refs.map(x => x.set))) out = out.replace(new RegExp(`(<ItemSet id="${r}"[^>]*>[\\s\\S]*?</ItemSet>)`), setBlock => setBlock.replace(new RegExp(`itemId="${id}"`, 'g'), 'itemId="0"'));
     out = out.replace(new RegExp(`[ \\t]*<Item id="${id}"[^>]*>[\\s\\S]*?</Item>[ \\t]*\\r?\\n?`), '');
-    rows.push({ id, sets: refs, status: 'removed', reason: l.status === 'legalized' ? 'legalization_drops_a_line' : 'not_legalizable', unavailable: l.before?.unavailable ?? [], unresolved: l.unresolved });
+    rows.push({ id, sets: refs, status: 'removed', reason: failed ? 'legality_fail' : l.status === 'legalized' ? 'legalization_drops_a_line' : 'not_legalizable', ...(failed ? { reasons: l.before?.reasons ?? [] } : {}), unavailable: l.before?.unavailable ?? [], unresolved: l.unresolved });
   }
   return { xml: out, changed: out !== xml, rows };
 }

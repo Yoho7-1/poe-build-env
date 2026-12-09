@@ -129,7 +129,14 @@ if request.gem_levels then
     if change.quality then gem.quality = change.quality end
   end
 end
+-- Replacing an item gives it a new id; on the next calculation CalcSetup drops the old item-granted group
+-- (source 'Item:<old id>') and appends a re-created one at the end, without adjusting build.mainSocketGroup, so the
+-- main index can land on another group. Snapshot order and the main group to restore both after the calculation.
+local groupsBeforeReplace, mainGroupBeforeReplace
 if request.replace_items then
+  groupsBeforeReplace = {}
+  for i,g in ipairs(build.skillsTab.socketGroupList) do groupsBeforeReplace[i] = g end
+  mainGroupBeforeReplace = build.skillsTab.socketGroupList[build.mainSocketGroup or 1]
   for _,change in ipairs(request.replace_items) do
     local slot = assert(build.itemsTab.slots[change.slot], 'Unknown item slot')
     build.itemsTab:CreateDisplayItemFromRaw(change.text)
@@ -151,6 +158,48 @@ build.configTab:BuildModList()
 build.buildFlag = true
 for i=1,3 do runCallback('OnFrame') end
 assertHealthy('calculation')
+local itemGroupRestore
+if groupsBeforeReplace then
+  local list = build.skillsTab.socketGroupList
+  local present, old = {}, {}
+  for _,g in ipairs(list) do present[g] = true end
+  for _,g in ipairs(groupsBeforeReplace) do old[g] = true end
+  local function firstSkill(g) return g.gemList and g.gemList[1] and g.gemList[1].skillId end
+  -- A re-created group: new (not in the snapshot), item-granted, same slot and same first skillId as a removed one.
+  local used, replacement = {}, {}
+  for _,g in ipairs(groupsBeforeReplace) do
+    if not present[g] and g.source then
+      for _,n in ipairs(list) do
+        if not old[n] and not used[n] and n.source and n.slot == g.slot and firstSkill(n) and firstSkill(n) == firstSkill(g) then
+          used[n] = true; replacement[g] = n; break
+        end
+      end
+    end
+  end
+  local order, placed = {}, {}
+  for _,g in ipairs(groupsBeforeReplace) do
+    local target = present[g] and g or replacement[g]
+    if target and not placed[target] then table.insert(order, target); placed[target] = true end
+  end
+  for _,g in ipairs(list) do if not placed[g] then table.insert(order, g); placed[g] = true end end
+  local mainGroup = mainGroupBeforeReplace and (present[mainGroupBeforeReplace] and mainGroupBeforeReplace or replacement[mainGroupBeforeReplace])
+  local changed = false
+  for i,g in ipairs(order) do if list[i] ~= g then changed = true end end
+  local mainIndex = build.mainSocketGroup
+  if mainGroup then for i,g in ipairs(order) do if g == mainGroup then mainIndex = i end end end
+  if changed or mainIndex ~= build.mainSocketGroup then
+    local restored = 0
+    for _ in pairs(replacement) do restored = restored + 1 end
+    itemGroupRestore = { reordered = changed, restored_item_groups = restored, main_socket_group_before = build.mainSocketGroup, main_socket_group_after = mainIndex }
+    -- In place: the active skill set holds the same table.
+    for i = #list, 1, -1 do list[i] = nil end
+    for i,g in ipairs(order) do list[i] = g end
+    build.mainSocketGroup = mainIndex
+    build.buildFlag = true
+    for i=1,3 do runCallback('OnFrame') end
+    assertHealthy('calculation after item group restore')
+  end
+end
 -- remove_nodes: PoB's own node comparison (PassiveTreeView tooltip): the misc calculator with
 -- override.removeNodes drops the stats of allocated nodes without editing the tree; with_dependents also drops
 -- node.depends, as PoB shows for "this node and the nodes that depend on it".
@@ -248,6 +297,7 @@ local result = {output=output,config=build.configTab.input,groups=groups,main_so
 local passivePoints,ascendancyPoints,secondaryAscendancyPoints=build.spec:CountAllocNodes()
 result.allocated_points={passive=passivePoints,ascendancy_total=ascendancyPoints,bloodline_subset=secondaryAscendancyPoints}
 result.budget=edit.budget(request.tree or {})
+if itemGroupRestore then editReport.item_group_restore = itemGroupRestore end
 result.edit_report=editReport
 if request.tree or request.jewels then
   local b=result.budget

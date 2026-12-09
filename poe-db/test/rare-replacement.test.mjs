@@ -143,6 +143,21 @@ test('inactive item sets and orphans: legacy ranges rewritten in place, others r
 });
 const defaultLegal = (t, s) => legalizeItemText(t, { slot: s }).before;
 
+test('inactive sets and orphans: legality fail rares are removed, unknown and pass stay, active set untouched', () => {
+  const item = (id, name) => `\t\t<Item id="${id}">\n\t\t\tRarity: RARE\n${name}\nPaua Ring\nImplicits: 0\n+10 to maximum Life\n\t\t</Item>`;
+  const xml = ['<?xml version="1.0" encoding="UTF-8"?>', '<PathOfBuilding>', '\t<Build level="90" className="Marauder" ascendClassName="Juggernaut" mainSocketGroup="1"/>', '\t<Items activeItemSet="1">',
+    item(1, 'Fail Active'), item(2, 'Fail Inactive'), item(3, 'Fail Orphan'), item(4, 'Unknown Inactive'), item(5, 'Pass Orphan'),
+    '\t\t<ItemSet id="1">', '\t\t\t<Slot itemId="1" name="Ring 1"/>', '\t\t</ItemSet>', '\t\t<ItemSet id="2">', '\t\t\t<Slot itemId="2" name="Ring 1"/>', '\t\t\t<Slot itemId="4" name="Ring 2"/>', '\t\t</ItemSet>', '\t</Items>', '</PathOfBuilding>'].join('\n');
+  const legalityOf = text => /Fail/.test(text) ? { status: 'fail', reasons: ['affix_group_conflict'], unavailable: [] } : /Unknown/.test(text) ? { status: 'unknown', reasons: ['not_in_base_pool'] } : { status: 'pass', reasons: [] };
+  const r = legalizeInactiveItemSets(xml, { decode: decodeBuild, legalityOf });
+  assert.deepEqual(Object.fromEntries(r.rows.map(x => [x.id, [x.status, x.reason]])), { 2: ['removed', 'legality_fail'], 3: ['removed', 'legality_fail'] });
+  assert.deepEqual(r.rows[0].reasons, ['affix_group_conflict']);
+  assert.match(r.xml, /Fail Active/); assert.match(r.xml, /Unknown Inactive/); assert.match(r.xml, /Pass Orphan/);
+  assert.doesNotMatch(r.xml, /Fail Inactive|Fail Orphan/);
+  assert.match(r.xml, /<Slot itemId="0" name="Ring 1"\/>/); assert.match(r.xml, /<Slot itemId="1" name="Ring 1"\/>/);
+  assert.equal(legalizeInactiveItemSets(r.xml, { decode: decodeBuild, legalityOf }).changed, false);
+});
+
 test('craft pricing of replacements follows the request; scoreboard budget task asks for it', () => {
   assert.equal(replacementCraftOptions({}), null);
   assert.equal(replacementCraftOptions({ craft_pricing: { routes: 'basic' } }).routes, 'basic');

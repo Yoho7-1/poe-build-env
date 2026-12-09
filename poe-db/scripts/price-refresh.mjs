@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { dbRoot, readJson, flags } from './workspace.mjs';
 import { cachedSource } from './source-cache.mjs';
 import { referenceDb, importPrices, reindexPriceVariants } from './reference-store.mjs';
-import { normalizeOverview, currencyExchangeUrl, craftCurrencyCategories } from './fetch-economy.mjs';
+import { normalizeOverview, currencyExchangeUrl, craftCurrencyCategories, treeTransformationCategories } from './fetch-economy.mjs';
 
 // Same list and endpoints as fetch-economy.mjs main() (not exported there).
 // Craft-route currencies (09.12.2026): essences, fossils, resonators and omens spent by craft-lab routes, Harvest
@@ -16,13 +16,14 @@ import { normalizeOverview, currencyExchangeUrl, craftCurrencyCategories } from 
 // stash item overview; a type the API does not serve is skipped with the reason in report.errors. Beast is omitted:
 // craft-lab routes spend no beasts. Harvest lifeforce is part of the Currency exchange overview (09.12.2026); a
 // separate Lifeforce type is not served (exchange: no lines, stash: HTTP 404).
-export { craftCurrencyCategories };
-export const economyCategories = ['Currency', 'UniqueWeapon', 'UniqueArmour', 'UniqueAccessory', 'UniqueFlask', 'UniqueJewel', 'UniqueTincture', 'SkillGem', 'ClusterJewel', 'BaseType', ...craftCurrencyCategories];
+// Tattoo and Runegraft (tree transformations) use the same exchange-first order (stash answers 404 for both).
+export { craftCurrencyCategories, treeTransformationCategories };
+export const economyCategories = ['Currency', 'UniqueWeapon', 'UniqueArmour', 'UniqueAccessory', 'UniqueFlask', 'UniqueJewel', 'UniqueTincture', 'SkillGem', 'ClusterJewel', 'BaseType', ...craftCurrencyCategories, ...treeTransformationCategories];
 export const leagueId = 'Covens';
 export const leaguesUrl = 'https://poe.ninja/poe1/api/economy/leagues';
 export const overviewUrl = (category, league = leagueId) => category === 'Currency' ? currencyExchangeUrl(league, category) :
   `https://poe.ninja/poe1/api/economy/stash/current/item/overview?league=${league}&type=${category}`;
-export const overviewUrls = (category, league = leagueId) => craftCurrencyCategories.includes(category)
+export const overviewUrls = (category, league = leagueId) => [...craftCurrencyCategories, ...treeTransformationCategories].includes(category)
   ? [currencyExchangeUrl(league, category), `https://poe.ninja/poe1/api/economy/stash/current/item/overview?league=${league}&type=${category}`] : [overviewUrl(category, league)];
 export const defaultStaleDays = 3;
 const round = (v, d = 1) => (v == null ? null : Math.round(v * 10 ** d) / 10 ** d);

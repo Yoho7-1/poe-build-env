@@ -16,12 +16,12 @@
 // categories it touched are flagged inconsistent.
 import { referenceDb } from './reference-store.mjs';
 import { priceFreshness, currencyConsistency, defaultStaleDays, economyCategories } from './price-refresh.mjs';
-import { craftCurrencyCategories } from './fetch-economy.mjs';
+import { craftCurrencyCategories, treeTransformationCategories } from './fetch-economy.mjs';
 
 export const LEAGUE = 'Covens of Umbra';
 export const DEFAULT_PLATFORM = 'pc';
 export const UNIQUE_CATEGORIES = ['UniqueWeapon', 'UniqueArmour', 'UniqueAccessory', 'UniqueFlask', 'UniqueJewel', 'UniqueTincture'];
-export const COMPONENT_KINDS = ['unique', 'gem', 'currency', 'cluster', 'rare'];
+export const COMPONENT_KINDS = ['unique', 'gem', 'currency', 'cluster', 'rare', 'tree_transformation'];
 
 // Which economy categories of the project's allowed poe.ninja endpoints cover which component kind.
 export const KIND_CATEGORIES = {
@@ -30,6 +30,7 @@ export const KIND_CATEGORIES = {
   currency: ['Currency', ...craftCurrencyCategories],
   cluster: ['ClusterJewel'],
   rare: ['BaseType'], // base only: no feed prices a finished rare item
+  tree_transformation: [...treeTransformationCategories], // Tattoo / Runegraft item lines (exchange overview)
 };
 
 // Rule for rares (no feed exists): affix difficulty band over the dated base price.

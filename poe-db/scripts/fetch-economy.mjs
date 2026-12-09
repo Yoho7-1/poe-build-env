@@ -10,6 +10,9 @@ import {referenceDb,importPrices,reindexPriceVariants} from './reference-store.m
 // listings vs exchange 250.8 at 3.86M chaos volume, which the item feeds' divineValue also imply).
 // Craft-route currency categories (see price-refresh.mjs); kept here, a leaf module, to avoid an import cycle.
 export const craftCurrencyCategories=Object.freeze(['Essence','Fossil','Resonator','Omen']);
+// Passive tree transformations (package M, 09.12.2026): poe.ninja serves both only as exchange overviews
+// (exchange: Tattoo 53 lines, Runegraft 31; stash item overview: HTTP 404).
+export const treeTransformationCategories=Object.freeze(['Tattoo','Runegraft']);
 export const currencyExchangeUrl=(league='Covens',type='Currency')=>`https://poe.ninja/poe1/api/economy/exchange/current/overview?league=${league}&type=${type}`;
 export function normalizeExchange(body,{category,source,leagueId}) {
   if(leagueId!=='Covens')throw new Error('Only explicitly selected standard Softcore Covens is accepted');

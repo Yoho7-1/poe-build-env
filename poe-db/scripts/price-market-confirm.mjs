@@ -27,7 +27,9 @@ export function deliveredExtras(text){
 // Why a row has no market component. Flasks, magic/normal and rare items are base+affix kinds: no feed line
 // prices a finished item of that kind, so they are never matched (the DB being available or not is separate).
 export function marketComponent(r){
- if(r.acquisition&&r.acquisition.route!=='vendor_level_1')return {component:null,reason:r.kind==='tree_transformation'?'tree_transformation: no feed prices a tree transformation':'rare: no feed prices a finished rare'};
+ // Tattoo / Runegraft: the delivered item is the named transformation consumed on the node (exchange line).
+ if(r.kind==='tree_transformation'){const name=String(r.description??'').trim();return /^(?:Tattoo|Runegraft) of /.test(name)?{component:{kind:'tree_transformation',name}}:{component:null,reason:'tree_transformation: not a Tattoo or Runegraft ('+(name||'no name')+')'};}
+ if(r.acquisition&&r.acquisition.route!=='vendor_level_1')return {component:null,reason:'rare: no feed prices a finished rare'};
  if(r.kind==='gem_quality')return {component:{kind:'currency',name:"Gemcutter's Prism"}};
  if(r.kind==='gem'){const m=/^(.+) (\d+)\/(\d+)$/.exec(r.description??'');return m?{component:{kind:'gem',name:m[1],support:true,gem_level:Number(m[2]),gem_quality:Number(m[3])}}:{component:null,reason:'gem description not parsed'};}
  const c=componentsFromItem(String(r.id??'').replace(/^(item|jewel):/,''),r.description??'')[0];

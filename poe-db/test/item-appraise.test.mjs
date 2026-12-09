@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { parseItemText, pseudoTotals, appraiseItem, appraiseCommand, appraiseHelp, resolvePobRanges, textTemplates } from '../scripts/item-appraise.mjs';
+import { parseItemText, pseudoTotals, appraiseItem, appraiseCommand, appraiseHelp, resolvePobRanges, textTemplates, magnitudeEffects, scaleFactor, modScalability } from '../scripts/item-appraise.mjs';
 import { buildItem } from '../scripts/item-builder.mjs';
 import { agent } from '../scripts/agent.mjs';
 
@@ -210,4 +210,75 @@ test('a line that is the sum of two natural-pool mods of different groups is a l
   assert.equal(merged.length, 2);
   assert.deepEqual(merged.map(m => m.side).sort(), ['prefix', 'suffix']);
   assert.ok(a.warnings.some(w => w.code === 'merged_lines_resolved') && !a.warnings.some(w => w.code === 'merged_lines_possible'));
+});
+
+// ---------- wave 1: value scaling, hybrid merged lines, veiled mods, enchants outside {enchant}
+test('magnitude lines parse like pinned Item.lua; the factor follows mod tags and type', () => {
+  const e = magnitudeEffects(['8% increased Explicit Defence Modifier magnitudes', '100% increased Explicit Modifier magnitudes', '20% increased effect of Suffixes',
+    'Explicit Modifier magnitudes are doubled', '12% increased Explicit Physical and Chaos Damage Modifier magnitudes', '+70 to maximum Life']);
+  assert.deepEqual(e.map(x => [x.modType, x.tags, x.quality, x.multiplier]), [['explicit', ['defences'], 8, null], ['explicit', [], 100, null], [null, ['suffix'], 20, null],
+    ['explicit', [], 100, 2], ['explicit', ['damage'], 12, null]]);
+  const es = { implicit_tags: ['defences', 'energy_shield'], generation_type: 'prefix', domain: 'item' }, life = { implicit_tags: ['resource', 'life'], generation_type: 'prefix', domain: 'item' };
+  assert.equal(scaleFactor(es, 'explicit', { effects: [e[0]] }), 1.08);
+  assert.equal(scaleFactor(life, 'explicit', { effects: [e[0]] }), 1);
+  assert.equal(scaleFactor(life, 'implicit', { effects: [e[1]] }), 1, 'explicit magnitudes leave implicits alone');
+  assert.equal(scaleFactor(life, 'explicit', { catalyst: 'Fertile', catalystQuality: 20, effects: [e[1]] }), 2.2, 'catalyst first, magnitudes added');
+});
+
+test('scalability comes from PoB ModScalability, written-back fixed values included', { skip: !engineReady }, () => {
+  const t = modScalability();
+  assert.deepEqual(t.get('# to dexterity'), [true]);
+  assert.deepEqual(t.get('#% increased damage per 15 dexterity'), [true]);
+});
+
+test('Simplex Amulet doubles explicit ranges and lowers the affix limits from its implicit', { skip: !cacheReady }, () => {
+  const text = l => `Rarity: RARE\nS\n${l}\nItem Level: 84\nImplicits: 4\n-2 Prefix Modifiers allowed\n-1 Suffix Modifier allowed\nImplicit Modifiers Cannot Be Changed\n100% increased Explicit Modifier magnitudes\n+110 to Dexterity\n+180 to maximum Life`;
+  const a = appraiseItem(text('Simplex Amulet'));
+  assert.deepEqual(a.unmatched_mods, []);
+  assert.deepEqual(a.mods.map(m => m.id).sort(), ['Dexterity9', 'IncreasedLife6']);
+  assert.deepEqual([a.summary.affixes.capacity.prefix, a.summary.affixes.capacity.suffix], [1, 2]);
+  assert.ok(a.warnings.some(w => w.code === 'scaled_values'));
+  const plain = appraiseItem('Rarity: RARE\nS\nOnyx Amulet\nItem Level: 84\nImplicits: 1\n+12 to all Attributes\n+110 to Dexterity');
+  assert.deepEqual(plain.unmatched_mods.map(u => u.text), ['+110 to Dexterity'], 'without the magnitude line the value stays out of range');
+});
+
+test('catalyst quality scales matching mods only when the item text names it', { skip: !cacheReady }, () => {
+  const ring = cat => `Rarity: RARE\nC\nAmethyst Ring\nItem Level: 84\n${cat}Implicits: 1\n+16% to Chaos Resistance\n+42% to Chaos Resistance\n+70 to maximum Life`;
+  assert.deepEqual(appraiseItem(ring('Catalyst: Prismatic\nCatalystQuality: 20\n')).unmatched_mods, []);
+  assert.deepEqual(appraiseItem(ring('')).unmatched_mods.map(u => u.text), ['+42% to Chaos Resistance']);
+  const game = parseItemText('Item Class: Rings\nRarity: Rare\nX\nAmethyst Ring\n--------\nQuality (Resistance Modifiers): +20% (augmented)\n--------\nItem Level: 84\n--------\n+16% to Chaos Resistance (implicit)\n--------\n+42% to Chaos Resistance');
+  assert.deepEqual([game.catalyst, game.catalyst_quality], ['Prismatic', 20]);
+});
+
+test('a merged line shared by a hybrid and a single mod is solved with the hybrid second line (Heist physical magnitude)', { skip: !cacheReady }, () => {
+  const a = appraiseItem('Rarity: RARE\nB\nSpine Bow\nItem Level: 89\nImplicits: 1\n{crafted}8% increased Explicit Physical Modifier magnitudes\n278% increased Physical Damage\nAdds 50 to 88 Physical Damage\n+207 to Accuracy Rating\n29% increased Critical Strike Chance');
+  assert.deepEqual(a.unmatched_mods, []);
+  const merged = a.mods.filter(m => m.merged_line).map(m => m.id).sort();
+  assert.deepEqual(merged, ['LocalIncreasedPhysicalDamagePercent8', 'LocalIncreasedPhysicalDamagePercentAndAccuracyRating8']);
+  assert.deepEqual(a.mods.find(m => m.id === 'LocalIncreasedPhysicalDamagePercentAndAccuracyRating8').lines, ['278% increased Physical Damage', '+207 to Accuracy Rating']);
+  assert.equal(a.legality.enchants[0].source, 'heist_enchant', 'the magnitude line keeps its own (unverified) source');
+  assert.ok(a.warnings.some(w => w.code === 'merged_lines_resolved'));
+});
+
+test('a veiled hybrid explains two lines that no natural mod fits; its source is veiled', { skip: !cacheReady }, () => {
+  const a = appraiseItem("Rarity: RARE\nV\nLegion Boots\nItem Level: 84\nImplicits: 0\n+70 to maximum Life\n27% increased Movement Speed\n10% increased Movement Speed if you haven't been Hit Recently\n+40% to Cold Resistance");
+  assert.deepEqual(a.unmatched_mods, []);
+  assert.ok(a.mods.some(m => m.id === 'JunMasterVeiledMovementVelocityAndMovementVelocityIfNotHitRecently'));
+});
+
+test('labyrinth enchants: bound to the item class; an unmarked one in the explicit block is read as enchant', { skip: !cacheReady }, () => {
+  const ms = "8% increased Movement Speed if you haven't been Hit Recently";
+  const boots = appraiseItem(`Rarity: RARE\nU\nLegion Boots\nItem Level: 84\nImplicits: 0\n+70 to maximum Life\n25% increased Movement Speed\n${ms}\n+40% to Cold Resistance`);
+  assert.deepEqual(boots.unmatched_mods, []);
+  assert.deepEqual(boots.legality.enchants.map(e => [e.source, e.availability, !!e.unmarked]), [['labyrinth_enchant', 'available', true]]);
+  assert.ok(boots.warnings.some(w => w.code === 'enchant_line_without_marker'));
+  const marked = appraiseItem(`Rarity: RARE\nG\nLegion Boots\nItem Level: 84\nImplicits: 1\n{enchant}${ms}\n+70 to maximum Life`);
+  assert.deepEqual(marked.legality.enchants.map(e => [e.source, e.availability]), [['labyrinth_enchant', 'available']]);
+  const gloves = appraiseItem(`Rarity: RARE\nG\nTitan Gauntlets\nItem Level: 84\nImplicits: 1\n{enchant}${ms}\n+70 to maximum Life`);
+  assert.deepEqual(gloves.legality.enchants.map(e => [e.availability, e.reason]), [['unavailable_in_league', 'labyrinth_enchant_wrong_item_class:EnchantmentMovementVelocityWhileHaventBeenHit2_']]);
+});
+
+test('a Talisman enchant is its own unverified source, not an unmatched line', { skip: !cacheReady }, () => {
+  const a = appraiseItem('Rarity: RARE\nX\nTaurus Talisman\nItem Level: 84\nImplicits: 1\n{enchant}{crafted}+1 to Maximum Endurance Charges\n+42 to Intelligence');
+  assert.deepEqual(a.legality.enchants.map(e => [e.source, e.availability, e.reason]), [['talisman_enchant', 'unknown', 'enchant_source_unverified_3_30:talisman_enchant:TalismanEnchantMaximumEnduranceCharges']]);
 });

@@ -2,9 +2,10 @@
 // come from, and what the pinned data proves about it. Three outcomes per line, never guessed:
 //   available               - a 3.30 source exists for this item (base implicit in range, spawnable Eldritch
 //                             implicit on a flagged item, spawnable corruption implicit on a Corrupted item,
-//                             essence/fossil mod on its item class, labyrinth enchant);
+//                             essence/fossil/veiled mod on its item class, labyrinth enchant of its class);
 //   unavailable_in_league   - the pinned 3.30 data proves no current source (legacy base implicit range, Synthesis
-//                             implicit, Eldritch implicit with zero 3.30 spawn weight, unique-only/legacy base);
+//                             implicit, Eldritch implicit with zero 3.30 spawn weight, unique-only/legacy base,
+//                             labyrinth enchant of another item class);
 //   unknown (precise reason) - the source exists only in data we cannot date (Heist enchant, Harvest alternate
 //                             quality, Scourge, Crucible) or the line contradicts the item text (a corruption
 //                             implicit without "Corrupted", a unique modifier on a rare).
@@ -20,7 +21,12 @@ export const SOURCE_EVIDENCE = {
   corruption: 'Vaal Orb / Altar of Corruption; at most two Vaal implicits (3.30 patch notes, craft-lab rules corrupt.implicit_330)',
   essence: 'Essence mod for this item class (RePoE 3.30.0.4 essences)',
   fossil: 'Fossil forced mod allowed on the base tags (RePoE 3.30.0.4 fossils)',
-  labyrinth_enchant: 'Labyrinth enchantment mod (RePoE 3.30.0.4 generation_type enchantment)',
+  labyrinth_enchant: 'Labyrinth enchantment mod with spawn weight > 0 on the base tags (RePoE 3.30.0.4 generation_type enchantment)',
+  labyrinth_enchant_wrong_item_class: 'Labyrinth enchantment whose RePoE 3.30.0.4 spawn weights are > 0 only for other item classes: it cannot exist on this item',
+  labyrinth_enchant_zero_weight: 'Labyrinth enchantment with spawn weight 0 for every tag in RePoE 3.30.0.4 (removed or replaced enchant): 3.30 source not dated, unknown',
+  veiled: 'Unveiled mod with spawn weight > 0 on the base tags (RePoE 3.30.0.4 domain unveiled; Veiled Chaos is in 3.30, 3.30.0b hotfix, craft-lab rule veiled.chaos_330b)',
+  talisman_enchant: 'Talisman enchant: availability in 3.30 not verified in the repository sources',
+  magnitude: 'Values scaled by catalyst quality or "modifier magnitudes" lines as pinned PoB 2.68.1 Item.lua does (tags, ModScalability); the scaling line keeps its own source verdict',
   synthesis: 'non-unique synthesised items unobtainable since 3.29 (Harvest synthesise removed; mechanics-patch-audit #30)',
   legacy_base_implicit_range: 'value outside the 3.30 base implicit range (RePoE 3.30.0.4 and PoB 2.68.1 agree) on an item without another source',
   eldritch_not_spawnable: 'Eldritch implicit with spawn weight 0 for every tag of the base in 3.30 (e.g. Exarch "reduced Mana Cost of Attacks" replaced in 3.29, mechanics-patch-audit #29)',
@@ -52,6 +58,7 @@ export function classifyImplicit(cat, { base, tags, flags = [], row, corruptedCo
   if (/^SynthesisImplicit/.test(id)) return out('synthesis', 'unavailable_in_league', 'synthesis_implicit');
   if (/EnchantmentHeist/.test(id)) return out('heist_enchant', 'unknown', 'implicit_source_unverified_3_30:heist_enchant');
   if (/^HarvestAlternate/.test(id)) return out('harvest_alternate_quality', 'unknown', 'implicit_source_unverified_3_30:harvest_alternate_quality');
+  if (/^TalismanEnchant/.test(id)) return out('talisman_enchant', 'unknown', 'implicit_source_unverified_3_30:talisman_enchant');
   if (/^scourge_/.test(gen)) return out('scourge', 'unknown', 'implicit_source_unverified_3_30:scourge');
   if (/^crucible/.test(gen)) return out('crucible', 'unknown', 'implicit_source_unverified_3_30:crucible');
   if (gen === 'enchantment') return out('labyrinth_enchant', 'unknown', 'enchant_in_implicit_block');
@@ -62,6 +69,8 @@ export function classifyImplicit(cat, { base, tags, flags = [], row, corruptedCo
 
 // Explicit mod matched outside the natural base pool: a proven 3.30 source for this item class, or null.
 export function explicitSource(cat, { base, tags, modId }) {
+  const mod = cat.mods.get(modId);
+  if (mod?.domain === 'unveiled' && firstWeight(mod.spawn_weights ?? [], tags, 0) > 0) return 'veiled';
   for (const e of cat.essences.values()) if (Object.values(e.mods ?? {}).includes(modId) && e.mods[base.item_class] === modId) return 'essence';
   for (const f of cat.fossils.values()) if ((f.forced_mods ?? []).includes(modId) && (f.allowed_tags ?? []).some(t => tags.has(t))) return 'fossil';
   return null;
@@ -102,8 +111,8 @@ export function itemLegality(acq, appraisal, cat) {
     else reasons.push(`unmatched_implicit:${row.class}`);
   }
   for (const row of legality.enchants) {
-    if (row.availability === 'available' || /^Allocates /.test(row.text)) { if (row.source) sources.push({ enchant: row.text, source: row.source }); continue; }
-    reasons.push(row.reason);
+    if (row.availability === 'available' || /^Allocates /.test(row.text)) { if (row.source) sources.push({ enchant: row.text, source: row.source, ...(row.unmarked ? { unmarked: true } : {}) }); continue; }
+    if (row.availability === 'unavailable_in_league') unavailable.push(row.reason); else reasons.push(row.reason);
   }
   return verdict();
   function verdict() {

@@ -4,7 +4,9 @@
 // current code; no PoB run, no network).
 import fs from 'node:fs';
 import path from 'node:path';
-import { inspectFeasibility } from './build-feasibility.mjs';
+import { inspectFeasibility, rareLegality } from './build-feasibility.mjs';
+import { isRareText, rareAcquisition } from './design-acquisition.mjs';
+import { decodeBuild } from './pob.mjs';
 import { flags, atomicJson } from './workspace.mjs';
 
 const DETAILED = new Set(['unmatched_explicit', 'unmatched_implicit', 'unmatched_enchant', 'implicit_source_unverified_3_30', 'enchant_source_unverified_3_30', 'base_not_released']);
@@ -43,6 +45,56 @@ export function summarizeItemLegality(reports) {
     causes: sorted(causes), reasons: sorted(reasons), tasks,
     note: 'Cause classes overlap (an item counts once per class); "sole" = the only class of that item. unavailable_in_league is a failure for the delivery gate.' };
 }
+// Every item set of a build XML. The active set (PoB's activeItemSet, else the first) is what replay, PoB and the
+// delivery gate judge; the other sets travel inside the same XML and a user can switch to them, so their rares
+// are checked too, but apart: they never change the active verdict. Items in no set are listed as unreferenced.
+// Returns { sets, active, inactive: [{set, title, slot, item_id, status, reasons}], unreferenced: [...] }.
+const asArray = v => (v == null ? [] : Array.isArray(v) ? v : [v]);
+export function itemSetInventory(xml, { legalityOf = (text, slot) => rareLegality(text, rareAcquisition(text, { slot })) } = {}) {
+  const { root } = decodeBuild(xml);
+  const items = new Map(asArray(root.Items?.Item).map(i => [String(i.id), typeof i === 'string' ? i : (i.text ?? '')]));
+  const sets = asArray(root.Items?.ItemSet);
+  const active = sets.find(s => String(s.id) === String(root.Items?.activeItemSet)) ?? sets[0] ?? null;
+  const slotsOf = set => asArray(set?.Slot ?? (set === active ? root.Items?.Slot : null)).filter(s => s.itemId && s.itemId !== '0' && items.has(String(s.itemId)));
+  const activeIds = new Set(slotsOf(active).map(s => String(s.itemId))), activeTexts = new Set([...activeIds].map(id => items.get(id)));
+  const judge = (text, slot) => { const l = legalityOf(text, slot); return { status: l?.status ?? 'unknown', reasons: l?.reasons ?? ['legality_unavailable'] }; };
+  const inactive = [], seen = new Set();
+  for (const set of sets) {
+    if (set === active) continue;
+    for (const s of slotsOf(set)) {
+      const id = String(s.itemId), text = items.get(id);
+      // A copy of an active-set item (same id or same text) is already judged with the active set.
+      if (activeIds.has(id) || activeTexts.has(text) || !isRareText(text) || seen.has(id)) continue;
+      seen.add(id);
+      inactive.push({ set: String(set.id), title: set.title ?? null, slot: s.name, item_id: id, ...judge(text, s.name) });
+    }
+  }
+  const referenced = new Set(sets.flatMap(set => slotsOf(set).map(s => String(s.itemId))));
+  for (const socket of asArray(root.Tree?.Spec).flatMap(spec => asArray(spec.Socket))) referenced.add(String(socket.itemId));
+  const unreferenced = [...items].filter(([id, text]) => !referenced.has(id) && isRareText(text)).map(([id, text]) => ({ item_id: id, ...judge(text, null) }));
+  return { sets: sets.length, active: active ? String(active.id) : null, inactive, unreferenced };
+}
+// Summary of the non-active rares of many tasks: [{ task, inventory }] -> counts and cause classes.
+export function summarizeInactiveSets(rows) {
+  const rare = count(), unreferenced = count(), causes = {};
+  let tasksWith = 0, inactiveSets = 0;
+  for (const { inventory } of rows) {
+    if (!inventory) continue;
+    inactiveSets += Math.max(0, inventory.sets - 1);
+    if (inventory.inactive.length) tasksWith++;
+    for (const item of inventory.inactive) {
+      rare[item.status] = (rare[item.status] ?? 0) + 1;
+      if (item.status === 'pass') continue;
+      for (const c of new Set((item.reasons ?? []).map(reasonClass))) { causes[c] ??= { items: 0, statuses: count() }; causes[c].items++; causes[c].statuses[item.status]++; }
+    }
+    for (const item of inventory.unreferenced) unreferenced[item.status] = (unreferenced[item.status] ?? 0) + 1;
+  }
+  return { inactive_item_sets: inactiveSets, tasks_with_inactive_rares: tasksWith, inactive_rare_items: Object.values(rare).reduce((a, b) => a + b, 0), inactive_rare: rare,
+    inactive_causes: Object.fromEntries(Object.entries(causes).sort((a, b) => b[1].items - a[1].items || (a[0] < b[0] ? -1 : 1))),
+    unreferenced_rare_items: Object.values(unreferenced).reduce((a, b) => a + b, 0), unreferenced_rare: unreferenced,
+    note: 'Rares of non-active item sets (not already in the active set) and rares in no set. PoB, replay and the delivery gate use the active set only, so these counts never change the active verdict; they show what a user switching sets would hold.' };
+}
+
 function count_by(list) { const out = {}; for (const x of list) out[x] = (out[x] ?? 0) + 1; return out; }
 
 // Delivered build XML of each task: <dir>/tasks/<task>/prototype.xml (scoreboard) or <dir>/<task>/imported.xml
@@ -55,15 +107,23 @@ export function deliveredXmlFiles(dir) {
   }).filter(Boolean).sort((a, b) => (a.task < b.task ? -1 : 1));
 }
 
-export function itemLegalityReport(dir, { inspect = inspectFeasibility } = {}) {
+export function itemLegalityReport(dir, { inspect = inspectFeasibility, inventory = itemSetInventory } = {}) {
   const files = deliveredXmlFiles(dir);
   if (!files.length) throw new Error(`No delivered XML under ${dir} (expected tasks/<task>/prototype.xml or <task>/imported.xml)`);
   const reports = files.map(({ task, file }) => {
-    try { return { task, feasibility: inspect(fs.readFileSync(file, 'utf8')) }; } catch (e) { return { task, feasibility: null, error: String(e.message).slice(0, 200) }; }
+    const xml = fs.readFileSync(file, 'utf8');
+    let row;
+    try { row = { task, feasibility: inspect(xml) }; } catch (e) { row = { task, feasibility: null, error: String(e.message).slice(0, 200) }; }
+    try { row.inventory = inventory(xml); } catch (e) { row.inventory = null; row.inventory_error = String(e.message).slice(0, 200); }
+    return row;
   });
   const summary = summarizeItemLegality(reports);
-  const errors = reports.filter(r => r.error).map(r => ({ task: r.task, error: r.error }));
-  return { ...summary, source: { directory: path.basename(dir), tasks: files.length }, ...(errors.length ? { errors } : {}) };
+  for (const t of summary.tasks) {
+    const inv = reports.find(r => r.task === t.task)?.inventory;
+    if (inv) t.item_sets = { sets: inv.sets, active: inv.active, inactive: inv.inactive, unreferenced: inv.unreferenced };
+  }
+  const errors = reports.filter(r => r.error || r.inventory_error).map(r => ({ task: r.task, ...(r.error ? { error: r.error } : {}), ...(r.inventory_error ? { inventory_error: r.inventory_error } : {}) }));
+  return { ...summary, item_sets: summarizeInactiveSets(reports), source: { directory: path.basename(dir), tasks: files.length }, ...(errors.length ? { errors } : {}) };
 }
 
 // CLI: item legality <dir> [--view full] [--out f.json]. Default view: counts and cause classes; full adds reasons
@@ -78,5 +138,5 @@ export function itemLegalityCommand(args) {
   return brief;
 }
 export const itemLegalityHelp = {
-  'item legality <scoreboard|delivery dir> [--view full] [--out f.json]': 'Re-inspects delivered build XML (tasks/*/prototype.xml or */imported.xml) with the current legality code and counts rare items by status (pass/unknown/unavailable_in_league/fail) and cause class; no PoB run, no network',
+  'item legality <scoreboard|delivery dir> [--view full] [--out f.json]': 'Re-inspects delivered build XML (tasks/*/prototype.xml or */imported.xml) with the current legality code and counts rare items by status (pass/unknown/unavailable_in_league/fail) and cause class for the active item set; item_sets counts rares of the other item sets and of no set apart (never part of the active verdict); no PoB run, no network',
 };

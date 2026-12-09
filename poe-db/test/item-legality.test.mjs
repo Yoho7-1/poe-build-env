@@ -5,8 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { classifyImplicit, explicitSource, itemLegality } from '../scripts/item-legality.mjs';
-import { summarizeItemLegality, reasonClass, deliveredXmlFiles } from '../scripts/item-legality-report.mjs';
-import { rareLegality, feasibilityFailures } from '../scripts/build-feasibility.mjs';
+import { summarizeItemLegality, reasonClass, deliveredXmlFiles, itemSetInventory, summarizeInactiveSets } from '../scripts/item-legality-report.mjs';
+import { rareLegality, feasibilityFailures, inspectFeasibility } from '../scripts/build-feasibility.mjs';
 import { rareAcquisition } from '../scripts/design-acquisition.mjs';
 
 const cacheReady = fs.existsSync(fileURLToPath(new URL('../cache/knowledge/mods.json', import.meta.url)));
@@ -87,4 +87,50 @@ test('delivered XML files: scoreboard tasks/<task>/prototype.xml and delivery <t
   const delivery = fs.mkdtempSync(path.join(os.tmpdir(), 'legality-'));
   fs.mkdirSync(path.join(delivery, 't')); fs.writeFileSync(path.join(delivery, 't', 'imported.xml'), '<x/>'); fs.writeFileSync(path.join(delivery, 'manifest.json'), '{}');
   assert.deepEqual(deliveredXmlFiles(delivery).map(r => [r.task, path.basename(r.file)]), [['t', 'imported.xml']]);
+});
+
+// ---------- wave 1
+test('veiled mods are a source only where they spawn; boots with a veiled hybrid pass, a wrong-class lab enchant is unavailable', { skip: !cacheReady }, async () => {
+  const c = await cat();
+  const boots = c => explicitSource(c, { base: { item_class: 'Boots' }, tags: new Set(['boots', 'str_armour', 'armour', 'default']), modId: 'JunMasterVeiledMovementVelocityAndMovementVelocityIfNotHitRecently' });
+  assert.equal(boots(c), 'veiled');
+  assert.equal(explicitSource(c, { base: { item_class: 'Ring' }, tags: new Set(['ring', 'default']), modId: 'JunMasterVeiledMovementVelocityAndMovementVelocityIfNotHitRecently' }), null);
+  const pass = rareLegality(...withAcq("Rarity: RARE\nV\nLegion Boots\nItem Level: 84\nImplicits: 0\n+70 to maximum Life\n27% increased Movement Speed\n10% increased Movement Speed if you haven't been Hit Recently\n+40% to Cold Resistance", 'Boots'));
+  assert.equal(pass.status, 'pass');
+  assert.ok(pass.sources.some(s => s.source === 'veiled'));
+  const wrong = rareLegality(...withAcq("Rarity: RARE\nG\nTitan Gauntlets\nItem Level: 84\nImplicits: 1\n{enchant}8% increased Movement Speed if you haven't been Hit Recently\n+70 to maximum Life", 'Gloves'));
+  assert.equal(wrong.status, 'unavailable_in_league');
+  assert.deepEqual(wrong.unavailable, ['labyrinth_enchant_wrong_item_class:EnchantmentMovementVelocityWhileHaventBeenHit2_']);
+});
+const withAcq = (text, slot) => [text, rareAcquisition(text, { slot })];
+
+const SET_XML = (active, sets) => `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding><Build level="90" className="Witch" ascendClassName="None" mainSocketGroup="1"/>
+<Items activeItemSet="${active}">
+<Item id="1">Rarity: RARE\nClean Ring\nAmethyst Ring\nItem Level: 84\nImplicits: 1\n+15% to Chaos Resistance\n+70 to maximum Life</Item>
+<Item id="2">Rarity: RARE\nOld Ring\nAmethyst Ring\nItem Level: 84\nImplicits: 1\n{range:1}+(17-23)% to Chaos Resistance\n+70 to maximum Life</Item>
+<Item id="3">Rarity: RARE\nLoose Ring\nAmethyst Ring\nItem Level: 84\nImplicits: 1\n{range:1}+(17-23)% to Chaos Resistance\n+71 to maximum Life</Item>
+${sets}
+</Items></PathOfBuilding>`;
+
+test('item set inventory: inactive sets and unreferenced items are judged apart from the active set', () => {
+  const stub = text => ({ status: /\(17-23\)/.test(text) ? 'unavailable_in_league' : 'pass', reasons: /\(17-23\)/.test(text) ? ['legacy_base_implicit_range:ChaosResistImplicitRing1'] : [] });
+  const xml = SET_XML(1, '<ItemSet id="1"><Slot name="Ring 1" itemId="1"/></ItemSet><ItemSet id="2" title="Old"><Slot name="Ring 1" itemId="2"/><Slot name="Ring 2" itemId="1"/></ItemSet>');
+  const inv = itemSetInventory(xml, { legalityOf: stub });
+  assert.equal(inv.sets, 2); assert.equal(inv.active, '1');
+  assert.deepEqual(inv.inactive.map(r => [r.set, r.slot, r.item_id, r.status]), [['2', 'Ring 1', '2', 'unavailable_in_league']], 'an active-set item in another set is not counted again');
+  assert.deepEqual(inv.unreferenced.map(r => [r.item_id, r.status]), [['3', 'unavailable_in_league']]);
+  const s = summarizeInactiveSets([{ task: 'a', inventory: inv }, { task: 'b', inventory: null }]);
+  assert.deepEqual([s.inactive_item_sets, s.tasks_with_inactive_rares, s.inactive_rare_items, s.inactive_rare.unavailable_in_league, s.unreferenced_rare_items], [1, 1, 1, 1, 1]);
+  assert.equal(s.inactive_causes.legacy_base_implicit_range.items, 1);
+  // Switching the active set swaps which items are judged as active.
+  const swapped = itemSetInventory(SET_XML(2, '<ItemSet id="1"><Slot name="Ring 1" itemId="1"/></ItemSet><ItemSet id="2"><Slot name="Ring 1" itemId="2"/></ItemSet>'), { legalityOf: stub });
+  assert.deepEqual(swapped.inactive.map(r => [r.set, r.item_id, r.status]), [['1', '1', 'pass']]);
+});
+
+test('the active verdict ignores inactive item sets', { skip: !cacheReady }, () => {
+  const xml = SET_XML(1, '<ItemSet id="1"><Slot name="Ring 1" itemId="1"/></ItemSet><ItemSet id="2"><Slot name="Ring 1" itemId="2"/></ItemSet>');
+  const f = inspectFeasibility(xml);
+  assert.deepEqual(f.items.filter(i => i.acquisition).map(i => [i.slot, i.legality_status]), [['Ring 1', 'pass']]);
+  assert.equal(itemSetInventory(xml).inactive[0].status, 'unavailable_in_league');
 });

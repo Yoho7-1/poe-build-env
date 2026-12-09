@@ -13,6 +13,7 @@ import * as B from './design-blueprint.mjs';
 import {calculatedState,verifyStateExport} from './design-state.mjs';
 import {atomicJson,readJson,projectRoot} from './workspace.mjs';
 import {attachCraftEstimates} from './craft-estimate.mjs';
+import {craftPricingOptions,craftPricingRequested,priceCraftRequests,craftBudget,withCraftPrices} from './rare-craft-price.mjs';
 import {componentsFromItem,quoteAny,withPriceContext} from './design-variants.mjs';
 const sha=x=>createHash('sha256').update(x).digest('hex');
 // Exact delivered variants that still need a dated local quote. Rare rows carry
@@ -106,9 +107,20 @@ export function loadPlans(source,input){
  }
  return data.plans;
 }
+// Craft-backed rare estimates (SYSTEM-ROADMAP item 2), opt-in by request: craft_price on rare rows and an
+// estimated kit verdict. Separate from the ledger, market references and certification; cached per variant.
+export function craftPricedRequests(doc,{request,market={}}={}){
+ if(!craftPricingRequested(request))return doc;
+ const options=craftPricingOptions(request);
+ return withCraftPrices(prices=>priceCraftRequests(doc,{options,prices}),{platform:market.platform??undefined,league:market.league??undefined});
+}
+export function craftBudgetReport(doc,ledger,{request,budgetChaos=null}={}){
+ if(!doc?.craft_pricing)return {status:'omitted',reason:'craft_pricing_not_requested'};
+ return craftBudget({ledger,requests:doc.requests,budgetChaos:budgetChaos??ledger?.budget_chaos??null,mode:doc.craft_pricing.mode,k:doc.craft_pricing.k});
+}
 export function finalizeKits({xml,alternatives=null,plans=null,quotes,out,league,platform,budgetChaos,request=null,completedRows=[]}){
  if(!out||!quotes||(budgetChaos!=null&&(!Number.isFinite(budgetChaos)||budgetChaos<0)))throw Error('finalize requires out, quotes and valid budget');
- if(request){request=B.validateRequest(structuredClone(request));B.assertSupportedCriteria(request);
+ if(request){request=B.validateRequest(structuredClone(request));B.assertSupportedCriteria(request);craftPricingOptions(request);
   if(request.budget?.amount!=null){if(request.budget.currency!=='chaos')throw Error('Request budget requires explicit chaos currency');if(budgetChaos!=null&&budgetChaos!==request.budget.amount)throw Error('Conflicting request and finalize budgets');budgetChaos=request.budget.amount;}
  }
  const data=importLocalQuotes(quotes),market=marketContext({request,league,platform,data}),list=alternatives?readJson(alternatives):[];
@@ -120,7 +132,7 @@ export function finalizeKits({xml,alternatives=null,plans=null,quotes,out,league
  const candidateInputs=[input,...list.map(file=>fs.readFileSync(file,'utf8')),...bundles.map(()=>input)];
  const rows=completedRows.filter(r=>r.binding===binding&&candidateInputs[r.index]!=null&&r.source_sha256===sha(candidateInputs[r.index])&&r.xml&&fs.existsSync(path.resolve(projectRoot,r.xml))&&sha(fs.readFileSync(path.resolve(projectRoot,r.xml),'utf8'))===r.xml_sha256);
  const report={schema:'poe-local-final/2',status:'unconfirmed',selected:null,certified:false,alternatives:rows,pareto:[],request,selection_policy:request?.preferences?.priority??'cost',omitted:['probabilistic craftsim routes and route costs','independent acquisition verification','nested cluster reproduction'],limitations:['Conditional PoB calculation, not game test','Delivered item quotes must include all acquisition operations']};
- const persist=()=>{Object.assign(report,rankPackages(rows,report.selection_policy));report.tradeoffs=tradeoffReport(rows,report.pareto);const chosen=rows.find(r=>r.index===report.selected);report.certified=chosen?.gate?.certified===true;report.status=chosen?'selected_conditional':'unconfirmed';atomicJson(path.join(dir,'report.json'),report);{const qr=marketReferences(estimatedQuoteRequests(quoteRequests(rows),request?.craft_estimates),market);atomicJson(path.join(dir,'quote-requests.json'),qr);atomicJson(path.join(dir,'quote-draft.json'),quoteDraft(qr,market));}if(chosen)fs.copyFileSync(path.resolve(projectRoot,chosen.xml),path.join(dir,'selected.xml'));else fs.rmSync(path.join(dir,'selected.xml'),{force:true});};
+ const persist=()=>{Object.assign(report,rankPackages(rows,report.selection_policy));report.tradeoffs=tradeoffReport(rows,report.pareto);const chosen=rows.find(r=>r.index===report.selected);report.certified=chosen?.gate?.certified===true;report.status=chosen?'selected_conditional':'unconfirmed';atomicJson(path.join(dir,'report.json'),report);{const qr=craftPricedRequests(marketReferences(estimatedQuoteRequests(quoteRequests(rows),request?.craft_estimates),market),{request,market});if(qr.craft_pricing){const target=chosen??rows.find(r=>r.index===0);report.craft_budget=target?{candidate:target.index,...craftBudgetReport(qr,target.ledger,{request,budgetChaos})}:{status:'unknown',reason:'no_candidate'};atomicJson(path.join(dir,'report.json'),report);}atomicJson(path.join(dir,'quote-requests.json'),qr);atomicJson(path.join(dir,'quote-draft.json'),quoteDraft(qr,market));}if(chosen)fs.copyFileSync(path.resolve(projectRoot,chosen.xml),path.join(dir,'selected.xml'));else fs.rmSync(path.join(dir,'selected.xml'),{force:true});};
  persist();
  for(const [index,candidate] of [{file:xml},...list.map(file=>({file})),...bundles.map(plan=>({plan}))].entries()){
   if(rows.some(r=>r.index===index))continue;

@@ -1,3 +1,4 @@
+import {craftPricingOptions} from './rare-craft-price.mjs';
 // WP5 Build Request Mode, pure part: request schema (from a build profile or JSON), Architecture Blueprint schema
 // and validation, data-driven skill/theme/axis rules, hard filters, button count, diversity and Pareto front.
 // Nothing here reads files or runs the engine (design-generate.mjs does). Rules are generic tables over RePoE skill
@@ -178,9 +179,21 @@ export function validateRequest(r) {
     if (r[key] != null && typeof r[key] !== 'string') throw new Error('request.' + key + ' must be a string or null');
     r[key] ??= null;
   }
+  // Craft pricing (rare-craft-price): same contract finalize/workflow apply, rejected early here.
+  craftPricingOptions(r); r.acquisition_mode ??= null; r.craft_pricing ??= null;
+  validateRareReplacement(r.rare_replacement); r.rare_replacement ??= null;
   r.assumptions = strList(r.assumptions);
   r.themes = r.themes ?? []; r.avoid_themes = r.avoid_themes ?? []; r.constraints = r.constraints ?? {};
   return r;
+}
+// request.rare_replacement (roadmap 3, rare-replacement.mjs): { max_calcs, budget, apply_budget, craft_price }.
+// Unavailable rares are always replaced through the PoB gate; these fields only bound or extend the budget proposals.
+export function validateRareReplacement(v) {
+  if (v == null) return;
+  if (!isObj(v)) throw new Error('request.rare_replacement must be an object or null');
+  for (const k of Object.keys(v)) if (!['max_calcs', 'budget', 'apply_budget', 'craft_price'].includes(k)) throw new Error('Unknown request.rare_replacement field ' + k);
+  if (v.max_calcs != null && (!Number.isInteger(v.max_calcs) || v.max_calcs < 0 || v.max_calcs > 64)) throw new Error('request.rare_replacement.max_calcs must be an integer 0..64');
+  for (const k of ['budget', 'apply_budget', 'craft_price']) if (v[k] != null && typeof v[k] !== 'boolean') throw new Error(`request.rare_replacement.${k} must be a boolean`);
 }
 
 // ---------- skill analysis ----------

@@ -57,7 +57,8 @@ function toChaos(counts,prices){
 // prices: optional {quote(component)->prices-model quote, inconsistent_categories:Set} built from
 // a local priceContext; see priceAdapter().
 // target: optional craftsim target override (route bench finish); then bench crafts are simulated, not added at recipe cost.
-export function craftEstimate(acquisition,{episodes=40,seed=1,policy=null,max_steps=50,prices=null,target=null}={}){
+// keep_episodes: also return simulation.episode_spend [{outcome,spent}] (input of the p90 craft price, rare-craft-price.mjs).
+export function craftEstimate(acquisition,{episodes=40,seed=1,policy=null,max_steps=50,prices=null,target=null,keep_episodes=false}={}){
  let pol=resolvePolicy(policy);
  const head={schema:SCHEMA,slot:acquisition?.slot??null,base:acquisition?.base??null,model:{...model},contract:null,policy:pol.id,policy_rules:pol.rules,seed,episodes,max_steps,game_validated:false};
  const bad=reason=>({...head,status:'not_estimable',reason,success_rate:null,cost:{class:'unknown',reason}});
@@ -110,7 +111,7 @@ export function craftEstimate(acquisition,{episodes=40,seed=1,policy=null,max_st
  const simulation={outcomes,success_rate:outcomes.success/episodes,wilson_95:wilson(outcomes.success,episodes),
   steps:spread(episodesOut.map(e=>({steps:e.steps})),['steps']).steps,
   spent_all_attempts:spread(episodesOut.map(e=>e.spent),names),total_spent:total,
-  rejections:[...rejected].map(([reason,count])=>({reason,count})),acquisition_cost_included:start.start_cost!=null};
+  rejections:[...rejected].map(([reason,count])=>({reason,count})),acquisition_cost_included:start.start_cost!=null,...(keep_episodes?{episode_spend:episodesOut.map(e=>({outcome:e.outcome,spent:e.spent}))}:{})};
  let cost;
  if(!wins.length)cost={class:'unknown',reason:'no_success_in_episodes',units:'craftsim_currency_counts',per_success:null,chaos:null,
   note:'Zero successes is not a cost; spending of failed attempts is in simulation.spent_all_attempts'};
@@ -132,9 +133,11 @@ export function craftEstimate(acquisition,{episodes=40,seed=1,policy=null,max_st
 // Local price adapter (read-only snapshot; no network). Returns null when no snapshot is available.
 export async function priceAdapter({platform}={}){
  try{
-  const {openPriceDb,priceContext,quoteNamed}=await import('./prices-model.mjs');
+  const {openPriceDb,priceContext,quoteNamed,quoteRare}=await import('./prices-model.mjs');
   const ctx=priceContext({db:openPriceDb(),...(platform?{platform}:{})});
-  return {quote:c=>quoteNamed(c,ctx),inconsistent_categories:ctx.inconsistent_categories,platform:ctx.platform,league:ctx.league,close:()=>{try{ctx.db.close?.();}catch{}}};
+  // base: BaseType snapshot line of a base at an item level (quoteRare carries base_price_chaos; its affix band is not used).
+  // key: snapshot ids, so cached craft prices are not reused across snapshots.
+  return {quote:c=>quoteNamed(c,ctx),base:c=>quoteRare({kind:'rare',...c},ctx),key:['Currency','BaseType'].map(k=>ctx.snapshots.get(k)?.id??'none').join('+'),now:ctx.now,inconsistent_categories:ctx.inconsistent_categories,platform:ctx.platform,league:ctx.league,close:()=>{try{ctx.db.close?.();}catch{}}};
  }catch{return null;}
 }
 
@@ -158,7 +161,7 @@ export function attachCraftEstimates(doc,{episodes=40,seed=1,policy=null,max_ste
 // success and spend still come from the simulation.
 export function essencePolicies(acquisition,{limit=2}={}){
  const cat=catalog(),base=acquisition?.operations?.find(o=>o.op==='base'),ilvl=acquisition?.craftsim_scenario?.item?.item_level??100;
- if(!base)return [];
+ if(!base||limit<=0)return [];
  const want=new Set((acquisition.craftsim_scenario?.target?.all??[]).flatMap(t=>t.min_tier??[]).map(t=>t.type));
  const out=[];
  for(const type of want){
@@ -186,13 +189,13 @@ export function fossilPolicies(acquisition,{limit=1}={}){
 
 // Same scenario, same seed and episode count for every candidate route. A best route is named only
 // when every candidate has a Chaos value from local exact quotes; otherwise units are not comparable.
-export function compareCraftPolicies(acquisition,{episodes=40,seed=1,max_steps=50,prices=null,essences=2,fossils=1,routes={harvest_tags:1,augments:1,fossil_pairs:1},assume=null}={}){
+export function compareCraftPolicies(acquisition,{episodes=40,seed=1,max_steps=50,prices=null,essences=2,fossils=1,routes={harvest_tags:1,augments:1,fossil_pairs:1},assume=null,keep_episodes=false}={}){
  // Craft-lab v2 routes: Harvest reforge/augment/(swap with assume), fossil pairs, bench finish with multimod.
  let extra={routes:[],omitted:[]};
  if(routes&&acquisition?.craftsim_scenario?.target?.all?.length){try{extra=craftRoutes(catalog(),acquisition.craftsim_scenario,{...routes,assume,bench:(acquisition.operations??[]).filter(o=>o.op==='bench_craft').map(o=>o.mod)});}catch(e){extra={routes:[],omitted:[{family:'routes',status:'omitted',reason:'error: '+e.message}]};}}
  const candidates=[{id:'alch_chaos',rules:null},...essencePolicies(acquisition,{limit:essences}),...fossilPolicies(acquisition,{limit:fossils}),
   ...extra.routes.map(r=>({id:r.id,family:r.family,rules:r.policy,target:r.target??null,route_confidence:r.confidence,assumptions:r.assumptions}))];
- const rows=candidates.map(c=>{let est;try{est=craftEstimate(acquisition,{episodes,seed,max_steps,prices,policy:c.rules??'alch_chaos',target:c.target??null});}catch(e){est={status:'not_estimable',reason:'error: '+e.message,cost:{class:'unknown'}};}
+ const rows=candidates.map(c=>{let est;try{est=craftEstimate(acquisition,{episodes,seed,max_steps,prices,policy:c.rules??'alch_chaos',target:c.target??null,keep_episodes});}catch(e){est={status:'not_estimable',reason:'error: '+e.message,cost:{class:'unknown'}};}
   return {policy:c.id,family:c.family??null,route_confidence:c.route_confidence??null,assumptions:c.assumptions??[],guarantees:c.guarantees??null,status:est.status,success_rate:est.success_rate??null,chaos:est.cost?.chaos?.chaos??null,per_success:est.cost?.per_success_with_bench??null,low_sample:est.cost?.low_sample??null,estimate:est};});
  const priced=rows.filter(r=>r.status==='estimated'&&Number.isFinite(r.chaos));
  const comparable=priced.length===rows.length&&priced.length>0;

@@ -6,7 +6,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {deliveryGate} from './build-feasibility.mjs';
 import {atomicJson,projectRoot,readJson} from './workspace.mjs';
-import {quoteRequests,quoteDraft,marketReferences} from './price-finalize.mjs';
+import {quoteRequests,quoteDraft,marketReferences,craftPricedRequests,craftBudgetReport} from './price-finalize.mjs';
+import {craftPricingOptions} from './rare-craft-price.mjs';
 
 // A prototype is a separate handoff, never an affordable selection. Exact saved
 // state and caller hard filters are mandatory; only named monetary rejections
@@ -42,6 +43,7 @@ function workflowUnlocked({request,out,generationCalcs=40,refinementCalcs=12,run
  if(!Number.isInteger(generationLimit)||generationLimit<1||generationLimit>3||!Number.isInteger(generationScreen)||generationScreen<generationLimit||generationScreen>24||!['none','both','only'].includes(generationSeed))throw Error('Invalid bounded generation selection');
  for(const n of [generationCalcs,refinementCalcs])if(!Number.isInteger(n)||n<4)throw Error('Workflow stage limits must be integers >= 4');
  if(request.robustness&&(!Number.isInteger(request.robustness.budget_calcs)||request.robustness.budget_calcs<3))throw Error('Workflow robustness budget_calcs must be an integer >= 3');
+ craftPricingOptions(request);
  const dir=path.resolve(out);if(fs.existsSync(path.join(dir,'report.json')))throw Error('Workflow output already exists; use a new directory');
  fs.mkdirSync(dir,{recursive:true});
  const report={analysis:'design_workflow',status:'running',generation_selection:{limit:generationLimit,screen:generationScreen,seed:generationSeed},request,stages:[],selected:null,prototype:null,certified:false};
@@ -89,7 +91,11 @@ function workflowUnlocked({request,out,generationCalcs=40,refinementCalcs=12,run
   if(request.robustness){try{const r=robustnessReport({xml:path.join(dir,'prototype.xml'),request,out:path.join(dir,'robustness'),budgetCalcs:request.robustness.budget_calcs,...(request.robustness.mandatory_scenarios?{mandatoryScenarios:request.robustness.mandatory_scenarios}:{})});report.robustness={status:r.status,overall:r.summary.overall,request_assessment:r.request_assessment,summary:r.summary,budget:r.budget,xml_sha256:r.xml_sha256,baseline:r.baseline,request:r.request};}catch(e){report.robustness={status:'failed',reason:e.message};}}
   report.coverage={replay:candidate.export_verification??{status:'unknown'},mechanics:state.checks?.mechanics??{status:'unknown'},scenarios:report.robustness,acquisition:state.checks?.acquisition??{status:'unknown'},request_fit:{status:candidate.prototype_gate.eligible?'pass':'unknown',gate:candidate.prototype_gate}};
   // Informational poe.ninja references from the local snapshot (no network); never a quote or a budget pass.
-  const qr=marketReferences(quoteRequests([{...candidate,index:0,ledger:report.budget}]),{league:request.league??null,platform:request.platform??null});atomicJson(path.join(dir,'quote-requests.json'),qr);atomicJson(path.join(dir,'quote-draft.json'),quoteDraft(qr,{league:request.league??null,platform:request.platform??null}));
+  const market={league:request.league??null,platform:request.platform??null};
+  // Craft-backed rare estimates (opt-in by request): per-rare craft_price rows and an estimated kit verdict, never a quote.
+  const qr=craftPricedRequests(marketReferences(quoteRequests([{...candidate,index:0,ledger:report.budget}]),market),{request,market});
+  report.craft_budget=craftBudgetReport(qr,report.budget,{request,budgetChaos:request.budget?.currency==='chaos'?request.budget.amount??null:null});
+  report.craft_estimates=qr.craft_pricing?craftEstimateCounts(qr):{status:'omitted',reason:'craft_pricing_not_requested'};atomicJson(path.join(dir,'quote-requests.json'),qr);atomicJson(path.join(dir,'quote-draft.json'),quoteDraft(qr,{league:request.league??null,platform:request.platform??null}));
   report.status=report.stages.some(s=>s.status==='failed'||s.status==='partial')?'partial':'unconfirmed';
   if(result?.status==='done'&&result?.certified===true&&result?.selected===candidate.id&&report.robustness?.status==='done'&&report.robustness?.overall==='pass'&&robustnessMatches(report.robustness,fs.readFileSync(path.join(dir,'prototype.xml')),state)){report.selected='selected.xml';fs.copyFileSync(path.join(dir,'prototype.xml'),path.join(dir,'selected.xml'));report.certified=true;report.status='certified';}
   const build=readBuild(path.join(dir,'prototype.xml'));const main=build.groups.find(g=>g.index===build.main_socket_group);
@@ -101,11 +107,26 @@ function workflowUnlocked({request,out,generationCalcs=40,refinementCalcs=12,run
  save();return report;
 }
 import {robustnessReport} from './design-robustness.mjs';
+// Counts for the scoreboard: rare rows with a craft estimate vs unknown with a reason.
+export function craftEstimateCounts(doc){
+ const rows=(doc?.requests??[]).filter(r=>r.craft_price);
+ const by=(f)=>rows.reduce((m,r)=>{const k=f(r);m[k]=(m[k]??0)+1;return m;},{});
+ return {rares:rows.length,estimated:rows.filter(r=>r.craft_price.status==='estimated').length,complete:rows.filter(r=>r.craft_price.total?.complete).length,unknown:rows.filter(r=>r.craft_price.status!=='estimated').length,by_status:by(r=>r.craft_price.status),by_reason:by(r=>r.craft_price.reason??'none'),
+  rows:rows.map(r=>({id:r.id,status:r.craft_price.status,reason:r.craft_price.reason??null,best_route:r.craft_price.best_route??null,high:r.craft_price.total?.high??null,complete:r.craft_price.total?.complete??null}))};
+}
 
 // Causal guide (E5): every number is printed with the report/state field it came from; missing -> unknown.
 const guideValue=v=>v==null||(typeof v==='number'&&!Number.isFinite(v))?'unknown':typeof v==='object'?JSON.stringify(v):String(v);
 const guideRef=(v,field)=>guideValue(v)+' (`'+field+'`)';
 const guideReason=v=>v?.reason??(Array.isArray(v?.reasons)?v.reasons.join(', '):null);
+// Missing mandatory scenarios with the robustness reason (missing_mandatory_detail): omitted with cost/left, error,
+// or never planned; a bare id only when the report carries no detail.
+export function missingMandatoryText(ids,detail=[]){
+ const by=new Map((detail??[]).map(d=>[d.id,d]));
+ return ids.map(id=>{const d=by.get(id);if(!d)return id+' (reason unknown)';
+  const why=d.reason==='calculation_limit'?`calculation_limit: cost ${guideValue(d.cost)}, left ${guideValue(d.left)}`:d.reason==='error'?'error: '+String(d.error??'').slice(0,120):d.reason==='not_planned'?'not_planned (options never planned it)':String(d.reason);
+  return id+' ('+why+')';}).join('; ');
+}
 export function prototypeGuide(report,state){
  const m=report?.metrics??{},b=report?.build??{},gate=report?.prototype_gate??null,v=state?.validation,M=(f)=>guideRef(f.split('.').reduce((o,k)=>o?.[k],m),'metrics.'+f);
  const out=[],next=[],push=(...l)=>out.push(...l);
@@ -164,7 +185,8 @@ export function prototypeGuide(report,state){
  if(!rb||rb.status==='omitted')push('- omitted'+(rb?.reason?' — '+rb.reason:'')+'. Устойчивость к сценариям не проверена.');
  else{push('- Status: '+guideRef(rb.status,'robustness.status')+'; overall: '+guideRef(rs?.overall??rb.overall,'robustness.summary.overall')+(rb.reason?' — '+rb.reason:'')+'.');
   const cr=Object.entries(rs?.criteria??{});push('- Criteria: '+(cr.length?cr.map(([k,c])=>k+' '+guideValue(c?.status??c)).join(', '):'нет критериев в запросе')+'.');
-  if(rs?.missing_mandatory?.length)push('- Missing mandatory: '+rs.missing_mandatory.join(', ')+'.');
+  const missing=rb.request_assessment?.missing_mandatory??rs?.missing_mandatory??[];
+  if(missing.length)push('- Missing mandatory: '+missingMandatoryText(missing,rb.request_assessment?.missing_mandatory_detail)+'.');
   push('- Map mods to avoid: '+((rs?.map_mods_to_avoid??[]).join(', ')||'нет')+'; caution: '+((rs?.map_mods_caution??[]).join(', ')||'нет')+'.');
   if((rs?.overall??rb.overall)!=='pass')next.push('Robustness overall '+guideValue(rs?.overall??rb.overall)+': задать mandatory scenarios с критериями и пересчитать.');}
  push('');
@@ -174,6 +196,8 @@ export function prototypeGuide(report,state){
  if(!bu)push('- Бюджет и стоимость: unknown (`budget`).');
  else push('- Status: '+guideRef(bu.status,'budget.status')+'; бюджет запроса, chaos: '+guideRef(bu.budget_chaos,'budget.budget_chaos')+'.','- Exact chaos: '+rng(bu.exact_chaos,'budget.exact_chaos')+'; estimated chaos: '+rng(bu.estimated_chaos,'budget.estimated_chaos')+'.','- Компонентов без цены: '+guideRef(unk,'budget.unknown.length')+'.');
  push('- Неизвестная цена не равна нулю: сумма выше — нижняя граница известной части. Route estimates не являются exact delivered quotes.');
+ const cb=report?.craft_budget;
+ if(cb&&cb.status!=='omitted')push('- Оценка через крафт (craft-lab-v2, не quote, не confirmed): '+guideRef(cb.status,'craft_budget.status')+(cb.reason?' — '+cb.reason:'')+'; craft '+rng(cb.by_mode?.craft,'craft_budget.by_mode.craft')+', buy '+rng(cb.by_mode?.buy,'craft_budget.by_mode.buy')+'; k '+guideValue(cb.k?.provenance)+'.');
  if(JSON.stringify(bu??{}).includes('inconsistent_currency_conversion'))push('- inconsistent_currency_conversion: Chaos и Divine не сводятся в один бюджет.');
  if(gate?.within_budget===false)push('- Соответствие бюджету запроса не подтверждено (`prototype_gate.within_budget` = false): цена части комплекта unknown или выше бюджета.');
  push('');

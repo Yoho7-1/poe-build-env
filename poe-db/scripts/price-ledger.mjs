@@ -49,6 +49,8 @@ export function importLocalQuotes(file){
  if(!['poe-local-prices/1','poe-local-prices/2'].includes(data.schema)||!Array.isArray(data.quotes)||(data.quotes.length>0&&(!data.league||!data.platform)))throw Error('Expected poe-local-prices/1 or /2 with league, platform and quotes');
  const seen=new Set();
  for(const q of data.quotes){
+  // Craft estimates (rare-craft-price) are model output, never a recorded price observation.
+  if(q?.cost_class==='craft_estimated')throw Error('craft_estimated is a model estimate, not a dated quote: '+q.id);
   if(!q.id||!/^[a-f0-9]{64}$/.test(q.variant??'')||!q.source||!Number.isFinite(Date.parse(q.date))||!['exact','estimated'].includes(q.cost_class)||!['chaos','divine'].includes(q.currency)||!Number.isFinite(q.low)||!Number.isFinite(q.high)||q.low<0||q.high<q.low)throw Error('Invalid dated variant quote: '+q.id);
   const key=q.id+':'+q.variant+':'+(q.quantity??1);if(seen.has(key))throw Error('Duplicate quote: '+q.id);seen.add(key);
   if(q.cost_class==='exact'&&q.low!==q.high)throw Error('Exact quote requires equal bounds');

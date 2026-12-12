@@ -2,6 +2,17 @@
 
 Новые записи сверху. Записи до 27.11.2026 — [archive/SYSTEM-PROGRESS-journal-20261127.md](archive/SYSTEM-PROGRESS-journal-20261127.md) и [archive/SYSTEM-PROGRESS-journal-20261125.md](archive/SYSTEM-PROGRESS-journal-20261125.md).
 
+## 12.12.2026 — редакция 4: подбор лучших билдов (одна сессия)
+
+- План переписан ([SYSTEM-ROADMAP.md](SYSTEM-ROADMAP.md), редакция 3 — в архиве): продукт «запрос → лучшие билды» вместо дальнейших волн генератора. Причина: 730 реальных билдов корпуса, пересчитанных PoB для 3.30, не ранжировались под запрос; генератор давал 7/10 valid за 17 мин.
+- `design recommend` (`design-recommend.mjs`): фильтры запроса (восхождение, навык, в т.ч. из свободного текста, темы, кнопки, минимумы, бюджет), оценка по перцентилям корпуса с приоритетом, один билд на навык + восхождение, `--verify K` на стандартных встречах T16, `alternatives` при < 3 совпадений. Индекс цен и легальности корпуса — `research/lab/corpus/price-index.json` (~1 мин сборка, < 1 с далее).
+- Цена в подборе — нижняя граница: подтверждённые строки + `unique_variant_match` (вариант уникального по тексту предмета, напр. Mageblood «4 Flasks») / `unique_floor`. Найдено: строгий ledger оставлял Mageblood, Ashes of the Stars и др. без цены (`snapshot_variant_ambiguous`, `delivered_operations_not_in_snapshot`).
+- `design deliver` (`design-deliver.mjs`): build.xml, код PoB (round trip), встречи, пробелы, ledger, легальность, `guide-RU.md`.
+- Слой агента: `poe-build-design/SKILL.md`, `BUILDING.md`, `AGENTS.md`, bootstrap `next`, README. Тесты `design-recommend.test.mjs` (12).
+- Цены poe.ninja обновлены; `corpus discover poebuilds` 3.30: 249 ссылок (126 новых) → `corpus add-list`.
+- Сквозная проверка: [отчёт](progress/product-e2e-20261212.md) — 7/10 задач с билдом за секунды, сильнее генератора 3b на 5 из 6 сопоставимых.
+- Черновик `craft-analytic.mjs` (волна 5, A) не подключён: перенесён в private `research/lab/wave5-20261209/A/draft/`.
+
 ## 09.12.2026 — волна 4: M, N, O
 
 - M [отчёт](progress/prices-wave4-20261209.md), `6d41412`: ledger берёт рынок локальной базы при league/platform = null (причина 0 подтверждений на 3b); флаконы — `craft_upper_bound_confirmed` (база NPC, alteration, Bauble, bench enchant); Tattoo/Runegraft из exchange overview (53/31); граница выше цены Mirror — unknown с пометкой. Офлайн на 3b: unknown 201 → 89, market 95, craft 17.

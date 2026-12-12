@@ -5,6 +5,7 @@ Local, offline toolkit that lets an AI coding agent (Codex, Claude Code, etc.) d
 - SQLite knowledge base: 98 870 records in 40 sections (gems by level, mods, bases, tree, ascendancies, bloodlines, essences, fossils...), uniques catalog filtered by 3.30 availability, 56 mechanic cards with sources;
 - headless **Path of Building 2.68.1** runner: import, scenarios (`sustained`, `burst`, ...), compare, explicit 3.28/3.29 -> 3.30 tree migration;
 - dated price snapshots (poe.ninja) with exact/estimated/unknown cost quotes for build components, craft-bench recipes, audited reference PoBs;
+- build recommendations: `design recommend` ranks real PoB-recalculated 3.30 builds against a request (skill, class, themes, budget, defence) and `design deliver` packages the chosen one (PoB code, prices, legality, Russian guide);
 - versioned build state with decisions and evidence; agent skills in `.agents/skills`.
 
 Documentation is in Russian; game terms stay in English. Entry point for agents: [`AGENTS.md`](AGENTS.md).
@@ -31,6 +32,8 @@ The data archive is downloaded anonymously from the public release. If the repos
 
 ```powershell
 .\poe.ps1 bootstrap
+.\poe.ps1 design recommend --text "cyclone slayer" --budget 30div --verify 3
+.\poe.ps1 design deliver --card <id> --out research/lab/my-build
 .\poe.ps1 query knowledge gem Fireball --level 20
 .\poe.ps1 mechanic get resource-sustain --related
 .\poe.ps1 pob run poe-db/fixtures/fireball-control.xml --scenario sustained

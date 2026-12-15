@@ -176,7 +176,7 @@ export const HINT_KEYSTONE_SHARE = 0.25;
 export function hintKeystonePlan(hints, allocated = [], priors = []) {
   const have = new Set([...allocated, ...priors.filter(p => p.active && p.kind === 'keystone').map(p => p.node)]);
   return (hints?.keystones ?? []).filter(k => k.share >= HINT_KEYSTONE_SHARE && !have.has(k.name)).slice(0, 3)
-    .map(k => ({ prior: 'corpus_hint', node: k.name, action: 'probe', reason: `${Math.round(k.share * 100)}% of corpus builds of the skill take it` }));
+    .map(k => ({ prior: 'corpus_hint', node: k.name, action: 'probe', reason: `corpus hint: ${k.own ?? 0} of ${hints.same_skill ?? 0} builds of the skill, weighted share ${Math.round(k.share * 100)}% with ${hints.similar ?? 0} similar builds` }));
 }
 
 // Hints of one candidate (skill x ascendancy); null when the corpus is missing. Cached per process.

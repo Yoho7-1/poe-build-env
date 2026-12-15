@@ -10,6 +10,8 @@ import { runtimeFingerprint, learningStatus } from './learning.mjs';
 import { readCards } from './corpus-learn.mjs';
 import { generate, loadGems } from './design-generate.mjs';
 import { workflow } from './design-workflow.mjs';
+import { designHints } from './design-hints.mjs';
+import { strengthVs } from './corpus-yardstick.mjs';
 import { validateRequest, assertSupportedCriteria, skillThemes } from './design-blueprint.mjs';
 import { classifyPair, summarizeComparison, DEFAULT_THRESHOLDS, EVIDENCE_TIERS } from './search-compare.mjs';
 import { atomicJson, readJson, flags, projectRoot } from './workspace.mjs';
@@ -103,6 +105,16 @@ export function scoreTask(task, report, dir, { gems = loadGems(), policy = DEFAU
     wall_ms: ms, report: report ? path.relative(projectRoot, path.join(dir, 'report.json')) : null };
 }
 
+// Strength against the fair corpus yardstick (criterion K3): sqrt(boss DPS x EHP) of the delivered prototype over the
+// median of corpus builds of the same skill on the same configuration. Informational; null when either side is unknown.
+export function withYardstick(rows, { gems, hintsOf = designHints } = {}) {
+  return rows.map(r => {
+    const names = (r.build?.main_gems ?? []).map(g => g.name), gem = names.map(n => [...gems.values()].find(g => g.name === n && !g.is_support)).find(Boolean);
+    let y = null; if (gem) try { y = hintsOf({ skill: gem.name, tags: gem.tags ?? [] }).yardstick; } catch { y = null; }
+    return { ...r, yardstick: y ? { ratio: strengthVs(r.metrics, y), basis: y.basis, builds: y.builds, weak_reference: y.weak_reference, median_balanced: y.median_balanced, median_boss_dps: y.median_boss_dps, median_ehp: y.median_ehp } : null };
+  });
+}
+
 export function summarizeScoreboard(rows) {
   const n = rows.length, count = f => rows.filter(f).length, med = a => { const s = a.filter(Number.isFinite).sort((x, y) => x - y); return s.length ? s[Math.floor((s.length - 1) / 2)] : null; };
   const tiers = Object.fromEntries(EVIDENCE_TIERS.filter(t => rows.some(r => r.tier === t)).map(t => [t, count(r => r.tier === t)]));
@@ -111,6 +123,7 @@ export function summarizeScoreboard(rows) {
     unknown_criteria: rows.flatMap(r => r.criteria.filter(c => c.status === 'unknown').map(c => `${r.task}:${c.name}`)),
     certified: count(r => r.certified), errors: rows.filter(r => r.error).map(r => `${r.task}: ${r.error}`),
     median: Object.fromEntries(['boss_dps', 'ehp', 'weakest_max_hit', 'mana_sustain'].map(k => [k, med(rows.map(r => r.metrics[k]))])),
+    ...(r => r.length ? { yardstick: { median_ratio: med(r.map(x => x.yardstick.ratio)), below_quarter: r.filter(x => x.yardstick.ratio < 0.25).map(x => x.task), weak_reference: r.filter(x => x.yardstick.weak_reference).map(x => x.task), rated: r.length } } : {})(rows.filter(x => Number.isFinite(x.yardstick?.ratio))),
     unknowns_total: Object.fromEntries(['mechanics', 'price_requests', 'feasibility_actions'].map(k => [k, rows.every(r => Number.isFinite(r.unknowns[k])) ? rows.reduce((s, r) => s + r.unknowns[k], 0) : null])),
     calculations_used: rows.every(r => Number.isFinite(r.calculations.used)) ? rows.reduce((s, r) => s + r.calculations.used, 0) : null,
     wall_minutes: Math.round(rows.reduce((s, r) => s + (r.wall_ms ?? 0), 0) / 600) / 100,
@@ -158,7 +171,7 @@ export function runScoreboard({ out, tasks = SCOREBOARD_TASKS, only = null, poli
       else try { report = runWorkflow({ request: requestFor(task, policy), out: tdir, generationCalcs: policy.generation_calcs, refinementCalcs: policy.refinement_calcs, generationLimit: policy.generation_limit, generationScreen: policy.generation_screen, generationSeed: policy.generation_seed, run: generate }); }
       catch (e) { error = e.message; try { report = readJson(rep); } catch {} }
       if (fingerprint() !== sb.fingerprint) throw Error('Code/data changed during scoreboard run');
-      sb.rows.push(scoreTask(task, report, tdir, { gems, policy, ms: Date.now() - t0, error }));
+      sb.rows.push(...withYardstick([scoreTask(task, report, tdir, { gems, policy, ms: Date.now() - t0, error })], { gems }));
       withStrength(sb, dir, { baseline, ratio, scope }); atomicJson(file, sb);
     }
     sb.complete = tasks.every(t => sb.rows.some(r => r.task === t.id));
@@ -175,6 +188,7 @@ export function rescoreScoreboard(out, { tasks = SCOREBOARD_TASKS, gems = loadGe
   sb.rows = sb.rows.map(row => { const task = tasks.find(t => t.id === row.task), tdir = path.join(dir, 'tasks', row.task); let report = null;
     try { report = readJson(path.join(tdir, 'report.json')); } catch {}
     return task ? scoreTask(task, report, tdir, { gems, policy: sb.policy, ms: row.wall_ms, error: row.error }) : row; });
+  sb.rows = withYardstick(sb.rows, { gems });
   withStrength(sb, dir, storedStrength(sb, { baseline, ratio, scope })); sb.rescored_at = new Date().toISOString(); atomicJson(file, sb); return sb;
 }
 
@@ -193,7 +207,7 @@ export function compareScoreboards(a, b, thresholds = {}) {
 
 // ---------- CLI ----------
 const compact = sb => ({ complete: !!sb.complete, fingerprint: sb.fingerprint, budget_per_task: sb.budget_per_task, summary: sb.summary,
-  rows: sb.rows.map(r => ({ task: r.task, tier: r.tier, status: r.status, fit: tri(r.constraints.request_fit), boss_dps: r.metrics.boss_dps, ehp: r.metrics.ehp, max_hit: r.metrics.weakest_max_hit, mana: r.metrics.mana_sustain, calcs: r.calculations.used, strength: strengthStatus(sb.strength_warnings, r.task), min: Math.round((r.wall_ms ?? 0) / 600) / 100, error: r.error })) });
+  rows: sb.rows.map(r => ({ task: r.task, tier: r.tier, status: r.status, fit: tri(r.constraints.request_fit), boss_dps: r.metrics.boss_dps, ehp: r.metrics.ehp, max_hit: r.metrics.weakest_max_hit, mana: r.metrics.mana_sustain, calcs: r.calculations.used, strength: strengthStatus(sb.strength_warnings, r.task), vs_corpus: r.yardstick?.ratio ?? null, min: Math.round((r.wall_ms ?? 0) / 600) / 100, error: r.error })) });
 export function scoreboardCommand(args) {
   const [op, ...rest] = args, { options, positional } = flags(rest, ['out', 'dir', 'tasks', 'generation-calcs', 'refinement-calcs', 'robustness-calcs', 'baseline', 'strength-ratio', 'seed-scope'], []);
   const strengthOpts = { baseline: options.baseline, ratio: options['strength-ratio'] != null ? strengthRatio(options['strength-ratio']) : undefined, scope: options['seed-scope'] != null ? seedScope(options['seed-scope']) : undefined };

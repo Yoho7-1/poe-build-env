@@ -9,6 +9,7 @@ import { cardDirectory } from './build-card.mjs';
 import { corpusDirectory } from './corpus.mjs';
 import { flags } from './workspace.mjs';
 import { normalizeAscendancy } from './design-blueprint.mjs';
+import { loadYardstick, skillYardstick } from './corpus-yardstick.mjs';
 
 export const HINTS_SCHEMA = 'poe-design-hints/1';
 const round = (v, d = 2) => (Number.isFinite(v) ? Math.round(v * 10 ** d) / 10 ** d : null);
@@ -23,7 +24,7 @@ export function loadHintCards({ cards = cardDirectory(), minLevel = 85 } = {}) {
   for (const f of fs.existsSync(cards) ? fs.readdirSync(cards).filter(f => f.endsWith('.json')).sort() : []) {
     let c; try { c = JSON.parse(fs.readFileSync(path.join(cards, f), 'utf8')); } catch { continue; }
     if (c.kind !== 'build_card' || (c.identity?.level ?? 0) < minLevel || !c.skills?.main?.name) continue;
-    rows.push({ id: c.signature ?? f.slice(0, 16), file: c.identity?.file ?? null, ascendancy: (a => normalizeAscendancy(a) ?? a)(c.identity?.ascendancy ?? c.features?.ascendancy ?? null),
+    rows.push({ id: c.signature ?? f.slice(0, 16), pob: c.identity?.pob_sha256 ?? null, file: c.identity?.file ?? null, ascendancy: (a => normalizeAscendancy(a) ?? a)(c.identity?.ascendancy ?? c.features?.ascendancy ?? null),
       class: c.identity?.class ?? null, skill: c.skills.main.name, minion: !!c.skills.main.minion, tags: c.skills.main.tags ?? [],
       supports: (c.skills.main.supports ?? []).map(baseGemName), keystones: c.tree?.keystones ?? [], ascendancy_notables: c.tree?.ascendancy_notables ?? [],
       uniques: (c.items?.equipped ?? []).filter(e => e.rarity === 'UNIQUE').map(e => ({ slot: e.slot, name: String(e.name).split(',')[0].trim() })),
@@ -43,7 +44,8 @@ export function tagSimilarity(a, b) {
 }
 
 // Weighted matches: same skill (weight 1) first; below `enough` builds, the nearest builds by tags (weight = similarity,
-// at least minSimilarity) fill up to `enough`. An ascendancy narrows the set only when it keeps `minAscendancy` builds.
+// at least minSimilarity) fill up to `enough`. An ascendancy narrows the set only when `minAscendancy` builds of this
+// very skill remain: three merely similar builds are not evidence about the skill.
 export function matchCards(rows, { skill, tags = [], ascendancy = null, enough = 12, minSimilarity = 0.34, minAscendancy = 3 }) {
   const same = rows.filter(r => lc(baseGemName(r.skill)) === lc(baseGemName(skill)));
   let out = same.map(r => ({ ...r, weight: 1, basis: 'same_skill' }));
@@ -52,14 +54,15 @@ export function matchCards(rows, { skill, tags = [], ascendancy = null, enough =
       .filter(r => r.weight >= minSimilarity).sort((a, b) => b.weight - a.weight || a.id.localeCompare(b.id));
     out = [...out, ...near.slice(0, enough - out.length)];
   }
-  if (ascendancy) { const asc = out.filter(r => r.ascendancy === ascendancy); if (asc.length >= minAscendancy) return { rows: asc, scope: 'ascendancy' }; }
+  if (ascendancy) { const own = out.filter(r => r.ascendancy === ascendancy && r.basis === 'same_skill'); if (own.length >= minAscendancy) return { rows: own, scope: 'ascendancy' }; }
   return { rows: out, scope: 'skill' };
 }
 
+// share = weighted share of all matched builds, own = how many builds of the skill itself have it.
 function tally(rows, pick) {
-  const m = new Map(), total = rows.reduce((s, r) => s + r.weight, 0) || 1;
-  for (const r of rows) for (const k of new Set(pick(r))) m.set(k, (m.get(k) ?? 0) + r.weight);
-  return [...m].map(([name, w]) => ({ name, share: round(w / total, 3) })).sort((a, b) => b.share - a.share || a.name.localeCompare(b.name));
+  const m = new Map(), own = new Map(), total = rows.reduce((s, r) => s + r.weight, 0) || 1;
+  for (const r of rows) for (const k of new Set(pick(r))) { m.set(k, (m.get(k) ?? 0) + r.weight); if (r.basis === 'same_skill') own.set(k, (own.get(k) ?? 0) + 1); }
+  return [...m].map(([name, w]) => ({ name, share: round(w / total, 3), own: own.get(name) ?? 0 })).sort((a, b) => b.share - a.share || a.name.localeCompare(b.name));
 }
 
 // Tree notables of matched builds, from the corpus XML (allocated node ids -> notable/keystone names).
@@ -75,9 +78,14 @@ export function treeNotables(rows, t, { xmlDir = path.join(corpusDirectory(), 'x
   return names;
 }
 
-const median = v => { const s = v.filter(Number.isFinite).sort((a, b) => a - b); return s.length ? s[Math.floor((s.length - 1) / 2)] : null; };
+// Ascendancy notables come from builds of that ascendancy (any skill, nearest by tags): builds of other ascendancies
+// cannot say which of its notables to take.
+export function ascendancyRows(rows, { skill, tags, ascendancy, enough = 12, minSimilarity = 0.34 }) {
+  return rows.filter(r => r.ascendancy === ascendancy).map(r => { const same = lc(baseGemName(r.skill)) === lc(baseGemName(skill)); return { ...r, weight: same ? 1 : round(tagSimilarity(tags, r.tags), 3), basis: same ? 'same_skill' : 'similar_tags' }; })
+    .filter(r => r.weight >= minSimilarity).sort((a, b) => b.weight - a.weight || a.id.localeCompare(b.id)).slice(0, enough);
+}
 
-export function designHints({ skill, tags = [], ascendancy = null, t = null, rows = loadHintCards(), top = 12 } = {}) {
+export function designHints({ skill, tags = [], ascendancy = null, t = null, rows = loadHintCards(), top = 12, yardstick = loadYardstick() } = {}) {
   if (!skill) throw Error('design hints needs the main skill');
   const m = matchCards(rows, { skill, tags, ascendancy });
   const r = m.rows, same = r.filter(x => x.basis === 'same_skill').length;
@@ -85,17 +93,18 @@ export function designHints({ skill, tags = [], ascendancy = null, t = null, row
   const uniquesBySlot = {};
   for (const u of tally(r, x => x.uniques.map(u => `${u.slot}\u0000${u.name}`))) {
     const [slot, name] = u.name.split('\u0000');
-    (uniquesBySlot[slot] ??= []).push({ name, share: u.share });
+    (uniquesBySlot[slot] ??= []).push({ name, share: u.share, own: u.own });
   }
   for (const k of Object.keys(uniquesBySlot)) uniquesBySlot[k] = uniquesBySlot[k].slice(0, 4);
   return { schema: HINTS_SCHEMA, skill, ascendancy, scope: m.scope, builds: r.length, same_skill: same, similar: r.length - same,
-    note: 'Frequencies in corpus builds (hints for candidates and probe order); PoB decides every choice.',
+    note: 'share = weighted share of matched builds (the skill itself weighs 1, similar skills by tag similarity); own = builds of the skill itself. Hints for candidates and probe order; PoB decides every choice.',
     ascendancies: tally(r, x => [x.ascendancy].filter(Boolean)).slice(0, 6),
     supports: tally(r, x => x.supports).slice(0, top), keystones: tally(r, x => x.keystones).slice(0, 8),
-    ascendancy_notables: tally(r, x => x.ascendancy_notables).slice(0, 8),
+    ascendancy_notables: tally(ascendancy ? ascendancyRows(rows, { skill, tags, ascendancy }) : r, x => x.ascendancy_notables).slice(0, 8),
     tree_notables: tree ? tally(r.filter(x => tree.has(x.id)), x => tree.get(x.id)).slice(0, 24) : null,
     uniques: uniquesBySlot, defence_pool: tally(r, x => [x.pool].filter(Boolean)).slice(0, 3),
-    yardstick: { median_dps: median(r.filter(x => x.basis === 'same_skill').map(x => x.dps)), median_ehp: median(r.filter(x => x.basis === 'same_skill').map(x => x.ehp)) } };
+    // Strength reference over every ascendancy: the skill's own builds, else the nearest by tags (weak_reference).
+    yardstick: yardstick ? skillYardstick(matchCards(rows, { skill, tags }).rows, yardstick.rows) : null };
 }
 
 export function hintsCommand(args) {

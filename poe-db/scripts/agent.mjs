@@ -19,7 +19,7 @@ const mod = {
   item: lazy('./item-builder.mjs'), appraise: lazy('./item-appraise.mjs'), legality: lazy('./item-legality-report.mjs'), craftPrice: lazy('./rare-craft-price.mjs'), acquire: lazy('./design-acquisition.mjs'), robustness: lazy('./design-robustness.mjs'), compare: lazy('./search-compare.mjs'), searchBench: lazy('./bench-design-search.mjs'), observe: lazy('./observations.mjs'), lab: lazy('./lab.mjs'),
   bench: lazy('./lab-bench.mjs'), card: lazy('./build-card.mjs'), corpus: lazy('./corpus.mjs'), learn: lazy('./corpus-learn.mjs'),
   discover: lazy('./corpus-discover.mjs'), novelty: lazy('./novelty.mjs'), norms: lazy('./corpus-norms.mjs'), design: lazy('./design-generate.mjs'),
-  taxonomy: lazy('./mechanic-taxonomy.mjs'), principles: lazy('./corpus-principles.mjs'), scoreboard: lazy('./scoreboard.mjs'), recommend: lazy('./design-recommend.mjs'), deliver: lazy('./design-deliver.mjs')
+  taxonomy: lazy('./mechanic-taxonomy.mjs'), principles: lazy('./corpus-principles.mjs'), scoreboard: lazy('./scoreboard.mjs'), deliver: lazy('./design-deliver.mjs'), hints: lazy('./design-hints.mjs')
 };
 export const lazyModules = mod;
 
@@ -98,7 +98,7 @@ function agentUnlocked(args) {
   if(command==='corpus') return mod.corpus().corpusCommand(rest);
   if(command==='lab'&&rest[0]==='bench') return mod.bench().benchCommand(rest.slice(1));
   if(command==='lab') return mod.lab().labCommand(rest);
-  if(command==='design'&&rest[0]==='recommend') return mod.recommend().recommendCommand(rest.slice(1));
+  if(command==='design'&&rest[0]==='hints') return mod.hints().hintsCommand(rest.slice(1));
   if(command==='design'&&rest[0]==='deliver') return mod.deliver().deliverCommand(rest.slice(1));
   if(command==='design'&&rest[0]==='robustness') return mod.robustness().robustnessCommand(rest.slice(1));
   if(command==='compare'&&rest[0]==='run'){const {options}=flags(rest.slice(1),['out','budget'],[]);if(!options.out)throw Error('compare run --out <new dir> [--budget 400]');const r=mod.searchBench().compareDesignSearch({out:path.resolve(options.out),budget:Number(options.budget??400)});return {verdict:r.verdict??null,keep_baseline:r.keep_baseline??null,out:options.out,next:'compare summary '+options.out};}
@@ -254,8 +254,8 @@ function agentUnlocked(args) {
     ...mod.principles().principlesHelp,
     ...mod.learning().learningHelp,
     ...mod.design().designHelp,
-    ...mod.recommend().recommendHelp,
-    ...mod.deliver().deliverHelp
+    ...mod.deliver().deliverHelp,
+    ...mod.hints().hintsHelp
     ,'example list|get <id>|import --file descriptor.json':'Audited reference/synthetic/historical PoB library'
     ,'price list|get <exact name>|import --file snapshot.json':'Offline dated price observations; --variant, --corrupted true|false, --links, --gem-level, --gem-quality, --base-type, --history; platform pc by default'
     ,'craft list|get <id>|import --file plan.json':'Recorded craft plans; identifiers are checked, probabilities are not simulated (simulate with craftsim)'

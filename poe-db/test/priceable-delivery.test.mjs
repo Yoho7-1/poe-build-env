@@ -92,12 +92,13 @@ test('confirmed positions and proposal classes follow the ledger classes; unknow
 
 test('generator report: tie-break over passing prototypes, rejected never chosen, front head moved, off by request', () => {
   const kit = n => ({ complete_kit: { components: Array.from({ length: 10 }, (_, k) => ({ cost_class: k < n ? 'market_snapshot_confirmed' : 'unknown' })) } });
-  const results = [{ id: 'a', status: 'passed', metrics: { boss_dps: 100, ehp: 1000 }, budget: kit(2) }, { id: 'b', status: 'passed', metrics: { boss_dps: 93, ehp: 1000 }, budget: kit(6) },
-    { id: 'r', status: 'rejected', metrics: { boss_dps: 99, ehp: 1000 }, budget: kit(10) }];
+  const results = [{ id: 'a', status: 'passed', metrics: { boss_dps: 100, ehp: 1000, balanced: 316 }, budget: kit(2) }, { id: 'b', status: 'passed', metrics: { boss_dps: 93, ehp: 1000, balanced: 305 }, budget: kit(6) },
+    { id: 'r', status: 'rejected', metrics: { boss_dps: 99, ehp: 1000, balanced: 315 }, budget: kit(10) }];
   const front = { front: [{ id: 'a' }, { id: 'b' }] };
   const rec = priceTieBreakReport(results, front, {});
   assert.equal(rec.chosen.id, 'b'); assert.equal(rec.front_head, 'b'); assert.deepEqual(front.front.map(x => x.id), ['b', 'a']);
-  assert.equal(rec.strength_cost.boss_dps_pct, -7);
+  assert.ok(rec.strength_cost.balanced_pct < 0 && rec.strength_cost.balanced_pct > -4); // default priority is balanced
+  assert.equal(priceTieBreakReport(results, { front: [{ id: 'a' }, { id: 'b' }] }, { preferences: { priority: 'boss_dps' } }).strength_cost.boss_dps_pct, -7);
   assert.equal(priceTieBreakReport(results, { front: [{ id: 'a' }] }, { price_tie_break: { enabled: false } }).reason, 'disabled');
   assert.equal(priceTieBreakReport(results, { front: [] }, { preferences: { priority: 'cost' } }).reason, 'cost_priority');
 });

@@ -7,6 +7,8 @@ function bestDps(r){return r&&!r.error?damageOf(r.output??{},null,r.minion_outpu
 import {kitUnparsed,splitUnparsed} from './design-state.mjs';
 export {kitUnparsed,splitUnparsed};
 // authorItems: see splitUnparsed (false = every line is ours; true = all author; array = the seed's own lines, delta).
+// Plan revision 5: the default priority "balanced" = geometric mean of boss DPS and EHP (both must be known).
+export const balancedScore = (dps, ehp) => Number.isFinite(dps) && Number.isFinite(ehp) && dps > 0 && ehp > 0 ? Math.round(Math.sqrt(dps * ehp)) : null;
 export function summarise(final, boss, rare, gem, groups, { authorItems = false } = {}) {
   const o = final.output ?? {};
   const unparsed = splitUnparsed(final.unparsed_item_modifiers, authorItems);
@@ -18,7 +20,7 @@ export function summarise(final, boss, rare, gem, groups, { authorItems = false 
     dps: round(bestDps(final)), boss_dps: round(boss?.damage?.best_dps), rare_dps: round(rare?.damage?.best_dps), dps_scope: boss?.damage?.scope ?? null, dps_basis: boss?.damage?.dps_basis ?? null,
     boss_ttk_s: boss?.damage?.time_to_kill_s ?? null, boss_ttk_range_s: boss?.damage?.time_to_kill_range_s ?? null,
     weakest_max_hit: rare ? Math.min(...Object.values(rare.defence.max_hit).filter(v => v != null)) : null, weakest_type: rare?.defence?.weakest_type ?? null,
-    max_hit: rare?.defence?.max_hit ?? null, ehp: round(o.TotalEHP), hits_to_die_rare: rare?.defence?.hits_to_die ?? null, hits_to_die_boss: boss?.defence?.hits_to_die ?? null,
+    max_hit: rare?.defence?.max_hit ?? null, ehp: round(o.TotalEHP), balanced: balancedScore(boss?.damage?.best_dps, o.TotalEHP), hits_to_die_rare: rare?.defence?.hits_to_die ?? null, hits_to_die_boss: boss?.defence?.hits_to_die ?? null,
     life: o.Life ?? null, energy_shield: o.EnergyShield ?? null, life_unreserved: o.LifeUnreserved ?? null,
     resists: { fire: res[0], cold: res[1], lightning: res[2], chaos: o.ChaosResist ?? null }, resists_capped: Math.min(...res.map(v => v ?? -100)),
     mana_cost: o.ManaCost ?? null, mana_unreserved: o.ManaUnreserved ?? null, mana_payable_pool: o.ManaCostPayablePool ?? null, mana_sustain: round(coreMetrics.mana_sustain.read(o), 1),

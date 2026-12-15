@@ -1,11 +1,12 @@
-// design deliver (roadmap revision 4, phase 2): one call turns a chosen build (corpus card or local XML) into a
-// handoff package: build.xml, verified PoB share code, dated price ledger, standard encounters, completeness gaps,
-// 3.30 item legality and a Russian guide skeleton. Nothing here changes the build; adaptation is a separate step.
+// design deliver (plan revision 4): packages a generated prototype (design workflow prototype.xml/selected.xml or any
+// local XML): build.xml, verified PoB share code, standard map boss/rare encounters, completeness gaps, dated price
+// ledger with unique price lines, 3.30 item legality and a Russian guide skeleton. Nothing in the build is changed.
 import fs from 'node:fs';
 import path from 'node:path';
 import { projectRoot, flags, readJson, atomicJson } from './workspace.mjs';
-import { cardDirectory } from './build-card.mjs';
-import { cardFacts, verifyRow, divineRate, budgetChaos, requestFromOptions, uniqueFloorLookup, itemTitle } from './design-recommend.mjs';
+import { encounterSummary, divineRate, budgetChaos, uniqueFloorLookup, itemTitle } from './delivery-pricing.mjs';
+import { validateRequest } from './design-blueprint.mjs';
+import { parseBudget } from './design-variants.mjs';
 import { createRequire } from 'node:module';
 const requireModule = createRequire(import.meta.url);
 const round = (v, d = 0) => (v == null || !Number.isFinite(v) ? null : Math.round(v * 10 ** d) / 10 ** d);
@@ -13,12 +14,6 @@ const rel = f => { const r = path.relative(projectRoot, f); return r.startsWith(
 const fmt = v => v == null || !Number.isFinite(v) ? '?' : Math.abs(v) >= 1e6 ? (v / 1e6).toFixed(2) + 'M' : Math.abs(v) >= 1e4 ? (v / 1e3).toFixed(1) + 'k' : String(Math.round(v));
 export const DELIVER_SCHEMA = 'poe-delivery/1';
 
-export function findCard(id, { cards = cardDirectory() } = {}) {
-  if (!id || !/^[a-f0-9]{8,64}$/i.test(id)) throw Error('--card expects the card id printed by design recommend');
-  const file = fs.readdirSync(cards).find(f => f.startsWith(id.slice(0, 16).toLowerCase()) && f.endsWith('.json'));
-  if (!file) throw Error('Card not found in ' + rel(cards) + ': ' + id);
-  return cardFacts(readJson(path.join(cards, file)), { file: path.join(cards, file) });
-}
 
 function mainGroup(build) {
   const groups = build.groups.filter(g => g.enabled);
@@ -26,19 +21,19 @@ function mainGroup(build) {
 }
 const itemName = text => { const lines = String(text ?? '').split(/\r?\n/).map(s => s.trim()).filter(Boolean); const i = lines.findIndex(l => /^Rarity:/i.test(l)); return i >= 0 ? [lines[i + 1], lines[i + 2]].filter(x => x && !/:/.test(x)).join(', ') : lines[0] ?? ''; };
 
-export function deliver({ card = null, xml = null, out, request = null, mapTier = 16, code = true, craft = false, log = () => {} }) {
+export function deliver({ xml = null, out, request = null, mapTier = 16, code = true, craft = false, log = () => {} }) {
   if (!out) throw Error('design deliver needs --out <new dir>');
   const dir = path.resolve(out);
   if (fs.existsSync(dir) && fs.readdirSync(dir).length) throw Error('Output directory is not empty: ' + dir);
   fs.mkdirSync(dir, { recursive: true });
-  const facts = card ? findCard(card) : null;
-  const source = facts?.xml ?? (xml ? path.resolve(xml) : null);
+  const facts = null;
+  const source = xml ? path.resolve(xml) : null;
   if (!source || !fs.existsSync(source)) throw Error('Build XML not found: ' + (source ?? '(none)'));
   const buildXml = path.join(dir, 'build.xml');
   fs.copyFileSync(source, buildXml);
   const { readBuild } = requireModule('./analysis-candidates.mjs');
   const build = readBuild(buildXml);
-  const result = { schema: DELIVER_SCHEMA, created_at: new Date().toISOString(), source: { card: facts?.id ?? null, xml: rel(source), url: facts?.source ?? null, origin_patch: facts?.origin_patch ?? null },
+  const result = { schema: DELIVER_SCHEMA, created_at: new Date().toISOString(), source: { xml: rel(source) },
     build: { class: build.class, ascendancy: build.ascendancy, level: build.level }, files: { xml: rel(buildXml) }, steps: {} };
 
   // 1. Share code (PoB SaveDB output, engine round trip).
@@ -48,7 +43,7 @@ export function deliver({ card = null, xml = null, out, request = null, mapTier 
     log('code: ' + result.steps.code.status);
   }
   // 2. Encounters (standard map boss / rare of the tier) and base numbers.
-  try { result.steps.encounters = { status: 'pass', ...verifyRow({ xml: buildXml }, { mapTier }) }; }
+  try { result.steps.encounters = { status: 'pass', ...encounterSummary({ xml: buildXml }, { mapTier }) }; }
   catch (e) { result.steps.encounters = { status: 'error', error: String(e.message).slice(0, 300) }; }
   log('encounters: ' + result.steps.encounters.status);
   // 3. Completeness gaps.
@@ -117,15 +112,21 @@ export function guideRu(r, facts, build) {
   return lines.join('\n');
 }
 
+// Request of a delivery: the request file, --budget overrides its budget; --budget alone is enough to check the price.
+export function deliveryRequest(options) {
+  const request = options.request ? validateRequest(readJson(path.resolve(options.request))) : null;
+  return options.budget ? { ...request, budget: parseBudget(options.budget) } : request;
+}
+
 export function deliverCommand(args) {
-  const { options } = flags(args, ['card', 'xml', 'out', 'request', 'budget', 'map-tier'], ['no-code', 'craft']);
-  if (!options.card && !options.xml) throw Error('design deliver --card <id> | --xml <file> --out <new dir>');
-  const request = options.request || options.budget ? requestFromOptions({ request: options.request, budget: options.budget, 'map-tier': options['map-tier'] }) : null;
-  const r = deliver({ card: options.card, xml: options.xml, out: options.out, request, mapTier: Number(options['map-tier'] ?? request?.map_tier ?? 16), code: !options['no-code'], craft: !!options.craft, log: m => process.stderr.write(m + '\n') });
+  const { options } = flags(args, ['xml', 'out', 'request', 'budget', 'map-tier'], ['no-code', 'craft']);
+  if (!options.xml) throw Error('design deliver --xml <prototype.xml> --out <new dir>');
+  const request = deliveryRequest(options);
+  const r = deliver({ xml: options.xml, out: options.out, request, mapTier: Number(options['map-tier'] ?? request?.map_tier ?? 16), code: !options['no-code'], craft: !!options.craft, log: m => process.stderr.write(m + '\n') });
   return { status: Object.values(r.steps).some(s => s.status === 'error') ? 'partial' : 'ready', files: r.files, build: r.build, encounters: r.steps.encounters, price: { low_chaos: r.steps.price?.low_chaos, low_divine: r.steps.price?.low_divine, confirmed_chaos: r.steps.price?.confirmed_chaos, unknown: r.steps.price?.unknown?.length, status: r.steps.price?.status },
     legality: { status: r.steps.legality?.status, items: r.steps.legality?.items?.length }, gaps: r.steps.coverage?.summary, next: r.next };
 }
 export const deliverHelp = {
-  'design deliver --card <id> | --xml <file> --out <new dir> [--budget 20div|3000c] [--request req.json] [--map-tier 16] [--no-code] [--craft]':
-    'Handoff package of a chosen build: build.xml, verified PoB share code, standard map boss/rare encounters, coverage gaps, dated price ledger (lower bound; --craft adds craft upper bounds, slow), 3.30 item legality, guide-RU.md skeleton; nothing in the build is changed'
+  'design deliver --xml <prototype.xml> --out <new dir> [--budget 20div|3000c] [--request req.json] [--map-tier 16] [--no-code] [--craft]':
+    'Handoff package of a generated prototype (or any local XML): build.xml, verified PoB share code, standard map boss/rare encounters, coverage gaps, dated price ledger (lower bound; --craft adds craft upper bounds, slow), 3.30 item legality, guide-RU.md skeleton; nothing in the build is changed'
 };

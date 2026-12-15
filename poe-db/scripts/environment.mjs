@@ -22,7 +22,7 @@ export function bootstrap(id = 'main', { buildsDirectory = undefined, ledger = u
       'A PoB calculation is conditional, not an in-game test.', 'Historical originals and local migrations are separate; quarantined references are invalid.',
       'Market prices are dated and variant-specific; resolve currency conversion warnings before totaling a budget.',
       'Before trusting a number read engine_warnings, unparsed_* and the scenario config; not_modelled means not calculated.'],
-    next: 'Best build for a request: design recommend --verify 5 -> design deliver --card <id> --out <dir> (skill design). Otherwise open the skill for the task in tasks; let commands compute, read only the fields you need; resolve unknown user requirements before a final build.' };
+    next: 'Build for a request: design request -> design workflow (generation from scratch) -> design deliver --xml <prototype.xml> (skill design). Otherwise open the skill for the task in tasks; let commands compute, read only the fields you need; resolve unknown user requirements before a final build.' };
 }
 
 export function doctor({ deep = false } = {}) {

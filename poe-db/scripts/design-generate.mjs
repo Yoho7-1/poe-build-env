@@ -6,7 +6,7 @@ import {identityHash} from './delivered-identity.mjs';
 import {marketContext} from './market-context.mjs';
 import {automaticLocalSearch} from './design-local-search.mjs';
 import {robustnessReport} from './design-robustness.mjs';
-import {summarise,explosionText} from './design-metrics.mjs';
+import {summarise,explosionText,balancedScore} from './design-metrics.mjs';
 import {finalizeKits,rankPackages,tradeoffReport} from './price-finalize.mjs';
 import {kitManifest,quoteKit,importLocalQuotes} from './price-ledger.mjs';
 import {rareConflictDrops} from './design-acquisition.mjs';
@@ -39,6 +39,8 @@ import { runPob, newPob, inspectBuild, scenarios, pobConfigVars, decodeBuild } f
 import { validatePrototype, specFromInspect, supportProbeVeto, externalSourceNeeds } from './mechanic-validate.mjs';
 import { foundationReport, chooseNormGroup, sustainComponents, corpusNorms } from './corpus-norms.mjs';
 import { loadTree, rootsFor, distances, connectOne, allocationRoutes, treeSpecFields } from './tree-graph.mjs';
+import { designHints } from './design-hints.mjs';
+import { probeHintUniques } from './design-uniques.mjs';
 import { itemKit, KIT_TIER, ELDRITCH_SLOTS, ordinaryJewelTexts } from './design-kit.mjs';
 import {packAuraGroups,socketGroupIssues,physicalSocketPlans,socketedItemText,trimHandAddedGems} from './design-sockets.mjs';
 import {parsePhysicalSockets} from './physical-sockets.mjs';
@@ -60,7 +62,7 @@ import { loadBuild } from './build-store.mjs';
 import * as B from './design-blueprint.mjs';
 import { valueOf, layerGain, layerRecord, decideLayer, probeKitLayers, repairManaFromCorpus, manaCondition, priorContext, probePriorKeystones, jewelSocketForces } from './design-layers.mjs';
 import { loadPriors, keystonePlan, trimOrder } from './design-priors.mjs';
-import { prototypeVariants, priceVariant, selectInBudget, withPriceContext, priceSummary, clusterParts } from './design-variants.mjs';
+import { parseBudget, prototypeVariants, priceVariant, selectInBudget, withPriceContext, priceSummary, clusterParts } from './design-variants.mjs';
 
 const disclaimer = 'Generated prototypes are engine sketches with generic rare items and a greedy tree; numbers compare architectures under one item/tree policy, they are not optimised builds and not game tests.';
 const round = (v, d = 0) => (v == null || !Number.isFinite(v) ? null : Math.round(v * 10 ** d) / 10 ** d);
@@ -123,8 +125,24 @@ export function growTree(t, cls, { ascendancy = null, valueOf, budget, start = n
   return { allocate: added, picks, unspent: left };
 }
 
-function treeFor(t, gem, clsName, ascendancy, request, points, treeAttrs = [], family = null, force = [], strategy='efficient') {
+// Plan revision 5: corpus hints add value to the notables builds of this skill allocate (HINT_NODE_WEIGHT x share),
+// and request.required_nodes (keystone/notable names) are forced: main-tree ones through `force`, ascendancy ones
+// through the ascendancy growth start. PoB still measures the whole prototype.
+export const HINT_NODE_WEIGHT = 3;
+export function requiredNodeIds(t, request, ascendancy) {
+  const main = [], asc = [], missing = [];
+  for (const name of request.required_nodes ?? []) {
+    const n = [...t.nodes.values()].find(x => x.name?.toLowerCase() === String(name).toLowerCase() && x.eligibility === 'tree_defined' && ['keystone', 'notable'].includes(x.type) && (!x.ascendancy || x.ascendancy === ascendancy));
+    if (!n) missing.push(name); else (n.ascendancy ? asc : main).push(n.id);
+  }
+  return { main, asc, missing };
+}
+function treeFor(t, gem, clsName, ascendancy, request, points, treeAttrs = [], family = null, force = [], strategy='efficient', hints = null) {
   const cls = t.classes.find(c => c.name === clsName);
+  const required = requiredNodeIds(t, request, ascendancy);
+  force = [...new Set([...required.main, ...force])];
+  const hintShare = new Map([...(hints?.tree_notables ?? []), ...(hints?.ascendancy_notables ?? [])].map(h => [h.name, h.share]));
+  const hintBonus = n => HINT_NODE_WEIGHT * (hintShare.get(n.name) ?? 0);
   // WP11: forced nodes (a keystone or mastery group a repair probes): their paths are allocated first and the greedy
   // tree grows around them on the remaining points, so a forced node always costs the same point budget.
   const forced = new Set([cls.start]);
@@ -133,21 +151,56 @@ function treeFor(t, gem, clsName, ascendancy, request, points, treeAttrs = [], f
   // Flask-free mana: self-cast/attack skills also value mana regeneration/cost nodes (resource axis).
   const axes = [...B.axesFor(gem), ...(request.constraints?.no_mana_flask && B.damageFormOf(gem) !== 'minion' ? [B.RESOURCE_AXIS] : []), ...treeAttrs.map(B.attributeAxis)];
   const themes = B.skillThemes(gem);
-  const main = growTree(t, cls, { strategy,budget: points - forcedPath.length, start: [...forced], valueOf: n => { const v = B.nodeValue(n.stats, axes, { family }); return { ...v, value: v.value * (n.type === 'normal' ? 0.3 : 1) }; } });
+  const main = growTree(t, cls, { strategy,budget: points - forcedPath.length, start: [...forced], valueOf: n => { const v = B.nodeValue(n.stats, axes, { family }); const h = hintBonus(n); return { ...v, value: v.value * (n.type === 'normal' ? 0.3 : 1) + h, axes: h ? [...v.axes, 'hint:corpus'] : v.axes }; } });
   // Ascendancy: axis value + 2 per requested theme the node provides; nodes whose condition the skill cannot meet
   // (and no generator enabler exists) are worth nothing. Remaining points go to the nearest notable (filler).
   const ascValue = n => {
     const reqs = B.nodeRequirements(n.stats), met = B.requirementsMet(reqs, themes);
+    if (required.asc.includes(n.id)) return { value: 100, axes: ['required'], reqs };
     if (!met.ok) return { value: 0, axes: [], reqs };
     const v = B.nodeValue(n.stats, axes, { family });
     const text = n.stats.join('\n');
     const th = (request.themes ?? []).filter(k => B.THEMES[k].node.test(text));
     const generic = n.type === 'notable' ? 0.2 : 0.05;
-    return { value: v.value + 2 * th.length + generic, axes: [...v.axes, ...th.map(k => `theme:${k}`)], reqs };
+    const h = hintBonus(n);
+    return { value: v.value + 2 * th.length + generic + h, axes: [...v.axes, ...th.map(k => `theme:${k}`), ...(h ? ['hint:corpus'] : [])], reqs };
   };
   const asc = growTree(t, cls, { ascendancy, budget: 8, valueOf: ascValue });
   const enablers = [...new Set(asc.picks.flatMap(p => B.requirementsMet(p.reqs, themes).enablers))];
-  return { strategy,allocate: [...forcedPath, ...main.allocate, ...asc.allocate], forced: forcedPath, main_picks: main.picks, ascendancy_picks: asc.picks, unspent: main.unspent + asc.unspent, enablers, axes };
+  return { strategy,allocate: [...forcedPath, ...main.allocate, ...asc.allocate], forced: forcedPath, required_missing: required.missing, main_picks: main.picks, ascendancy_picks: asc.picks, unspent: main.unspent + asc.unspent, enablers, axes };
+}
+
+// Plan revision 5: keystones corpus builds of this skill take (share >= HINT_KEYSTONE_SHARE, at most 3) join the
+// keystone probe; a confirmed prior on the same keystone keeps its own decision.
+export const HINT_KEYSTONE_SHARE = 0.25;
+export function hintKeystonePlan(hints, allocated = [], priors = []) {
+  const have = new Set([...allocated, ...priors.filter(p => p.active && p.kind === 'keystone').map(p => p.node)]);
+  return (hints?.keystones ?? []).filter(k => k.share >= HINT_KEYSTONE_SHARE && !have.has(k.name)).slice(0, 3)
+    .map(k => ({ prior: 'corpus_hint', node: k.name, action: 'probe', reason: `${Math.round(k.share * 100)}% of corpus builds of the skill take it` }));
+}
+
+// Hints of one candidate (skill x ascendancy); null when the corpus is missing. Cached per process.
+const hintCache = new Map();
+export function hintsForRow(row, gems, t) {
+  const key = row.gem + '|' + row.ascendancy;
+  if (!hintCache.has(key)) { const g = gems.get(row.gem); try { hintCache.set(key, designHints({ skill: g.name, tags: g.tags ?? [], ascendancy: row.ascendancy, t })); } catch { hintCache.set(key, null); } }
+  return hintCache.get(key);
+}
+// No ascendancy in the request: the ascendancies corpus builds of the skill (or the nearest by tags) use most, then
+// the best node-scored ones, up to AUTO_ASCENDANCIES. Recorded as an assumption of the request.
+export const AUTO_ASCENDANCIES = 3;
+export function chooseAscendancies(request, { gems = loadGems(), t = loadTree(), hints = null } = {}) {
+  const g = [...gems.values()].find(x => !x.is_support && [x.id, x.name].some(v => v?.toLowerCase() === request.skill.toLowerCase()));
+  if (!g) return [];
+  const h = hints ?? (() => { try { return designHints({ skill: g.name, tags: g.tags ?? [] }); } catch { return null; } })();
+  const names = [...new Set((h?.ascendancies ?? []).map(a => B.normalizeAscendancy(a.name)).filter(Boolean))];
+  if (names.length < AUTO_ASCENDANCIES) {
+    const all = Object.keys(B.ASCENDANCY_CLASS).map(a => ({ class: B.ASCENDANCY_CLASS[a], ascendancy: a }));
+    for (const r of candidates({ ...request, classes: all }, { gems, t }).rows) if (!names.includes(r.ascendancy)) names.push(r.ascendancy);
+  }
+  const chosen = names.slice(0, AUTO_ASCENDANCIES);
+  request.assumptions = [...(request.assumptions ?? []), 'ascendancies chosen by the lab (corpus use of the skill, then node score): ' + chosen.join(', ')];
+  return chosen.map(a => ({ class: B.ASCENDANCY_CLASS[a], ascendancy: a }));
 }
 
 // ---------- engine helpers ----------
@@ -215,7 +268,7 @@ function prototypeChanges(row, request, t, gems, { needAttrs = [], treeAttrs = [
   // PoB: level-1 + quest points (23 incl. bandits off); exact budget re-read from the engine. `reserve` points are
   // left for masteries (WP5b: corpus norm median), spent by probeMasteries.
   const points = request.level - 1 + 22 + 1 - reserve;
-  const tree = treeFor(t, g, row.class, row.ascendancy, request, points, treeAttrs, row.family, force,row.tree_strategy);
+  const tree = treeFor(t, g, row.class, row.ascendancy, request, points, treeAttrs, row.family, force,row.tree_strategy, row.hints);
   // Armour/jewellery attribute follows the class; gem attribute deficits are covered by the attribute repair.
   const attr = B.CLASS_ATTRIBUTES[row.class][0];
   // mana: kit mana affixes chosen by the WP11 mana repair ({regen, leech}); the flask-free constraint keeps regen on.
@@ -372,9 +425,18 @@ export function authorActionIdentity(group,target,run,table=pobGems()) {
  return {same_action:same,selected_effect:selected?.id??null,target_effect:target.id,source_effect:source?.data.grantedEffectId??null,relation:!same?'requires_provider_revalidation':source.data.grantedEffectId===target.id?'exact':'vaal_secondary',gems:same?group.gems.filter(x=>x.enabled!==false).map(x=>({name:x===source.gem?target.name:x.name,level:x===source.gem?Math.min(20,target.natural_max_level??20):x.level,quality:x===source.gem?20:x.quality})):null,adapted_gems:adapted};
 }
 
-function probeSupports({ file, base, g, request, gems, budget, concurrency, links, cap = 40, prior = null }) {
+// Plan revision 5: supports the corpus builds of this skill link are probed first and never capped (the stage budget
+// truncates the probe list from the end), the rest keeps the tag order.
+export function hintSupportOrder(pool, hints) {
+  const share = new Map((hints?.supports ?? []).map(h => [h.name, h.share]));
+  const hinted = pool.filter(s => share.has(s.name)).sort((a, b) => share.get(b.name) - share.get(a.name) || a.name.localeCompare(b.name));
+  return { hinted, rest: pool.filter(s => !share.has(s.name)) };
+}
+function probeSupports({ file, base, g, request, gems, budget, concurrency, links, cap = 40, prior = null, hints = null }) {
   const all = supportPool(g, request, gems), excluded = all.excluded;
-  const { pool, capped } = capSupports(all.pool, g, cap, {main_skill:g.name,ascendancy:request.ascendancy??null});
+  const split = hintSupportOrder(all.pool, hints);
+  const capRest = capSupports(split.rest, g, Math.max(0, cap - split.hinted.length), {main_skill:g.name,ascendancy:request.ascendancy??null});
+  const pool = [...split.hinted, ...capRest.pool], capped = capRest.capped;
   if (capped) excluded.capped_low_tag_overlap = capped;
   const mk = s => ({ ...base, skills: { ...base.skills, add_groups: base.skills.add_groups.map((gr, i) => i === 0 ? { ...gr, gems: [...gr.gems, gemSpec(s)] } : gr) } });
   // Reserve bounded verification from this existing quota, never add an unbounded probe phase.
@@ -503,6 +565,47 @@ const unmetGemNames = r => [...new Set((r?.engine_warnings ?? []).map(w => /do n
 const unmetAttrs = r => [...new Set((r?.engine_warnings ?? []).map(w => /do not meet the (Strength|Dexterity|Intelligence) requirement/i.exec(w)?.[1]).filter(Boolean))].map(a => a.slice(0, 3).toLowerCase());
 const sustainOf = r => coreMetrics.mana_sustain.read(r?.output ?? {});
 const cannotPay = r => { const o = r?.output ?? {}, pool = o.ManaCostPayablePool ?? o.ManaUnreserved; return o.ManaUnreserved < 0 || (pool != null && o.ManaCost != null && pool < o.ManaCost); };
+// Plan revision 5: mana deficit answers that real builds use first, probed together in one batch:
+//  kit    - the same kit regenerated with mana regeneration (spells/minions) or mana leech (attacks) affixes;
+//  lifetap- Lifetap in place of the last main-link support (the link keeps its size; life cost must be sustained).
+// Taken: the sustained variant (mana >= 0, life cost >= 0) with the best balanced value; otherwise the one that
+// removes at least half of the deficit while keeping >= MANA_KIT_MIN_DPS of the damage; otherwise nothing.
+export const MANA_KIT_MIN_DPS = 0.7;
+export function pickManaVariant(base, variants) {
+  const d0 = base.sustain, dps0 = base.dps;
+  const ok = variants.filter(v => v.dps >= dps0 * MANA_KIT_MIN_DPS && (v.life_sustain ?? 0) >= 0);
+  const sustained = ok.filter(v => v.sustain >= 0).sort((a, b) => (b.dps * b.ehp) - (a.dps * a.ehp));
+  if (sustained.length) return sustained[0];
+  const half = ok.filter(v => v.sustain - d0 >= -d0 / 2).sort((a, b) => b.sustain - a.sustain);
+  return half[0] ?? null;
+}
+function manaKitRepair({ file, row, request, t, gems, budget, state }) {
+  let { final, finalChanges, proto } = state;
+  const attack = proto.gem.types.includes('Attack'), steps = [], variants = [];
+  const mana = { ...(proto.mana ?? {}), ...(attack ? { leech: true } : { regen: true }) };
+  if (!(attack ? proto.mana?.leech : proto.mana?.regen)) {
+    const p = prototypeChanges(row, request, t, gems, { needAttrs: proto.kitArgs?.needAttrs ?? [], mana });
+    const oldAm = finalChanges.replace_items.find(i => i.slot === 'Amulet'), an = currentAnoint(oldAm?.text);
+    const keepSlots = new Set(finalChanges.replace_items.map(i => i.slot));
+    const items = p.changes.replace_items.filter(i => keepSlots.has(i.slot)).map(i => i.slot === 'Amulet' && an ? { ...i, text: withAnoint(i.text, an) ?? i.text } : i);
+    const byslot = new Map(items.map(i => [i.slot, i]));
+    variants.push({ kind: 'kit', mana, changes: { ...finalChanges, replace_items: finalChanges.replace_items.map(i => /^(Flask|Jewel)/.test(i.slot) ? i : byslot.get(i.slot) ?? i) } });
+  }
+  const life = [...gems.values()].find(g => g.is_support && g.pob_known && /^Lifetap/.test(g.name));
+  const main = finalChanges.skills.add_groups[0];
+  if (life && main.gems.length > 1 && !main.gems.some(x => /^Lifetap/.test(x.name)))
+    variants.push({ kind: 'lifetap', changes: { ...finalChanges, skills: { ...finalChanges.skills, add_groups: [{ ...main, gems: [...main.gems.slice(0, -1), gemSpec(life)] }, ...finalChanges.skills.add_groups.slice(1)] } }, replaced: main.gems.at(-1).name });
+  if (!variants.length) return { steps, state: { final, finalChanges } };
+  const list = variants.slice(0, budget.left());
+  const b = runBatch({ file, scenario: 'sustained', changesList: list.map(v => v.changes), concurrency: 2 });
+  budget.take(b.runs);
+  const m = r => ({ dps: bestDps(r), ehp: r?.output?.TotalEHP ?? 0, sustain: sustainOf(r) ?? -Infinity, life_sustain: coreMetrics.life_cost_sustain.read(r?.output ?? {}) });
+  const probes = list.map(v => { const r = b.results.get(canonicalJson(v.changes)); return { ...v, r, ...(r && !r.error ? m(r) : { dps: 0, ehp: 0, sustain: -Infinity }) }; });
+  const pick = pickManaVariant(m(final), probes);
+  steps.push({ step: 'mana_kit', sustain_before: round(sustainOf(final), 1), probes: probes.map(p => ({ kind: p.kind, replaced: p.replaced ?? null, sustain: Number.isFinite(p.sustain) ? round(p.sustain, 1) : null, dps_ratio: round(p.dps / (bestDps(final) || 1), 3), life_sustain: round(p.life_sustain, 1) })), taken: pick?.kind ?? null });
+  if (pick) return { steps, state: { final: pick.r, finalChanges: pick.changes, mana: pick.mana ?? null } };
+  return { steps, state: { final, finalChanges } };
+}
 function repairPrototype({ file, row, request, t, gems, budget, concurrency, state, cards = null, ctx = null, manaBudget = null }) {
   let { final, finalChanges, proto, sup, util } = state;
   const steps = [];
@@ -510,6 +613,14 @@ function repairPrototype({ file, row, request, t, gems, budget, concurrency, sta
   const run1 = c => { budget.take(1); return runPob({ input: fs.readFileSync(file), scenario: 'sustained', changes: c }); };
   // Mana first: a repair aura can add attribute requirements, which the attribute repair then covers.
   const minion = proto.gem.types.includes('Minion') || proto.gem.types.includes('CreatesMinion');
+  // Plan revision 5: the common gear/link answers first (kit mana regeneration/leech affixes, Lifetap in place of the
+  // last support), each one PoB run; see manaKitRepair.
+  if ((sustainOf(final) ?? 0) < 0 && budget.left() > 0) {
+    const k = manaKitRepair({ file, row, request, t, gems, budget, state: { final, finalChanges, proto } });
+    steps.push(...k.steps); ({ final, finalChanges } = k.state);
+    if (k.state.mana) proto.mana = k.state.mana;
+    sup.chosen = finalChanges.skills.add_groups[0].gems.slice(1).map(x => x.name);
+  }
   // WP11: any self-cast/attack deficit -> corpus-derived candidates probed by PoB (design-layers.mjs).
   if (ctx && (sustainOf(final) ?? 0) < 0 && budget.left() > 0) {
     const m = repairManaFromCorpus({ ctx, file, row, request, t, gems, budget: manaBudget ?? budget, state: { final, finalChanges, proto }, cards });
@@ -638,7 +749,7 @@ function evaluateArchitecture({ dir, row, request, t, gems, budget, concurrency,
   else proto = altProto;
   proto.cluster = cluster;
   const layers = [cluster.layer];
-  const sup = probeSupports({ file, base: proto.changes, g: proto.gem, request, gems, budget: part(0.22), concurrency, links });
+  const sup = probeSupports({ file, base: proto.changes, g: proto.gem, request, gems, budget: part(0.22), concurrency, links, hints: row.hints });
   const withSup = { ...proto.changes, skills: { add_groups: [{ ...proto.changes.skills.add_groups[0], gems: [gemSpec(proto.gem), ...sup.chosen.map(n => gemSpec([...gems.values()].find(x => x.name === n && x.is_support)))] }] } };
   const needCurse = proto.tree.enablers.includes('curse');
   const util = probeUtility({ file, base: withSup, request, gems, budget: part(0.15), concurrency, needCurse });
@@ -700,11 +811,18 @@ function evaluateArchitecture({ dir, row, request, t, gems, budget, concurrency,
   const kit = probeKitLayers({ ctx, file, final, finalChanges, proto, row, budget: partAfter(0.12), normAnoints, anointTaken: repairs.anoint });
   ({ final, finalChanges } = kit);
   layers.push(...kit.layers);
+  // Plan revision 5: uniques corpus builds of the skill wear, each against the kit item of its slot (design-uniques).
+  if (request.constraints?.uniques !== 'none' && row.hints) {
+    const u = probeHintUniques({ ctx, file, final, finalChanges, row, request, budget: partAfter(0.1, 4) });
+    ({ final, finalChanges } = u);
+    layers.push(...u.layers);
+  }
   // WP11 item 4: keystones named by confirmed lab principles; the prior prunes or lets through, PoB decides.
   const pctx = priorContext(proto, final);
-  const plan = keystonePlan(priors, pctx, { allocated: (finalChanges.tree?.allocate ?? []).map(id => t.nodes.get(Number(id))?.name).filter(Boolean) });
+  const allocatedNames = (finalChanges.tree?.allocate ?? []).map(id => t.nodes.get(Number(id))?.name).filter(Boolean);
+  const plan = [...keystonePlan(priors, pctx, { allocated: allocatedNames }), ...hintKeystonePlan(row.hints, allocatedNames, priors)];
   if (plan.length) {
-    const pk = probePriorKeystones({ ctx, file, row, request, t, gems, budget: partAfter(0.06, 3), state: { final, finalChanges, proto }, plan });
+    const pk = probePriorKeystones({ ctx, file, row, request, t, gems, budget: partAfter(0.06, 1 + plan.length), state: { final, finalChanges, proto }, plan });
     ({ final, finalChanges } = pk.state);
     layers.push(...pk.layers);
   }
@@ -838,8 +956,8 @@ function finishPrototype({ id, dir, file, final, finalChanges, request, row, bud
           attempts.push({...plan,target,run,state,eligible});
         }catch(e){attempts.push({...plan,target,error:e.message,eligible:false});}
       }
-      const priority=request.preferences?.priority??'boss_dps';
-      const val=a=>priority==='ehp'?a.run.output.TotalEHP:priority==='weakest_max_hit'?Math.min(...['Physical','Fire','Cold','Lightning','Chaos'].map(k=>a.run.output[k+'MaximumHitTaken']??0)):selectedDamage(a.run).value;
+      const priority=request.preferences?.priority??'balanced';
+      const val=a=>priority==='balanced'?balancedScore(selectedDamage(a.run).value,a.run.output.TotalEHP)??0:priority==='ehp'?a.run.output.TotalEHP:priority==='weakest_max_hit'?Math.min(...['Physical','Fire','Cold','Lightning','Chaos'].map(k=>a.run.output[k+'MaximumHitTaken']??0)):selectedDamage(a.run).value;
       const pick=attempts.filter(a=>a.eligible).sort((a,b)=>val(b)-val(a))[0];
       if(pick){fs.copyFileSync(pick.target,xml);final=pick.run;authorItems=false;const now=readBuild(xml);finalGroups.splice(0,finalGroups.length,...now.groups.filter(g=>g.enabled&&!g.source).map(g=>typedGroup({...g,main:g.index===now.main_socket_group,gems:g.gems.filter(x=>x.enabled)},gems)));}
       architectureRepair={selected:pick?.kind??null,attempts:attempts.map(a=>({kind:a.kind,changes:a.changes,xml:path.relative(projectRoot,a.target),calculation_id:a.run?.calculation_id??null,state_key:a.state?.key??null,eligible:a.eligible,failures:a.state?.validation.failures??null,resources:a.state?.checks.resources??null,error:a.error??null})),basis:'legal item pool, exact tree/resource alternatives; main damage link preserved, no cadence assumption'};
@@ -1222,7 +1340,7 @@ export function repairSeed({ r, job, dir, request, gems, budget, concurrency, li
 // Wave 4 (O): price-class tie-break over the passing prototypes; the chosen one is moved to the head of the front
 // when it is a front member (a dominated prototype is reported, never promoted). Returns the report record or null.
 export function priceTieBreakReport(results, front, request) {
-  const opt = request.price_tie_break ?? {}, priority = request.preferences?.priority ?? 'boss_dps';
+  const opt = request.price_tie_break ?? {}, priority = request.preferences?.priority ?? 'balanced';
   if (opt.enabled === false || priority === 'cost') return opt.enabled === false ? { applied: false, reason: 'disabled' } : { applied: false, reason: 'cost_priority' };
   const passed = results.filter(r => r.status === 'passed' && r.metrics);
   if (passed.length < 2) return { applied: false, reason: passed.length ? 'single_passing_prototype' : 'no_passing_prototype' };
@@ -1254,7 +1372,7 @@ export function prototypeFlags(m) {
     flags.push('mana_deficit: ' + m.mana_sustain + '/s; continuous main-skill use is not sustained by mana; inspect the required summon/cast frequency');
   return flags;
 }
-export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, concurrency = defaultConcurrency, out = null, links = 6, lab = true, onlyGems = null, seed = 'both', seedCards = () => null, novelty = true, checkpoint = null, noProgressLimit = 8, localPrices = null } = {}) {
+export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, concurrency = defaultConcurrency, out = null, links = 6, lab = true, onlyGems = null, seed = 'none', seedCards = () => null, novelty = true, checkpoint = null, noProgressLimit = 8, localPrices = null } = {}) {
   B.validateRequest(request);
   localPrices ??= request.local_prices ? importLocalQuotes(request.local_prices) : null;
   B.assertSupportedCriteria(request);
@@ -1266,7 +1384,21 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
   if(request.local_base_xml)return generateLocalPackages({request,localPrices,out,budgetCalcs,checkpoint});
   if (!Number.isSafeInteger(noProgressLimit) || noProgressLimit < 1) throw Error('noProgressLimit must be a positive integer');
   if (!['both', 'only', 'none'].includes(seed)) throw new Error('--seed must be both|only|none');
-  if (!request.classes.length) throw new Error('request has no ascendancy; pass --ascendancy A[,B] or name one in the profile');
+  // Plan revision 5: the main skill is the basis of a request; with no ascendancy named the lab chooses them itself.
+  // A required ascendancy notable names its ascendancy.
+  if (!request.classes.length && request.required_nodes?.length) {
+    const ascOf = [...new Set(request.required_nodes.map(name => [...loadTree().nodes.values()].find(n => n.ascendancy && n.name?.toLowerCase() === name.toLowerCase())?.ascendancy).filter(a => B.ASCENDANCY_CLASS[a]))];
+    if (ascOf.length) request.classes = ascOf.map(a => ({ class: B.ASCENDANCY_CLASS[a], ascendancy: a }));
+  }
+  if (!request.classes.length) {
+    if (!request.skill) throw new Error('request needs the main skill (skill) or an ascendancy');
+    request.classes = chooseAscendancies(request);
+    if (!request.classes.length) throw new Error('no ascendancy could be chosen for ' + request.skill + '; name one');
+  }
+  if (request.required_nodes?.length) {
+    const t0 = loadTree(), unknown = request.required_nodes.filter(name => request.classes.every(c => requiredNodeIds(t0, { required_nodes: [name] }, c.ascendancy).missing.length));
+    if (unknown.length) throw new Error('required_nodes not found as a 3.30 keystone/notable of the tree or of the requested ascendancies: ' + unknown.join(', '));
+  }
   const started = Date.now();
   const runId = `${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}-${slug(request.classes.map(c => c.ascendancy).join('-'))}`;
   const dir = path.resolve(out ?? path.join(projectRoot, 'research/lab/designs', runId));
@@ -1291,6 +1423,7 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
   // 1. candidates (code), theme filter (relaxed when fewer than `limit` meet every requested theme)
   const cand = candidates(request, { gems, t });
   let pool = cand.rows.filter(r => (!onlyGems || onlyGems.includes(r.gem)) && (request.skill == null || [r.gem,r.skill].some(x => x?.toLowerCase() === request.skill.toLowerCase())));
+  if (request.corpus_hints !== false) for (const r of pool) r.hints = hintsForRow(r, gems, t);
   const full = pool.filter(r => !r.themes_missing.length);
   const themeFilter = request.themes.length ? (full.length >= limit ? 'all_themes_met' : 'relaxed') : 'none';
   if (request.themes.length && full.length >= limit) pool = full;
@@ -1412,7 +1545,7 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
   // the held reserve plus what the jobs left, never from the final-check reserve.
   const seedRepairs = { schema: SEED_REPAIR_SCHEMA, reserve: seedRepairCalcs, used: 0, options: { min_ratio: repairOptions.min_ratio, max_seeds: repairOptions.max_seeds, per_seed_calcs: repairOptions.per_seed_calcs }, rows: [] };
   if (repairOptions.enabled !== false && seedJobs.size) {
-    const metric = ['boss_dps', 'ehp', 'weakest_max_hit'].includes(request.preferences?.priority) ? request.preferences.priority : 'boss_dps';
+    const metric = ['balanced', 'boss_dps', 'ehp', 'weakest_max_hit'].includes(request.preferences?.priority) ? request.preferences.priority : 'balanced';
     const bestOf = () => results.filter(r => r.status === 'passed' && Number.isFinite(r.metrics?.[metric])).reduce((b, r) => !b || r.metrics[metric] > b.value ? { id: r.id, value: r.metrics[metric] } : b, null);
     const order = results.filter(r => r.status === 'rejected' && r.seed && r.metrics).sort((a, b) => (b.metrics[metric] ?? -Infinity) - (a.metrics[metric] ?? -Infinity));
     const repairStart = control.used;
@@ -1575,7 +1708,7 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
   const passed = results.filter(r => r.status === 'passed').map(r => ({ id: r.id, ...r.metrics }));
   const objectives = novelty ? [...B.DEFAULT_OBJECTIVES, { key: 'novelty', dir: 'max' }] : B.DEFAULT_OBJECTIVES;
   const front = B.paretoFront(passed, objectives);
-  const priority=request.preferences?.priority;
+  const priority=request.preferences?.priority??'balanced';
   if(priority)front.front.sort((a,b)=>{const value=r=>{if(priority!=='cost')return r[priority]??null;const ledger=results.find(x=>x.id===r.id)?.budget?.complete_kit;return ['priced','within_budget'].includes(ledger?.status)?ledger.exact_chaos?.high??null:null;};const x=value(a),y=value(b);return x==null?y==null?0:1:y==null?-1:(priority==='cost'?1:-1)*(x-y);});
   // Wave 4 (O, SYSTEM-ROADMAP P2): within request.price_tie_break.threshold (default 10% of the priority metric and
   // of EHP) of the strongest passing prototype, the one with more confirmed price positions in its complete-kit ledger
@@ -1745,9 +1878,11 @@ export function verifyExample({ id, limit = 6, screen = 24, budgetCalcs = 200, c
 }
 
 // ---------- CLI ----------
+// A corpus build is never the answer (user decision 2026-12-12): seeds join a workflow only when named explicitly.
+export const workflowSeed = options => options['generation-seed'] ?? 'none';
 export function designCommand(rest) {
   const [op = 'help', ...args] = rest;
-  if(op==='workflow'){const {options}=flags(args,['request','out','generation-calcs','refinement-calcs','generation-limit','generation-screen','generation-seed'],[]);if(!options.request||!options.out)throw Error('design workflow requires --request and --out');const request=B.validateRequest(readJson(path.resolve(options.request)));B.assertSupportedCriteria(request);const result=workflow({request,out:options.out,generationCalcs:Number(options['generation-calcs']??40),refinementCalcs:Number(options['refinement-calcs']??12),localPrices:request.local_prices?importLocalQuotes(request.local_prices):null,generationLimit:Number(options['generation-limit']??3),generationScreen:Number(options['generation-screen']??6),generationSeed:options['generation-seed']??'both',run:generate});return {status:result.status,selected:result.selected,prototype:result.prototype,certified:result.certified,stages:result.stages,report:path.join(options.out,'report.json'),guide:result.prototype?path.join(options.out,'guide-RU.md'):null};}
+  if(op==='workflow'){const {options}=flags(args,['request','out','generation-calcs','refinement-calcs','generation-limit','generation-screen','generation-seed'],[]);if(!options.request||!options.out)throw Error('design workflow requires --request and --out');const request=B.validateRequest(readJson(path.resolve(options.request)));B.assertSupportedCriteria(request);const result=workflow({request,out:options.out,generationCalcs:Number(options['generation-calcs']??40),refinementCalcs:Number(options['refinement-calcs']??12),localPrices:request.local_prices?importLocalQuotes(request.local_prices):null,generationLimit:Number(options['generation-limit']??3),generationScreen:Number(options['generation-screen']??6),generationSeed:workflowSeed(options),run:generate});return {status:result.status,selected:result.selected,prototype:result.prototype,certified:result.certified,stages:result.stages,report:path.join(options.out,'report.json'),guide:result.prototype?path.join(options.out,'guide-RU.md'):null};}
   if (op === 'job') return jobCommand(args, (stage, job, out) => stage === 'candidates' ? (() => { if(job.request.local_base_xml)return {total:1,top:[{source:'local_base_xml'}],excluded:[]};const c=candidates(job.request); return {total:c.rows.length,top:c.rows.slice(0,job.limits.screen),excluded:c.excluded}; })() : (() => {
     const report=generate({request:job.request,budgetCalcs:job.limits.budget_calcs,limit:job.limits.limit,screen:job.limits.screen,out,lab:false,checkpoint:{stopped:()=>fs.existsSync(path.join(out,'..','stop')),stopFile:path.join(out,'..','stop'),wallTimeMs:job.limits.wall_time_ms??null}});
     for(const row of report.prototypes??[])if(row.xml){
@@ -1761,7 +1896,7 @@ export function designCommand(rest) {
   if (op === 'optimize') return optimizeCommand(rest);
   if (op === 'search') return searchCommand(rest,loadGems());
   if (op === 'reverse') return reverseCommand(rest);
-  const { positional, options } = flags(args, ['profile', 'request', 'ascendancy', 'themes', 'limit', 'screen', 'budget-calcs', 'level', 'map-tier', 'out', 'concurrency', 'example', 'gems', 'links', 'seed','local-prices'], ['no-lab', 'prototype', 'no-novelty','no-joint-search']);
+  const { positional, options } = flags(args, ['profile', 'request', 'ascendancy', 'themes', 'limit', 'screen', 'budget-calcs', 'level', 'map-tier', 'out', 'concurrency', 'example', 'gems', 'links', 'seed','local-prices','skill','require-node','budget','priority'], ['no-lab', 'prototype', 'no-novelty','no-joint-search']);
   const int = (v, d, name) => { if (v == null) return d; const x = Number(v); if (!Number.isInteger(x) || x < 1) throw new Error(`--${name} must be a positive integer`); return x; };
   if (op === 'help') return { usage: designHelp };
   if (op === 'request' || op === 'generate' || op === 'candidates') {
@@ -1769,14 +1904,19 @@ export function designCommand(rest) {
     if (options.request) request = B.validateRequest(readJson(path.resolve(options.request)));
     else {
       // The system is not tied to one build: the request comes from an explicit profile or request file.
-      if (!options.profile) throw new Error(`design ${op} needs --profile <build.json | build id> or --request <req.json>`);
+      // Plan revision 5: the main skill alone is a request; class, nodes, budget and priority are optional.
+      if (!options.profile && !options.skill) throw new Error(`design ${op} needs --skill "<active skill gem>", --profile <build.json | build id> or --request <req.json>`);
       const prof = options.profile;
-      const file = path.resolve(prof);
-      const build = fs.existsSync(file) ? readJson(file) : loadBuild(prof);
+      const file = prof ? path.resolve(prof) : null;
+      const build = !prof ? {} : fs.existsSync(file) ? readJson(file) : loadBuild(prof);
       request = B.requestFromProfile(build, { level: options.level ? int(options.level, null, 'level') : null, mapTier: options['map-tier'] ? int(options['map-tier'], null, 'map-tier') : null });
     }
     if(options['no-joint-search'])request.joint_search=false;
     if (options.ascendancy) request.classes = options.ascendancy.split(',').map(a => ({ ascendancy: a.trim() }));
+    if (options.skill) request.skill = options.skill;
+    if (options['require-node']) request.required_nodes = options['require-node'].split(',').map(s => s.trim()).filter(Boolean);
+    if (options.budget) request.budget = parseBudget(options.budget);
+    if (options.priority) request.preferences = { ...(request.preferences ?? {}), priority: options.priority };
     if (options.themes) request.themes = options.themes.split(',').map(s => s.trim()).filter(Boolean);
     B.validateRequest(request);
     if (op === 'request') return { request, blueprint_schema: B.BLUEPRINT_SCHEMA, success_criteria: B.successCriteria(request) };
@@ -1787,7 +1927,7 @@ export function designCommand(rest) {
     }
     return generate({ request, limit: int(options.limit, 6, 'limit'), screen: int(options.screen, 24, 'screen'), budgetCalcs: int(options['budget-calcs'], 1000, 'budget-calcs'),
       concurrency: int(options.concurrency, defaultConcurrency, 'concurrency'), out: options.out ?? null, lab: !options['no-lab'], links: int(options.links, 6, 'links'),
-      localPrices:options['local-prices']?importLocalQuotes(options['local-prices']):null, onlyGems: options.gems ? options.gems.split(',').map(s => s.trim()) : null, seed: options.seed ?? 'both', novelty: !options['no-novelty'] });
+      localPrices:options['local-prices']?importLocalQuotes(options['local-prices']):null, onlyGems: options.gems ? options.gems.split(',').map(s => s.trim()) : null, seed: options.seed ?? 'none', novelty: !options['no-novelty'] });
   }
   if (op === 'verify') {
     if (!options.example) throw new Error('design verify --example <id> required');
@@ -1808,10 +1948,10 @@ export const designHelp = {
   'design search <xml> [--budget-calcs 64] [--width 4] [--rounds 4] [--mode beam|greedy] [--out dir] [--max-chaos N]':'Bounded whole-build PoB beam search: connected tree routes, masteries, support/item/jewel/cluster/flask/aura moves, compatible packages, Pareto candidates and flask-off validation; max-chaos omits paid edits without a complete price ledger',
   ...optimizeHelp,
   ...reverseHelp,
-  'design request [--profile <build.json> | --request req.json] [--ascendancy A,B] [--themes t1,t2] [--level N] [--map-tier N]': 'Build Request Mode: structured request from the profile (unknown = null, defaults listed in assumptions), blueprint schema id and success criteria',
+  'design request --skill "<active skill gem>" [--ascendancy A,B] [--require-node "Name,Name"] [--budget 20div] [--priority balanced|boss_dps|ehp|weakest_max_hit|cost] | [--profile <build.json> | --request req.json] [--ascendancy A,B] [--themes t1,t2] [--level N] [--map-tier N]': 'Build Request Mode: structured request from the profile (unknown = null, defaults listed in assumptions), blueprint schema id and success criteria',
   'design candidates [same request options] [--limit 30]': 'Main-skill candidates from the knowledge DB x requested ascendancies: theme/axis/ascendancy-synergy score and excluded skills with reasons (no engine)',
   'design generate --request request.json (local_base_xml, local_prices, budget chaos; optional local_plans, preferences.priority, robustness {budget_calcs, mandatory_scenarios}; local_base_xml may list 2..4 XMLs, searched with equal shares) [--budget-calcs N] [--out dir]': 'Local path: bounded search or plan bundles on one base XML (or equal shares over 2..4 bases), complete-kit ledger, quote-requests.json, optional robustness stage on the selected XML with its own limit',
-  'design generate [same request options] [--no-joint-search] [--limit 6] [--screen 24] [--budget-calcs 1000] [--links 6] [--gems id,id] [--seed both|only|none] [--no-novelty] [--no-lab] [--out dir]': 'Candidates -> (scratch: greedy axis tree + generic rare kit; corpus seed: tree/items/jewels/flasks/masteries of the closest corpus build of the ascendancy with only the main group replaced; --seed both by default) -> structural novelty vs the corpus as an extra Pareto axis (--no-novelty off) -> PoB screen -> PoB-probed supports/auras/curse enabler -> joint tree/item refinement (default since the S7 comparison; --no-joint-search off) -> T-tier boss/rare encounters -> hard filters -> Pareto front; Blueprints, XML and report in research/lab/designs/<run>/, rejected prototypes as lab failures',
+  'design generate [same request options] [--no-joint-search] [--limit 6] [--screen 24] [--budget-calcs 1000] [--links 6] [--gems id,id] [--seed none|both|only (default none: corpus builds are hints, not prototypes)] [--no-novelty] [--no-lab] [--out dir]': 'Candidates -> (scratch: greedy axis tree + generic rare kit; corpus seed: tree/items/jewels/flasks/masteries of the closest corpus build of the ascendancy with only the main group replaced; --seed both by default) -> structural novelty vs the corpus as an extra Pareto axis (--no-novelty off) -> PoB screen -> PoB-probed supports/auras/curse enabler -> joint tree/item refinement (default since the S7 comparison; --no-joint-search off) -> T-tier boss/rare encounters -> hard filters -> Pareto front; Blueprints, XML and report in research/lab/designs/<run>/, rejected prototypes as lab failures',
   'design verify --example <id> [--prototype] [--limit N] [--screen N] [--budget-calcs N]': 'Generator check: synthetic request from a reference example (class + main-skill structure, name withheld); reports the rank of the reference skill and, with --prototype, whether it reaches the prototype stage',
   'design show <run-dir>': 'Stored report of a design run'
 };

@@ -30,7 +30,7 @@ export const SCOREBOARD_SCHEMA = 'poe-scoreboard/1';
 // 26.11.2026 probe: 40 generation calcs left corpus seeds unevaluated (share below the 9-calc seed minimum) and the scratch
 // prototype failed requirements; package 35 used 160. refinement 24 = up to three verified architectures x 8.
 // robustness 30: a complete check of a probe prototype used 26 (6 stopped after the boss/rare scenarios).
-export const DEFAULT_POLICY = Object.freeze({ generation_calcs: 160, refinement_calcs: 24, robustness_calcs: 30, generation_limit: 3, generation_screen: 6, generation_seed: 'both' });
+export const DEFAULT_POLICY = Object.freeze({ generation_calcs: 160, refinement_calcs: 24, robustness_calcs: 30, generation_limit: 3, generation_screen: 6, generation_seed: 'none' });
 
 const base = (ascendancy, skill, extra = {}) => ({ schema: 'poe-design-request/1', classes: [{ ascendancy }], skill, themes: [], avoid_themes: [], level: 95, map_tier: 16,
   assumptions: ['Neutral scoreboard task; no personal profile; stated criteria are test conditions, not user preferences'], ...extra });

@@ -30,7 +30,7 @@ export function prototypeHandoff(rows,request){
    pool.push({...row,prototype_gate:gate,certified:false});
   }catch{continue;}
  }
- const priority=request.preferences?.priority??'boss_dps';
+ const priority=request.preferences?.priority??'balanced';
  const cost=r=>r.ledger?.status==='within_budget'||r.ledger?.status==='priced'?r.ledger.exact_chaos?.high:null;
  const value=r=>priority==='cost'?cost(r):r.metrics?.[priority];
  pool.sort((a,b)=>{const x=value(a),y=value(b);return x==null?y==null?0:1:y==null?-1:(priority==='cost'?1:-1)*(x-y);});
@@ -47,7 +47,7 @@ export function robustnessMatches(r,xml,state){
  return r?.xml_sha256===createHash('sha256').update(xml).digest('hex')&&r.baseline?.engine!=null&&r.baseline?.contract!=null&&JSON.stringify(r.baseline.engine)===JSON.stringify(state.versions?.engine)&&r.baseline.contract===state.versions?.contract&&r.baseline.scenario===state.scenario?.name&&JSON.stringify(r.baseline.config)===JSON.stringify(state.scenario?.config);
 }
 export function workflow(options){return withOperation(()=>workflowUnlocked(options));}
-function workflowUnlocked({request,out,generationCalcs=40,refinementCalcs=12,run,localPrices=null,generationLimit=3,generationScreen=6,generationSeed='both'}){
+function workflowUnlocked({request,out,generationCalcs=40,refinementCalcs=12,run,localPrices=null,generationLimit=3,generationScreen=6,generationSeed='none'}){
  if(!Number.isInteger(generationLimit)||generationLimit<1||generationLimit>3||!Number.isInteger(generationScreen)||generationScreen<generationLimit||generationScreen>24||!['none','both','only'].includes(generationSeed))throw Error('Invalid bounded generation selection');
  for(const n of [generationCalcs,refinementCalcs])if(!Number.isInteger(n)||n<4)throw Error('Workflow stage limits must be integers >= 4');
  if(request.robustness&&(!Number.isInteger(request.robustness.budget_calcs)||request.robustness.budget_calcs<3))throw Error('Workflow robustness budget_calcs must be an integer >= 3');

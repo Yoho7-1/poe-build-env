@@ -148,7 +148,7 @@ export function requestFromProfile(build, { level = null, mapTier = null } = {})
     content: strList(p.preferred_content), goals: strList(p.goals),
     assumptions
   };
-  if (!req.classes.length) assumptions.push('no ascendancy named: generator considers every ascendancy (slow); pass --ascendancy');
+  if (!req.classes.length) assumptions.push('no ascendancy named: the lab chooses ascendancies for the skill (corpus use, then node score)');
   if (req.budget && req.platform == null) assumptions.push('platform not given: prices use the project market platform pc (dated local snapshots); rare items are band estimates');
   return validateRequest(req);
 }
@@ -175,6 +175,10 @@ export function validateRequest(r) {
     if (r[key] != null && !isObj(r[key])) throw new Error('request.' + key + ' must be an object or null');
     r[key] ??= null;
   }
+  // Plan revision 5: keystones/notables (tree or ascendancy) the build must allocate; checked against the tree by the generator.
+  if (r.required_nodes != null && (!Array.isArray(r.required_nodes) || r.required_nodes.some(x => typeof x !== 'string' || !x.trim()))) throw new Error('request.required_nodes must be an array of keystone/notable names');
+  r.required_nodes = r.required_nodes ?? [];
+  if (r.corpus_hints != null && typeof r.corpus_hints !== 'boolean') throw new Error('request.corpus_hints must be a boolean');
   for (const key of ['league', 'skill']) {
     if (r[key] != null && typeof r[key] !== 'string') throw new Error('request.' + key + ' must be a string or null');
     r[key] ??= null;
@@ -361,7 +365,7 @@ const MINIMUM_METRICS = ['boss_dps', 'rare_dps', 'ehp', 'weakest_max_hit', 'life
 export function assertSupportedCriteria(request) {
   // A named league constrains the quote market; it does not establish acquisition.
   // Final delivery requires the shared feasibility/ledger gate.
-  if(request.preferences) for(const [key,value] of Object.entries(request.preferences)) if(value!=null && (key!=='priority' || !['cost','boss_dps','weakest_max_hit','ehp'].includes(value))) throw Error('Supported preferences: priority cost|boss_dps|weakest_max_hit|ehp');
+  if(request.preferences) for(const [key,value] of Object.entries(request.preferences)) if(value!=null && (key!=='priority' || !['balanced','cost','boss_dps','weakest_max_hit','ehp'].includes(value))) throw Error('Supported preferences: priority balanced|cost|boss_dps|weakest_max_hit|ehp');
   for (const [key, value] of Object.entries(request.minimum_requirements ?? {})) {
     if (value == null) continue;
     if (!MINIMUM_METRICS.includes(key) || !Number.isFinite(value)) throw Error('Unsupported minimum requirement: ' + key);

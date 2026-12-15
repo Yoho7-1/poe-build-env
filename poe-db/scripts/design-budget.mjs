@@ -5,9 +5,10 @@
 //  2. how the generation budget is split between architectures: a cheap evaluation of several, then the rest for the
 //     best one, instead of equal shares that are too small for every one of them.
 export const STEPS = [
-  { id: 'cluster', min: 6, share: 0.08 }, { id: 'supports', min: 14, share: 0.18 }, { id: 'utility', min: 8, share: 0.10 },
-  { id: 'masteries', min: 6, share: 0.10 }, { id: 'jewels', min: 5, share: 0.04 }, { id: 'gear', min: 12, share: 0.16 }, { id: 'repairs', min: 14, share: 0.14 },
-  { id: 'kit', min: 18, share: 0.10 }, { id: 'uniques', min: 6, share: 0.07 }, { id: 'keystones', min: 4, share: 0.03 }];
+  { id: 'cluster', min: 6, share: 0.07 }, { id: 'supports', min: 14, share: 0.16 }, { id: 'utility', min: 8, share: 0.09 },
+  { id: 'masteries', min: 6, share: 0.09 }, { id: 'jewels', min: 5, share: 0.04 }, { id: 'gear', min: 12, share: 0.14 }, { id: 'repairs', min: 14, share: 0.13 },
+  { id: 'reserve', min: 14, share: 0.12 },
+  { id: 'kit', min: 18, share: 0.08 }, { id: 'uniques', min: 6, share: 0.05 }, { id: 'keystones', min: 4, share: 0.03 }];
 export const MIN_PROTOTYPE_CALCS = STEPS.reduce((n, s) => n + s.min, 0);
 
 export function stepPlan(total) {

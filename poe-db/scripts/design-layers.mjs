@@ -19,11 +19,12 @@ const round = (v, d = 0) => (v == null || !Number.isFinite(v) ? null : Math.roun
 export const bestDps = r => r && !r.error ? damageOf(r.output ?? {}, null, r.minion_output).best_dps ?? 0 : 0;
 export const unmetAttrs = r => [...new Set((r?.engine_warnings ?? []).map(w => /do not meet the (Strength|Dexterity|Intelligence) requirement/i.exec(w)?.[1]).filter(Boolean))].map(a => a.slice(0, 3).toLowerCase());
 export const sustainOf = r => coreMetrics.mana_sustain.read(r?.output ?? {});
+export const lifeSustainOf = r => coreMetrics.life_cost_sustain.read(r?.output ?? {}) ?? null; // null: no life cost
 export const cannotPay = r => { const o = r?.output ?? {}, pool = o.ManaCostPayablePool ?? o.ManaUnreserved; return o.ManaUnreserved < 0 || (pool != null && o.ManaCost != null && pool < o.ManaCost); };
 
 // ---------- layer value ----------
 // value = % DPS + % EHP (+ % movement speed for flasks) of the variant over its alternative on the same resource.
-export const valueOf = r => ({ dps: bestDps(r), ehp: r?.output?.TotalEHP ?? 0, ms: r?.output?.EffectiveMovementSpeedMod ?? 1, sustain: sustainOf(r) ?? 0, unmet: unmetAttrs(r).length });
+export const valueOf = r => ({ dps: bestDps(r), ehp: r?.output?.TotalEHP ?? 0, ms: r?.output?.EffectiveMovementSpeedMod ?? 1, sustain: sustainOf(r) ?? 0, life: lifeSustainOf(r), payable: !cannotPay(r), unmet: unmetAttrs(r).length });
 export function layerGain(a, b, { ms = false } = {}) {
   const pct = (x, y) => y > 0 ? (x / y - 1) * 100 : 0;
   const dps = pct(a.dps, b.dps), ehp = pct(a.ehp, b.ehp), mv = ms ? pct(a.ms, b.ms) : 0;
@@ -32,14 +33,19 @@ export function layerGain(a, b, { ms = false } = {}) {
 // A layer whose removal breaks mana sustain or attribute requirements is kept.
 export function layerGuard(withV, without) {
   if (withV.sustain >= 0 && without.sustain < 0) return 'removing it leaves mana unsustained';
+  if (without.life < 0 && !(withV.life < 0)) return 'removing it leaves the life cost unsustained';
+  if (without.payable === false && withV.payable !== false) return 'removing it leaves the skill cost or reservation unpaid';
   if (without.unmet > withV.unmet) return 'removing it leaves attribute requirements unmet';
   return null;
 }
 // The other direction: a layer whose presence breaks mana sustain is not taken, whatever it gains (a deficit build is rejected).
 export const layerBreaksMana = (withV, without) => withV.sustain < 0 && without.sustain >= 0;
+// The same for a life cost without recovery and for a cost or reservation the pool cannot pay.
+export const layerBreaksCost = (withV, without) => (withV.life < 0 && !(without.life < 0)) || (withV.payable === false && without.payable !== false);
 export function decideLayer(withV, without, opts = {}) {
   const gain = layerGain(withV, without, opts), guard = layerGuard(withV, without);
   if (layerBreaksMana(withV, without)) return { taken: false, gain, guard: 'it leaves mana unsustained' };
+  if (layerBreaksCost(withV, without)) return { taken: false, gain, guard: 'it leaves the life cost or the reservation unpaid' };
   return { taken: gain.total > 0 || !!guard, gain, guard };
 }
 // decided_by says what settled the layer, so a reader (and the basics check) never has to parse the prose reason:
@@ -202,7 +208,9 @@ export function probePriorKeystones({ ctx, file, row, request, t, gems, budget, 
     if (rb && !rb.error && layerGain(valueOf(rb), v0).total > pos[0].gain.total) { pick = pos.slice(0, 2); pickR = rb; pickG = both; }
   }
   // The keystone tree replaces the prototype only when it also beats the prototype as built (not just the regrowth).
-  if (pick.length && layerGain(valueOf(pickR), valueOf(final)).total > 0) {
+  // The probe compares two regrown trees; the prototype itself may still pay what both of them cannot.
+  const against = pick.length ? decideLayer(valueOf(pickR), valueOf(final)) : null;
+  if (pick.length && against.gain.total > 0 && !layerBreaksMana(valueOf(pickR), valueOf(final)) && !layerBreaksCost(valueOf(pickR), valueOf(final))) {
     finalChanges = pickG.c; final = pickR; proto.force = [...(proto.force ?? []), ...pick.map(x => x.id)]; proto.tree = pickG.p.tree;
   } else pick = [];
   for (const x of rows) layers.push(layerRecord(`keystone:${x.node}`, pick.includes(x), x.gain, alt,

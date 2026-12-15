@@ -26,6 +26,7 @@ export function loadHintCards({ cards = cardDirectory(), minLevel = 85 } = {}) {
     if (c.kind !== 'build_card' || (c.identity?.level ?? 0) < minLevel || !c.skills?.main?.name) continue;
     rows.push({ id: c.signature ?? f.slice(0, 16), pob: c.identity?.pob_sha256 ?? null, file: c.identity?.file ?? null, ascendancy: (a => normalizeAscendancy(a) ?? a)(c.identity?.ascendancy ?? c.features?.ascendancy ?? null),
       class: c.identity?.class ?? null, skill: c.skills.main.name, minion: !!c.skills.main.minion, tags: c.skills.main.tags ?? [],
+      utility: [...new Set((c.skills.active ?? []).filter(a => !a.item_granted && a.name !== c.skills.main.name).map(a => a.name))],
       supports: (c.skills.main.supports ?? []).map(baseGemName), keystones: c.tree?.keystones ?? [], ascendancy_notables: c.tree?.ascendancy_notables ?? [],
       uniques: (c.items?.equipped ?? []).filter(e => e.rarity === 'UNIQUE').map(e => ({ slot: e.slot, name: String(e.name).split(',')[0].trim() })),
       dps: c.damage?.effective_dps ?? null, ehp: c.defense?.ehp ?? null, pool: c.defense?.pool ?? null });
@@ -102,6 +103,7 @@ export function designHints({ skill, tags = [], ascendancy = null, t = null, row
     supports: tally(r, x => x.supports).slice(0, top), keystones: tally(r, x => x.keystones).slice(0, 8),
     ascendancy_notables: tally(ascendancy ? ascendancyRows(rows, { skill, tags, ascendancy }) : r, x => x.ascendancy_notables).slice(0, 8),
     tree_notables: tree ? tally(r.filter(x => tree.has(x.id)), x => tree.get(x.id)).slice(0, 24) : null,
+    utility: tally(r, x => x.utility ?? []).slice(0, 40),
     uniques: uniquesBySlot, defence_pool: tally(r, x => [x.pool].filter(Boolean)).slice(0, 3),
     // Strength reference over every ascendancy: the skill's own builds, else the nearest by tags (weak_reference).
     yardstick: yardstick ? skillYardstick(matchCards(rows, { skill, tags }).rows, yardstick.rows) : null };

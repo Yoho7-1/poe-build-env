@@ -53,9 +53,10 @@ export const INTENTS = {
 };
 
 // Pure: choose one mod per intent from pool types [{type, side, groups, tiers:[{id,text}]}].
-export function pickMods(types, intents, ctx, tier = KIT_TIER) {
+export function pickMods(types, intents, ctx, tier = KIT_TIER, limit = 6) {
   const used = { prefix: 0, suffix: 0 }, groups = new Set(), mods = [], missing = [];
   for (const intent of intents) {
+    if (mods.length >= limit) break;
     const def = INTENTS[intent];
     if (!def) throw new Error(`Unknown kit intent ${intent}`);
     const pats = typeof def === 'function' ? def(ctx) : def;
@@ -70,6 +71,11 @@ export function pickMods(types, intents, ctx, tier = KIT_TIER) {
   return { mods, missing };
 }
 
+// Two kit levels. strong: the default without a budget. affordable: a stated budget (or request.constraints.kit) asks for
+// commoner rares - lower tier, at most four affixes, no gem-level affix. Neither is a price: the ledger prices the result.
+export const KIT_LEVELS = { strong: { tier: KIT_TIER, limit: 5, planned: 6, banned: null }, affordable: { tier: 5, limit: 4, planned: 4, banned: /SkillGemLevel$/ } };
+export const kitLevelOf = request => request?.constraints?.kit ?? (Number.isFinite(request?.budget?.amount) ? 'affordable' : 'strong');
+const levelOf = name => { const l = KIT_LEVELS[name ?? 'strong']; if (!l) throw new Error(`Unknown kit level ${name}: strong|affordable`); return l; };
 // A generated rare stops at five explicit affixes: six wanted ones of this tier are not a realistic default item.
 export const KIT_MAX_MODS = 5;
 // Pure: add affix types in the given order to the open sides of an item.
@@ -86,10 +92,10 @@ export function fillMods(types, mods, fill, tier = KIT_TIER, limit = KIT_MAX_MOD
 }
 // Affix types that fit an open side of at least one kit item: [{type, side, text}].
 export function fillCandidates(args) {
-  const cat = itemCatalog(), ctx = kitContext(args), out = new Map();
+  const cat = itemCatalog(), ctx = kitContext(args), out = new Map(), level = levelOf(args.level);
   for (const [, name, intents] of kitPlan(args)) {
-    const types = itemPool({ base: resolveBase(cat, name), item_level: 84, tiers: 20, limit: 500 }, cat).types, { mods } = pickMods(types, intents, ctx);
-    for (const t of types) if (!out.has(t.type) && fillMods(types, mods, [t.type]).length > mods.length) out.set(t.type, { type: t.type, side: t.side, text: t.tiers[Math.min(KIT_TIER, t.tiers.length) - 1].text });
+    const types = itemPool({ base: resolveBase(cat, name), item_level: 84, tiers: 20, limit: 500 }, cat).types.filter(t => !level.banned?.test(t.type)), { mods } = pickMods(types, intents, ctx, level.tier, level.planned);
+    for (const t of types) if (!out.has(t.type) && fillMods(types, mods, [t.type], level.tier, level.limit).length > mods.length) out.set(t.type, { type: t.type, side: t.side, text: t.tiers[Math.min(level.tier, t.tiers.length) - 1].text });
   }
   return [...out.values()];
 }
@@ -207,22 +213,24 @@ export function eldritchValue(text, axes, family) {
 
 const kitCache = new Map();
 // axes: generator scaling axes [{axis, pattern, weight}] (eldritch implicit choice); without axes no eldritch implicits.
-export function itemKit({ attr, family, damageTypes, form, needAttrs = [], manaRegen = false, manaLeech = false, axes = null, fill = [] }) {
-  const key = JSON.stringify({ fill, attr, family, damageTypes, form, needAttrs, manaRegen, manaLeech, axes: axes?.map(a => [a.axis, a.weight]) ?? null });
+export function itemKit({ attr, family, damageTypes, form, needAttrs = [], manaRegen = false, manaLeech = false, axes = null, fill = [], first = [], level = 'strong' }) {
+  // first: [{type, count}] affixes a later choice needs (attributes of a utility gem) on `count` items, before the fill.
+  const key = JSON.stringify({ fill, first, level, attr, family, damageTypes, form, needAttrs, manaRegen, manaLeech, axes: axes?.map(a => [a.axis, a.weight]) ?? null });
   if (kitCache.has(key)) return kitCache.get(key);
   const cat = itemCatalog(), notes = [];
   const ctx = kitContext({ attr, damageTypes });
-  const replace_items = [], bases = [];
+  const replace_items = [], bases = [], need = first.map(x => ({ ...x })), lv = levelOf(level);
   for (const [slot, name, intents, sockets] of kitPlan({ attr, family, form, needAttrs, manaRegen, manaLeech })) {
     const base = resolveBase(cat, name);
-    let types = itemPool({ base, item_level: 84, tiers: 20, limit: 500 }, cat).types;
+    let types = itemPool({ base, item_level: 84, tiers: 20, limit: 500 }, cat).types.filter(t => !lv.banned?.test(t.type));
     let mods, missing, r, implicits;
     const eld = axes?.length && ELDRITCH_SLOTS.includes(slot) ? pickEldritch(eldritchPool(cat, base), text => eldritchValue(text, axes, family)) : null;
     if (eld) implicits = Object.values(eld).map(e => e.id);
     // A type the builder cannot export (violation names the mod) is removed from the pool and the intent re-picked.
     for (let attempt = 0; attempt < 8; attempt++) {
-      ({ mods, missing } = pickMods(types, intents, ctx));
-      if (fill.length) mods = fillMods(types, mods, fill);
+      ({ mods, missing } = pickMods(types, intents, ctx, lv.tier, lv.planned));
+      for (const n of need) if (n.count > 0) mods = fillMods(types, mods, [n.type], lv.tier, lv.limit);
+      if (fill.length) mods = fillMods(types, mods, fill, lv.tier, lv.limit);
       r = buildItem({ base, item_level: 84, rarity: 'rare', roll: 'mid', mods: mods.map(m => m.id), sockets, ...(implicits ? { implicits } : {}) }, cat);
       if (r.legal) break;
       const bad = new Set(r.violations.map(v => mods.find(m => m.id === v.mod)?.type).filter(Boolean));
@@ -232,6 +240,7 @@ export function itemKit({ attr, family, damageTypes, form, needAttrs = [], manaR
     }
     if (missing.length) notes.push(`${slot} ${name}: no legal ${missing.join(', ')}`);
     if (!r.legal) throw new Error(`Kit item ${name} illegal: ${r.violations.map(v => `${v.code} ${v.detail ?? ''}`).join('; ').slice(0, 300)}`);
+    for (const n of need) if (n.count > 0 && mods.some(m => m.type === n.type && m.intent === 'fill')) n.count--;
     replace_items.push({ slot, text: r.text });
     bases.push(`${slot}: ${name} (${mods.map(m => m.type).join(', ')})${eld ? ` + eldritch ${Object.values(eld).map(e => e.type).join(' / ')}` : ''}`);
   }

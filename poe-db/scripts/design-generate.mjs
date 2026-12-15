@@ -7,7 +7,8 @@ import {marketContext} from './market-context.mjs';
 import {automaticLocalSearch} from './design-local-search.mjs';
 import {robustnessReport} from './design-robustness.mjs';
 import {summarise,explosionText,balancedScore} from './design-metrics.mjs';
-import {probeKitFill,repairResists} from './design-gear.mjs';
+import {probeKitFill,repairResists,repairLifeCost} from './design-gear.mjs';
+import {probeUtilityGems,freeSockets,placeFor} from './design-utility.mjs';
 import {stepPlan,triagePlan,bestTriage} from './design-budget.mjs';
 import {finalizeKits,rankPackages,tradeoffReport} from './price-finalize.mjs';
 import {kitManifest,quoteKit,importLocalQuotes} from './price-ledger.mjs';
@@ -43,7 +44,7 @@ import { foundationReport, chooseNormGroup, sustainComponents, corpusNorms } fro
 import { loadTree, rootsFor, distances, connectOne, allocationRoutes, treeSpecFields } from './tree-graph.mjs';
 import { designHints } from './design-hints.mjs';
 import { probeHintUniques } from './design-uniques.mjs';
-import { itemKit, KIT_TIER, ELDRITCH_SLOTS, ordinaryJewelTexts } from './design-kit.mjs';
+import { itemKit, KIT_LEVELS, kitLevelOf, ELDRITCH_SLOTS, ordinaryJewelTexts } from './design-kit.mjs';
 import {packAuraGroups,socketGroupIssues,physicalSocketPlans,socketedItemText,trimHandAddedGems} from './design-sockets.mjs';
 import {parsePhysicalSockets} from './physical-sockets.mjs';
 import {searchBuild,searchCommand} from './design-search.mjs';
@@ -274,7 +275,7 @@ function prototypeChanges(row, request, t, gems, { needAttrs = [], treeAttrs = [
   // Armour/jewellery attribute follows the class; gem attribute deficits are covered by the attribute repair.
   const attr = B.CLASS_ATTRIBUTES[row.class][0];
   // mana: kit mana affixes chosen by the WP11 mana repair ({regen, leech}); the flask-free constraint keeps regen on.
-  const kitArgs = { attr, family: row.family, damageTypes: row.damage_types, form: row.form, needAttrs, manaRegen: (!!request.constraints?.no_mana_flask && row.form !== 'minion') || !!mana.regen, manaLeech: !!mana.leech, axes: tree.axes, ...(row.kit_fill?.length ? { fill: row.kit_fill } : {}) };
+  const kitArgs = { attr, family: row.family, damageTypes: row.damage_types, form: row.form, needAttrs, manaRegen: (!!request.constraints?.no_mana_flask && row.form !== 'minion') || !!mana.regen, manaLeech: !!mana.leech, axes: tree.axes, level: kitLevelOf(request), ...(row.kit_fill?.length ? { fill: row.kit_fill } : {}), ...(row.kit_first?.length ? { first: row.kit_first } : {}) };
   const kit = itemKit(kitArgs);
   const changes = { tree: { allocate: tree.allocate, ascendancy_points: 8 }, replace_items: kit.replace_items,
     skills: { add_groups: [{ label: 'Main', slot: 'Body Armour', main: true, gems: [gemSpec(g)] }] } };
@@ -552,7 +553,7 @@ function blueprintOf({ row, request, proto, sup, util, finalGroups, m }) {
       replaceable: [...proto.kit.bases, ...[util.offence?.name, util.defence?.name].filter(Boolean)]
     },
     success_criteria: B.successCriteria(request),
-    assumptions: [...request.assumptions, `generic rare kit (tier ${KIT_TIER} mods from each base legal pool, ilvl 84, mid rolls), gems 20/20, no uniques; eldritch implicits (Exarch + Eater, tier 4 of 6, no Presence variants) on helmet/body/gloves/boots chosen by axis value; 5 kit flasks (utility automatic: Used when Charges reach full, charge sustain not modelled); masteries and one cluster jewel (PoB data enchant + legal notables), optionally with a smaller cluster in its inner socket, only where the corpus norm uses them and PoB shows a gain`, 'tree: three connected route strategies screened in PoB; heuristic prefilter, not exhaustive optimisation', 'core/implementation split is the generator plan, not an ablation result (run analyze ablate on the XML)'],
+    assumptions: [...request.assumptions, `generic rare kit, level ${kitLevelOf(request)} (tier ${KIT_LEVELS[kitLevelOf(request)].tier} mods from each base legal pool, at most ${KIT_LEVELS[kitLevelOf(request)].limit} filled affixes, ilvl 84, mid rolls), gems 20/20, no uniques; eldritch implicits (Exarch + Eater, tier 4 of 6, no Presence variants) on helmet/body/gloves/boots chosen by axis value; 5 kit flasks (utility automatic: Used when Charges reach full, charge sustain not modelled); masteries and one cluster jewel (PoB data enchant + legal notables), optionally with a smaller cluster in its inner socket, only where the corpus norm uses them and PoB shows a gain`, 'tree: three connected route strategies screened in PoB; heuristic prefilter, not exhaustive optimisation', 'core/implementation split is the generator plan, not an ablation result (run analyze ablate on the XML)'],
     not_modelled: ['clear speed (clear_score is a documented heuristic)', ...(m.explosions.length ? ['on-kill explosion damage is reported by PoB but not part of DPS'] : []), 'boss life per boss (TTK uses enemy database estimates)', 'rare item prices are band estimates over dated base prices (prices-model RARE_BANDS), not observations'],
     groups: finalGroups.map(gr => ({ label: gr.label, slot: gr.slot, gems: gr.gems.map(x => x.name) }))
   });
@@ -620,7 +621,8 @@ function repairPrototype({ file, row, request, t, gems, budget, concurrency, sta
   if ((sustainOf(final) ?? 0) < 0 && budget.left() > 0) {
     const k = manaKitRepair({ file, row, request, t, gems, budget, state: { final, finalChanges, proto } });
     steps.push(...k.steps); ({ final, finalChanges } = k.state);
-    if (k.state.mana) proto.mana = k.state.mana;
+    // The kit changed with the repair: later kit edits compare against it.
+    if (k.state.mana) { proto.mana = k.state.mana; proto.kitArgs = { ...proto.kitArgs, manaRegen: proto.kitArgs.manaRegen || !!k.state.mana.regen, manaLeech: !!k.state.mana.leech }; }
     sup.chosen = finalChanges.skills.add_groups[0].gems.slice(1).map(x => x.name);
   }
   // WP11: any self-cast/attack deficit -> corpus-derived candidates probed by PoB (design-layers.mjs).
@@ -694,7 +696,8 @@ function manaFallback({ file, gems, budget, concurrency, state, steps, after = n
   if (sustainOf(final) < 0 && auras.length && manaFallbackBudget.left() > 0) {
     const before = round(sustainOf(final), 1);
     const cands = ['Aura 2', 'Aura'].flatMap(label => { const others = finalChanges.skills.add_groups.filter(g => g.label !== label);
-      return auras.map(a => ({ a, slot: label, c: { ...finalChanges, skills: { ...finalChanges.skills, add_groups: [...others, { label, slot: label === 'Aura' ? 'Gloves' : 'Boots', gems: [gemSpec(a)] }] } } })); });
+      const place = placeFor(freeSockets({ ...finalChanges, skills: { ...finalChanges.skills, add_groups: others } }), 1);
+      return place ? auras.map(a => ({ a, slot: label, c: { ...finalChanges, skills: { ...finalChanges.skills, add_groups: [...others, { label, slot: place, gems: [gemSpec(a)] }] } } })) : []; });
     const res = batch(file, cands.map(x => x.c), manaFallbackBudget, concurrency);
     const best = cands.map(x => ({ ...x, r: res.get?.(x.c) })).filter(x => x.r && !x.r.error && sustainOf(x.r) >= 0 && !cannotPay(x.r)).sort((p, q) => bestDps(q.r) - bestDps(p.r))[0];
     if (best) {
@@ -727,7 +730,7 @@ function probeOrdinaryJewels({file,final,base,t,proto,row,budget,concurrency,res
 }
 
 function evaluateArchitecture({ dir, row, request, t, gems, budget, concurrency, links, masteryReserve = 0, cards = null, priors = [] }) {
-  row = { ...row }; delete row.kit_fill; // the affix ranking belongs to this evaluation
+  row = { ...row }; delete row.kit_fill; delete row.kit_first; // the affix ranking belongs to this evaluation
   // WP11: the prototype's budget share is split into step caps; what a step leaves stays for the next steps/prototypes.
   // The tail keeps SCRATCH_TAIL_CALCS for finishPrototype: socket layout run, saved run, export replay, boss + rare
   // encounters (S1: a tail of 3 left a passed prototype without boss/rare metrics).
@@ -808,6 +811,9 @@ function evaluateArchitecture({ dir, row, request, t, gems, budget, concurrency,
   const repairBudget = part('repairs');
   const repairs = repairPrototype({ file, row, request, t, gems, budget: repairBudget, concurrency, state: { final, finalChanges, proto, sup, util }, cards, ctx, manaBudget: repairBudget.sub(Math.max(12, Math.floor(repairBudget.left() * 0.6))) });
   ({ final, finalChanges } = repairs.state);
+  // After the mana repair: utility gems use only what the main skill leaves.
+  const extra = probeUtilityGems({ ctx, file, final, finalChanges, proto, row, request, gems, budget: part('reserve') });
+  ({ final, finalChanges } = extra); layers.push(...extra.layers);
   // WP11 kit layers on the finished kit: eldritch implicits, automatic flasks, anoint.
   let normAnoints = [];
   try { normAnoints = chooseNormGroup({ cards: cards ?? undefined, ascendancy: row.ascendancy, family: B.damageFormOf(proto.gem) === 'minion' ? 'minion' : proto.gem.types.includes('Attack') ? 'attack' : 'spell' }).norms.anoint.top.map(x => x.value); } catch { normAnoints = []; }
@@ -832,7 +838,9 @@ function evaluateArchitecture({ dir, row, request, t, gems, budget, concurrency,
   }
   // Uniques and a tree regrown for a keystone both take resistances away: repaired once, after the last of them.
   { const fixed = repairResists({ ctx, file, final, finalChanges, proto, row, budget });
-    ({ final, finalChanges } = fixed); if (fixed.step) repairs.steps.push(fixed.step); }
+    ({ final, finalChanges } = fixed); if (fixed.step) repairs.steps.push(fixed.step);
+    const paid = repairLifeCost({ ctx, file, final, finalChanges, proto, row, budget });
+    ({ final, finalChanges } = paid); if (paid.step) repairs.steps.push(paid.step); }
   // Kit layers and keystones can still turn a sustained prototype into a deficit (fix2: fireball, deadeye): last fallback.
   if (sustainOf(final) < 0) {
     ({ final, finalChanges } = manaFallback({ file, gems, budget, concurrency, state: { final, finalChanges, sup, util }, steps: repairs.steps, after: 'kit_layers' }));

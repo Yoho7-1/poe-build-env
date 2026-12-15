@@ -188,6 +188,7 @@ export function validateRequest(r) {
   validateRareReplacement(r.rare_replacement); r.rare_replacement ??= null;
   r.assumptions = strList(r.assumptions);
   r.themes = r.themes ?? []; r.avoid_themes = r.avoid_themes ?? []; r.constraints = r.constraints ?? {};
+  if (r.constraints.kit != null && !['strong', 'affordable'].includes(r.constraints.kit)) throw new Error('request.constraints.kit must be strong or affordable');
   return r;
 }
 // request.rare_replacement (roadmap 3, rare-replacement.mjs): { max_calcs, budget, apply_budget, craft_price }.

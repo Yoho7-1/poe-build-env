@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decideLayer, layerGain, withItems, probeCap, manaCondition, layerRecord, DECIDED_BY } from '../scripts/design-layers.mjs';
+import { decideLayer, layerGain, withItems, manaCondition, layerRecord, DECIDED_BY } from '../scripts/design-layers.mjs';
 import { neutralConfig } from '../scripts/design-seed.mjs';
 import { screenQuota, prototypeFlags, reconcileFoundation, SEED_MIN_CALCS, SEED_TAIL_CALCS, JOB_MIN_CALCS } from '../scripts/design-generate.mjs';
 import { kitPlan } from '../scripts/design-kit.mjs';
@@ -45,18 +45,6 @@ test('kit mana leech option puts leech intents on rings and the attack weapon', 
   const plan = kitPlan({ attr: 'dex', family: 'Bow', form: 'attack_hit', manaLeech: true });
   assert.ok(plan.find(p => p[0] === 'Ring 1')[2].includes('mana_leech'));
   assert.ok(plan.find(p => p[0] === 'Weapon 1')[2].includes('mana_leech_local'));
-});
-
-test('mana repair: the probe cap splits the share over the rounds still to come', () => {
-  assert.equal(probeCap(18, 3), 6);
-  assert.equal(probeCap(12, 2), 6);
-  assert.equal(probeCap(6, 1), 6);
-  assert.equal(probeCap(2, 3), 1);   // never zero: one probe still gets a turn
-  assert.equal(probeCap(0, 3), 1);
-  // Three rounds fit into a 12-calculation share, instead of the first round eating it.
-  let left = 12, rounds = 0;
-  for (let i = 0; i < 3 && left > 0; i++) { left -= probeCap(left, 3 - i); rounds++; }
-  assert.equal(rounds, 3);
 });
 
 test('an unresolved mana deficit becomes an explicit condition', () => {

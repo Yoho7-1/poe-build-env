@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { itemKit, fillMods, fillCandidates, kitLevelOf, KIT_MAX_MODS } from '../scripts/design-kit.mjs';
 import { decideLayer } from '../scripts/design-layers.mjs';
 import { withAnoint } from '../scripts/analysis-candidates.mjs';
-import { fillOrder, swapKit, swapLayeredKit, missingResists } from '../scripts/design-gear.mjs';
+import { fillOrder, swapKit, swapLayeredKit, repairAttributes, missingResists } from '../scripts/design-gear.mjs';
 
 const t = (type, side, group = type) => ({ type, side, groups: [group], tiers: [{ id: type + '1', text: type }] });
 test('gear: affixes fill open sides only, one per group, at most five', () => {
@@ -63,4 +63,12 @@ test('gear: late repairs reach armour without eldritch implicits and an anointed
   assert.ok(next.slots.includes('Boots') && next.slots.includes('Amulet'));
   assert.match(at(next.changes, 'Boots').text, /Lightning Resistance/); assert.doesNotMatch(at(next.changes, 'Boots').text, /exarch|eater/i);
   assert.match(at(next.changes, 'Amulet').text, /Allocates Arcane Focus/); assert.match(at(next.changes, 'Amulet').text, /Lightning Resistance/);
+});
+test('gear: a requirement left by a later layer is met by the rares, a failed repair changes nothing', () => {
+  const args = { attr: 'int', family: 'caster', damageTypes: ['Fire'], form: 'hit', fill: ['IncreasedMana'] }, changes = { replace_items: itemKit(args).replace_items };
+  const warn = ['You do not meet the Dexterity requirement of Lightning Coil'], run = ok => ({ output: { CombinedDPS: 1, TotalEHP: 1 }, engine_warnings: ok ? [] : warn });
+  const go = enough => { const proto = { kitArgs: args }, row = {}; let left = 9; return { row, ...repairAttributes({ file: '-', final: run(false), finalChanges: changes, proto, row, budget: { left: () => left },
+    ctx: { batch: (_f, l) => { left -= l.length; return new Map(l.map(c => [c, run(c.replace_items.filter(i => /to Dexterity/.test(i.text)).length >= enough)])); } } }) }; };
+  const a = go(2); assert.equal(a.step.resolved, true); assert.equal(a.step.items, 2); assert.deepEqual(a.row.kit_first, [{ type: 'Dexterity', count: 2 }]);
+  const b = go(99); assert.equal(b.step.resolved, false); assert.equal(b.finalChanges, changes);
 });

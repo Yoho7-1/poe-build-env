@@ -4,7 +4,7 @@
 // kept only if it beats the plain one. Repairs regenerate the kit with the same ranking (row.kit_fill).
 import { itemKit, fillCandidates, eldritchValue } from './design-kit.mjs';
 import { withAnoint } from './analysis-candidates.mjs';
-import { valueOf, decideLayer, layerRecord, layerGain, layerBreaksMana, layerBreaksCost, slotItem, withItems } from './design-layers.mjs';
+import { valueOf, decideLayer, layerRecord, layerGain, layerBreaksMana, layerBreaksCost, unmetAttrs, slotItem, withItems } from './design-layers.mjs';
 
 // Affixes without an effect PoB could show on damage or EHP: not worth a calculation.
 const INERT = /ItemFoundRarity|LightRadius|AttackerTakesDamage|FromEnemyDeath|GainPerTarget|StunRecovery|AttributeRequirements|StunDuration|StunThreshold|^BeltFlask|^BeltIncreasedFlask|^BeltReducedFlask|LeechPermyriad|^MovementVelocity$/;
@@ -85,4 +85,23 @@ export function repairLifeCost({ ctx, file, final, finalChanges, proto, row, bud
     return { final: r, finalChanges: next.changes, step: { step: 'life_cost', before: Math.round(before.life * 10) / 10, after: Math.round(v.life * 10) / 10, items: count, taken: true } };
   }
   return { final, finalChanges, step: { step: 'life_cost', before: Math.round(before.life * 10) / 10, taken: false, tried } };
+}
+
+// A later layer (a unique, a regrown tree) can leave an attribute requirement unmet: the rares give up affixes for it.
+const ATTRIBUTE = { str: 'Strength', dex: 'Dexterity', int: 'Intelligence' };
+export function repairAttributes({ ctx, file, final, finalChanges, proto, row, budget }) {
+  const before = valueOf(final), need = unmetAttrs(final);
+  if (!need.length) return { final, finalChanges, step: null };
+  const args = proto.kitArgs, tried = [];
+  for (const count of [1, 2, 3, 5]) {
+    if (budget.left() < 1) break;
+    const kitArgs = { ...args, first: [...need.map(a => ({ type: ATTRIBUTE[a], count })), ...(args.first ?? [])] }, next = swapLayeredKit(finalChanges, args, kitArgs);
+    if (!next.slots.length) break;
+    const r = ctx.batch(file, [next.changes], budget).get?.(next.changes); if (!r || r.error) continue;
+    const v = valueOf(r); tried.push({ items: count, unmet: unmetAttrs(r) });
+    if (v.unmet || layerBreaksMana(v, before) || layerBreaksCost(v, before) || missingResists(r.output).length > missingResists(final.output).length) continue;
+    row.kit_first = kitArgs.first; proto.kitArgs = kitArgs;
+    return { final: r, finalChanges: next.changes, step: { step: 'attributes_late', need, items: count, resolved: true, gain_pct: layerGain(v, before) } };
+  }
+  return { final, finalChanges, step: { step: 'attributes_late', need, resolved: false, tried } };
 }

@@ -58,15 +58,6 @@ test('request: required nodes split into tree and ascendancy, balanced priority 
   assert.throws(() => validateRequest({ schema: 'poe-design-request/1', classes: [], level: 92, map_tier: 16, required_nodes: [3] }), /required_nodes/);
 });
 
-test('mana repair: sustained variant first, else one that halves the deficit without losing much damage', async () => {
-  const { pickManaVariant } = await import('../scripts/design-generate.mjs');
-  const base = { sustain: -100, dps: 1000, ehp: 100 };
-  assert.equal(pickManaVariant(base, [{ kind: 'kit', sustain: 5, dps: 900, ehp: 100 }, { kind: 'lifetap', sustain: 0, dps: 950, ehp: 100, life_sustain: -3 }]).kind, 'kit');
-  assert.equal(pickManaVariant(base, [{ kind: 'kit', sustain: 5, dps: 600, ehp: 100 }]), null);
-  assert.equal(pickManaVariant(base, [{ kind: 'kit', sustain: -40, dps: 800, ehp: 100 }]).kind, 'kit');
-  assert.equal(pickManaVariant(base, [{ kind: 'kit', sustain: -60, dps: 800, ehp: 100 }]), null);
-});
-
 test('unique layer: hinted gear slots only, budget needs a price line', async () => {
   const { hintUniqueTargets, affordable } = await import('../scripts/design-uniques.mjs');
   const t = hintUniqueTargets({ uniques: { Amulet: [{ name: 'A', share: 0.3 }, { name: 'B', share: 0.05 }], 'Jewel 61834': [{ name: 'J', share: 0.9 }], Boots: [{ name: 'A', share: 0.2 }] } });

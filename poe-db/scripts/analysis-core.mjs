@@ -41,6 +41,10 @@ export function selectedDamage(run) {
 // Recoup (needs damage taken) and on-kill (needs kills) are listed as uncounted, never added. Several enemies hit in maps raise
 // leech/on-hit up to the leech cap (leech_cap_per_s): not modelled.
 export const DEFAULT_USE_RATE = Infinity;
+// Totems: PoB charges continuous placement, while its damage counts the totems that already stand (limit and duration
+// are separate outputs). Two placements per second replace a whole set every 1-3 seconds - far above the upkeep of
+// totems that last 8 seconds or more - so this rate is a conservative cost, and it costs no damage.
+export const TOTEM_USE_RATE = 2;
 export function pobUseRate(o) {
   const v = [num(o.TotemPlacementSpeed), num(o.TrapThrowingSpeed), num(o.MineLayingSpeed)].find(x => x > 0);
   if (v) return v;
@@ -81,9 +85,9 @@ export function resourceRateBoundary(model) {
     assumptions:['same exact XML and configured regeneration uptime','linear cost per paid event','no utility or upstream costs','no shared EB/MoM pool or damage recovery claim'],
     gameplay_sustain:'unknown'};
 }
-export function resourceModel(o, { useRate = DEFAULT_USE_RATE } = {}) {
+export function resourceModel(o, { useRate = num(o?.TotemPlacementSpeed) > 0 ? TOTEM_USE_RATE : DEFAULT_USE_RATE } = {}) {
   if (!o) return null;
-  const pob = pobUseRate(o), continuous = useRate === 'continuous' || useRate == null || useRate === Infinity;
+  const pob = pobUseRate(o), totem = num(o.TotemPlacementSpeed) > 0, continuous = useRate === 'continuous' || useRate == null || useRate === Infinity;
   const scale = continuous || !(pob > 0) ? 1 : Math.min(1, useRate / pob);
   const one = (cost, regen, leech, onHit, cap, recoup, onKill, eventCost, pool) => {
     // Pinned CalcOffence.lua: *LeechGainRate already includes *OnHitRate.
@@ -98,7 +102,7 @@ export function resourceModel(o, { useRate = DEFAULT_USE_RATE } = {}) {
       net: c == null ? null : rec - c * scale, net_continuous: c == null ? null : rec - c,
       leech_cap_per_s: num(cap), uncounted: [...((num(recoup) ?? 0) > 0 ? ['recoup'] : []), ...((num(onKill) ?? 0) > 0 ? ['on_kill'] : [])] };
   };
-  return { basis: 'single_target', use_rate: { assumed: continuous ? 'continuous' : useRate, pob: pob ?? null, scale, source: continuous ? 'pob_continuous' : 'assumed_typical_use_rate' },
+  return { basis: 'single_target', use_rate: { assumed: continuous ? 'continuous' : useRate, pob: pob ?? null, scale, source: continuous ? 'pob_continuous' : totem && useRate === TOTEM_USE_RATE ? 'totem_replacement_rate' : 'assumed_typical_use_rate' },
     mana: {...one(o.ManaPerSecondCost, num(o.ManaRegenRecovery) ?? num(o.ManaRegen), o.ManaLeechGainRate, o.ManaOnHitRate, o.MaxManaLeechRate, o.ManaRecoup, o.ManaOnKill, o.ManaCost, num(o.ManaCostPayablePool) ?? o.ManaUnreserved),regen_known:num(o.ManaRegenRecovery) != null || num(o.ManaRegen) != null},
     life: {...one(o.LifePerSecondCost, o.LifeRegenRecovery, o.LifeLeechGainRate, o.LifeOnHitRate, o.MaxLifeLeechRate, o.LifeRecoup, o.LifeOnKill, o.LifeCost, o.LifeUnreserved),regen_known:num(o.LifeRegenRecovery)!=null},
     // EB costs are exported as ESPerSecondCost while ESCost can remain zero in the pinned engine.
@@ -112,7 +116,7 @@ export const metrics = {
   maxhit: { label: 'Smallest typed maximum hit taken', read: o => { const v = maxHitStats.map(k => num(o[k])).filter(v => v != null); return v.length === maxHitStats.length ? Math.min(...v) : null; } },
   life: { label: 'Maximum life', read: o => num(o.Life) },
   es: { label: 'Maximum energy shield', read: o => num(o.EnergyShield) },
-  mana_sustain: { label: 'Mana recovery minus selected main skill continuous PoB cost, single target; conditional on configured uptime', read: o => {
+  mana_sustain: { label: 'Mana recovery minus selected main skill continuous PoB cost (totems: 2 placements/s), single target; conditional on configured uptime', read: o => {
     if (num(o.ManaRegenRecovery) == null && num(o.ManaRegen) == null) return null;
     return resourceModel(o).mana.net; } },
   life_cost_sustain: { label: 'Life recovery (regen + leech + on hit, single target) minus life cost of skills per second; null without a life cost', read: o => {

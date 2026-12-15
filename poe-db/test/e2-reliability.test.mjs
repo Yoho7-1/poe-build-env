@@ -43,7 +43,8 @@ test('E2: resource model counts regen, leech and on-hit, uses an assumed use rat
   assert.equal(m.use_rate.pob, 4.75); assert.ok(Math.abs(m.mana.cost_per_s - 224) < 1e-9);
   assert.ok(Math.abs(m.mana.net - (132.8 + 30 - 224)) < 1e-9); assert.ok(Math.abs(m.mana.net_continuous - (162.8 - 532)) < 1e-9);
   assert.deepEqual(m.mana.uncounted, ['recoup']); assert.equal(m.basis, 'single_target');
-  assert.ok(Math.abs(metrics.mana_sustain.read(totem) - m.mana.net_continuous) < 1e-9);
+  assert.ok(Math.abs(metrics.mana_sustain.read(totem) - m.mana.net) < 1e-9); // totems: the replacement rate is the default
+  assert.equal(resourceModel(totem).use_rate.source, 'totem_replacement_rate');
   // A slow skill below the assumed rate keeps the PoB cost.
   assert.equal(resourceModel({ ManaPerSecondCost: 50, Speed: 1, ManaRegen: 10 }).mana.cost_per_s, 50);
   assert.equal(resourceModel(totem, { useRate: 'continuous' }).mana.cost_per_s, 532);

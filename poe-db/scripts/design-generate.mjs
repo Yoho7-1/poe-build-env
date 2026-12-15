@@ -7,8 +7,9 @@ import {marketContext} from './market-context.mjs';
 import {automaticLocalSearch} from './design-local-search.mjs';
 import {robustnessReport} from './design-robustness.mjs';
 import {summarise,explosionText,balancedScore} from './design-metrics.mjs';
-import {probeKitFill,repairResists,repairLifeCost} from './design-gear.mjs';
-import {probeUtilityGems,freeSockets,placeFor} from './design-utility.mjs';
+import {probeKitFill,repairResists,repairAttributes,repairLifeCost} from './design-gear.mjs';
+import {probeUtilityGems} from './design-utility.mjs';
+import {repairManaLast} from './design-mana.mjs';
 import {stepPlan,triagePlan,bestTriage} from './design-budget.mjs';
 import {finalizeKits,rankPackages,tradeoffReport} from './price-finalize.mjs';
 import {kitManifest,quoteKit,importLocalQuotes} from './price-ledger.mjs';
@@ -63,7 +64,7 @@ import { createRecord } from './lab.mjs';
 import { referenceDb, exampleQuery } from './reference-store.mjs';
 import { loadBuild } from './build-store.mjs';
 import * as B from './design-blueprint.mjs';
-import { valueOf, layerGain, layerRecord, decideLayer, probeKitLayers, repairManaFromCorpus, manaCondition, priorContext, probePriorKeystones, jewelSocketForces } from './design-layers.mjs';
+import { valueOf, layerGain, layerRecord, decideLayer, probeKitLayers, manaCondition, priorContext, probePriorKeystones, jewelSocketForces } from './design-layers.mjs';
 import { loadPriors, keystonePlan, trimOrder } from './design-priors.mjs';
 import { parseBudget, prototypeVariants, priceVariant, selectInBudget, withPriceContext, priceSummary, clusterParts } from './design-variants.mjs';
 
@@ -568,80 +569,14 @@ const unmetGemNames = r => [...new Set((r?.engine_warnings ?? []).map(w => /do n
 const unmetAttrs = r => [...new Set((r?.engine_warnings ?? []).map(w => /do not meet the (Strength|Dexterity|Intelligence) requirement/i.exec(w)?.[1]).filter(Boolean))].map(a => a.slice(0, 3).toLowerCase());
 const sustainOf = r => coreMetrics.mana_sustain.read(r?.output ?? {});
 const cannotPay = r => { const o = r?.output ?? {}, pool = o.ManaCostPayablePool ?? o.ManaUnreserved; return o.ManaUnreserved < 0 || (pool != null && o.ManaCost != null && pool < o.ManaCost); };
-// Plan revision 5: mana deficit answers that real builds use first, probed together in one batch:
-//  kit    - the same kit regenerated with mana regeneration (spells/minions) or mana leech (attacks) affixes;
-//  lifetap- Lifetap in place of the last main-link support (the link keeps its size; life cost must be sustained).
-// Taken: the sustained variant (mana >= 0, life cost >= 0) with the best balanced value; otherwise the one that
-// removes at least half of the deficit while keeping >= MANA_KIT_MIN_DPS of the damage; otherwise nothing.
-export const MANA_KIT_MIN_DPS = 0.7;
-export function pickManaVariant(base, variants) {
-  const d0 = base.sustain, dps0 = base.dps;
-  const ok = variants.filter(v => v.dps >= dps0 * MANA_KIT_MIN_DPS && (v.life_sustain ?? 0) >= 0);
-  const sustained = ok.filter(v => v.sustain >= 0).sort((a, b) => (b.dps * b.ehp) - (a.dps * a.ehp));
-  if (sustained.length) return sustained[0];
-  const half = ok.filter(v => v.sustain - d0 >= -d0 / 2).sort((a, b) => b.sustain - a.sustain);
-  return half[0] ?? null;
-}
-function manaKitRepair({ file, row, request, t, gems, budget, state }) {
+// Attribute requirements of the plain prototype. Mana is repaired last, on the finished build (design-mana.mjs).
+function repairPrototype({ file, row, request, t, gems, budget, state }) {
   let { final, finalChanges, proto } = state;
-  const attack = proto.gem.types.includes('Attack'), steps = [], variants = [];
-  const mana = { ...(proto.mana ?? {}), ...(attack ? { leech: true } : { regen: true }) };
-  if (!(attack ? proto.mana?.leech : proto.mana?.regen)) {
-    const p = prototypeChanges(row, request, t, gems, { needAttrs: proto.kitArgs?.needAttrs ?? [], mana });
-    const oldAm = finalChanges.replace_items.find(i => i.slot === 'Amulet'), an = currentAnoint(oldAm?.text);
-    const keepSlots = new Set(finalChanges.replace_items.map(i => i.slot));
-    const items = p.changes.replace_items.filter(i => keepSlots.has(i.slot)).map(i => i.slot === 'Amulet' && an ? { ...i, text: withAnoint(i.text, an) ?? i.text } : i);
-    const byslot = new Map(items.map(i => [i.slot, i]));
-    variants.push({ kind: 'kit', mana, changes: { ...finalChanges, replace_items: finalChanges.replace_items.map(i => /^(Flask|Jewel)/.test(i.slot) ? i : byslot.get(i.slot) ?? i) } });
-  }
-  const life = [...gems.values()].find(g => g.is_support && g.pob_known && /^Lifetap/.test(g.name));
-  const main = finalChanges.skills.add_groups[0];
-  if (life && main.gems.length > 1 && !main.gems.some(x => /^Lifetap/.test(x.name)))
-    variants.push({ kind: 'lifetap', changes: { ...finalChanges, skills: { ...finalChanges.skills, add_groups: [{ ...main, gems: [...main.gems.slice(0, -1), gemSpec(life)] }, ...finalChanges.skills.add_groups.slice(1)] } }, replaced: main.gems.at(-1).name });
-  if (!variants.length) return { steps, state: { final, finalChanges } };
-  const list = variants.slice(0, budget.left());
-  const b = runBatch({ file, scenario: 'sustained', changesList: list.map(v => v.changes), concurrency: 2 });
-  budget.take(b.runs);
-  const m = r => ({ dps: bestDps(r), ehp: r?.output?.TotalEHP ?? 0, sustain: sustainOf(r) ?? -Infinity, life_sustain: coreMetrics.life_cost_sustain.read(r?.output ?? {}) });
-  const probes = list.map(v => { const r = b.results.get(canonicalJson(v.changes)); return { ...v, r, ...(r && !r.error ? m(r) : { dps: 0, ehp: 0, sustain: -Infinity }) }; });
-  const pick = pickManaVariant(m(final), probes);
-  steps.push({ step: 'mana_kit', sustain_before: round(sustainOf(final), 1), probes: probes.map(p => ({ kind: p.kind, replaced: p.replaced ?? null, sustain: Number.isFinite(p.sustain) ? round(p.sustain, 1) : null, dps_ratio: round(p.dps / (bestDps(final) || 1), 3), life_sustain: round(p.life_sustain, 1) })), taken: pick?.kind ?? null });
-  if (pick) return { steps, state: { final: pick.r, finalChanges: pick.changes, mana: pick.mana ?? null } };
-  return { steps, state: { final, finalChanges } };
-}
-function repairPrototype({ file, row, request, t, gems, budget, concurrency, state, cards = null, ctx = null, manaBudget = null }) {
-  let { final, finalChanges, proto, sup, util } = state;
   const steps = [];
-  let anoint = null, manaRounds = 0;
   const run1 = c => { budget.take(1); return runPob({ input: fs.readFileSync(file), scenario: 'sustained', changes: c }); };
-  // Mana first: a repair aura can add attribute requirements, which the attribute repair then covers.
-  const minion = proto.gem.types.includes('Minion') || proto.gem.types.includes('CreatesMinion');
-  // Plan revision 5: the common gear/link answers first (kit mana regeneration/leech affixes, Lifetap in place of the
-  // last support), each one PoB run; see manaKitRepair.
-  if ((sustainOf(final) ?? 0) < 0 && budget.left() > 0) {
-    const k = manaKitRepair({ file, row, request, t, gems, budget, state: { final, finalChanges, proto } });
-    steps.push(...k.steps); ({ final, finalChanges } = k.state);
-    // The kit changed with the repair: later kit edits compare against it.
-    if (k.state.mana) { proto.mana = k.state.mana; proto.kitArgs = { ...proto.kitArgs, manaRegen: proto.kitArgs.manaRegen || !!k.state.mana.regen, manaLeech: !!k.state.mana.leech }; }
-    sup.chosen = finalChanges.skills.add_groups[0].gems.slice(1).map(x => x.name);
-  }
-  // WP11: any self-cast/attack deficit -> corpus-derived candidates probed by PoB (design-layers.mjs).
-  if (ctx && (sustainOf(final) ?? 0) < 0 && budget.left() > 0) {
-    const m = repairManaFromCorpus({ ctx, file, row, request, t, gems, budget: manaBudget ?? budget, state: { final, finalChanges, proto }, cards });
-    steps.push(...m.steps); ({ final, finalChanges } = m.state); anoint = m.anoint; manaRounds = m.rounds_run ?? 0;
-    sup.chosen = finalChanges.skills.add_groups[0].gems.slice(1).map(x => x.name);
-  }
-  ({ final, finalChanges } = manaFallback({ file, gems, budget, concurrency, state: { final, finalChanges, sup, util }, steps }));
   const need = unmetAttrs(final);
-  if (need.length && budget.left() > 0) {
-    attributeRepair();
-    // The attribute kit can push the mana suffixes out of the jewellery (fix2 scoreboard: hiero +3.2/s -> -47.7/s): re-check.
-    ({ final, finalChanges } = manaFallback({ file, gems, budget, concurrency, state: { final, finalChanges, sup, util }, steps, after: 'attributes' }));
-  }
-  // WP11: a deficit that survives every repair round is an explicit condition of the prototype, not only a norm warning.
-  const conditions = [];
-  { const c = manaCondition(sustainOf(final), manaRounds); if (c) { conditions.push(c); steps.push({ step: 'mana_unresolved', rounds: manaRounds, sustain: round(sustainOf(final), 1), condition: c.code }); } }
-  return { steps, state: { final, finalChanges }, anoint, conditions };
+  if (need.length && budget.left() > 0) attributeRepair();
+  return { steps, state: { final, finalChanges }, conditions: [] };
   function attributeRepair() {
   const p2 = prototypeChanges(row, request, t, gems, { needAttrs: need, mana: proto.mana ?? {} });
   // The amulet keeps an anoint a repair put on it.
@@ -678,37 +613,6 @@ function repairPrototype({ file, row, request, t, gems, budget, concurrency, sta
     }
   }
   }
-}
-
-// Flask-free mana deficit fallback (after the corpus repair, again after the attribute kit and after the kit layers):
-// probe a mana aura in either aura slot (Clarity first). Supports of the main skill are never removed for mana (user,
-// 26.11.2026: an endgame main skill keeps at least 5 supports; docs/BUILDING.md).
-// Corpus resource repair also preserves the chosen damage link.
-// The share is everything but 8 calculations, and never less than 8 while they are left (fix2: a share of left-8 gave
-// the fallback 0 calculations whenever 8 or fewer were left, so the deficit stayed a condition).
-function manaFallback({ file, gems, budget, concurrency, state, steps, after = null }) {
-  let { final, finalChanges, sup, util } = state;
-  if (!(sustainOf(final) < 0) || budget.left() <= 0) return { final, finalChanges };
-  const manaFallbackBudget = budget.sub(Math.max(Math.min(8, budget.left()), budget.left() - 8));
-  // An aura the build already runs (e.g. Clarity from the corpus repair) is not probed again.
-  const has = new Set(finalChanges.skills.add_groups.flatMap(g => g.gems.map(x => x.name)));
-  const auras = utilityPools(gems).auras.filter(a => !has.has(a.name)).sort((a, b) => (b.name === 'Clarity') - (a.name === 'Clarity'));
-  if (sustainOf(final) < 0 && auras.length && manaFallbackBudget.left() > 0) {
-    const before = round(sustainOf(final), 1);
-    const cands = ['Aura 2', 'Aura'].flatMap(label => { const others = finalChanges.skills.add_groups.filter(g => g.label !== label);
-      const place = placeFor(freeSockets({ ...finalChanges, skills: { ...finalChanges.skills, add_groups: others } }), 1);
-      return place ? auras.map(a => ({ a, slot: label, c: { ...finalChanges, skills: { ...finalChanges.skills, add_groups: [...others, { label, slot: place, gems: [gemSpec(a)] }] } } })) : []; });
-    const res = batch(file, cands.map(x => x.c), manaFallbackBudget, concurrency);
-    const best = cands.map(x => ({ ...x, r: res.get?.(x.c) })).filter(x => x.r && !x.r.error && sustainOf(x.r) >= 0 && !cannotPay(x.r)).sort((p, q) => bestDps(q.r) - bestDps(p.r))[0];
-    if (best) {
-      finalChanges = best.c; final = best.r;
-      const replaced = best.slot === 'Aura' ? util.offence?.name : util.defence?.name;
-      steps.push({ step: 'mana_aura', ...(after ? { after } : {}), aura: best.a.name, slot: best.slot, replaced: replaced ?? null, sustain_before: before, sustain_after: round(sustainOf(final), 1) });
-      if (best.slot === 'Aura') util.offence = { name: best.a.name, gain_pct: null, purpose: 'mana sustain repair' }; else util.defence = { name: best.a.name, gain_pct: null, purpose: 'mana sustain repair' };
-    }
-  }
-  sup.chosen = finalChanges.skills.add_groups[0].gems.slice(1).map(x => x.name);
-  return { final, finalChanges };
 }
 
 function probeOrdinaryJewels({file,final,base,t,proto,row,budget,concurrency,reserve}){
@@ -807,9 +711,7 @@ function evaluateArchitecture({ dir, row, request, t, gems, budget, concurrency,
   final=jewelLayer.final;finalChanges=jewelLayer.changes;layers.push(jewelLayer.layer);
   const gear = probeKitFill({ ctx, file, final, finalChanges, proto, row, budget: part('gear') });
   ({ final, finalChanges } = gear); layers.push(...gear.layers);
-  // The corpus mana repair takes at most 60% of the repair step: Lifetap/kit, auras and attributes need the rest.
-  const repairBudget = part('repairs');
-  const repairs = repairPrototype({ file, row, request, t, gems, budget: repairBudget, concurrency, state: { final, finalChanges, proto, sup, util }, cards, ctx, manaBudget: repairBudget.sub(Math.max(12, Math.floor(repairBudget.left() * 0.6))) });
+  const repairs = repairPrototype({ file, row, request, t, gems, budget: part('repairs'), state: { final, finalChanges, proto } });
   ({ final, finalChanges } = repairs.state);
   // After the mana repair: utility gems use only what the main skill leaves.
   const extra = probeUtilityGems({ ctx, file, final, finalChanges, proto, row, request, gems, budget: part('reserve') });
@@ -817,7 +719,7 @@ function evaluateArchitecture({ dir, row, request, t, gems, budget, concurrency,
   // WP11 kit layers on the finished kit: eldritch implicits, automatic flasks, anoint.
   let normAnoints = [];
   try { normAnoints = chooseNormGroup({ cards: cards ?? undefined, ascendancy: row.ascendancy, family: B.damageFormOf(proto.gem) === 'minion' ? 'minion' : proto.gem.types.includes('Attack') ? 'attack' : 'spell' }).norms.anoint.top.map(x => x.value); } catch { normAnoints = []; }
-  const kit = probeKitLayers({ ctx, file, final, finalChanges, proto, row, budget: part('kit'), normAnoints, anointTaken: repairs.anoint });
+  const kit = probeKitLayers({ ctx, file, final, finalChanges, proto, row, budget: part('kit'), normAnoints, anointTaken: null });
   ({ final, finalChanges } = kit);
   layers.push(...kit.layers);
   // Plan revision 5: uniques corpus builds of the skill wear, each against the kit item of its slot (design-uniques).
@@ -839,14 +741,16 @@ function evaluateArchitecture({ dir, row, request, t, gems, budget, concurrency,
   // Uniques and a tree regrown for a keystone both take resistances away: repaired once, after the last of them.
   { const fixed = repairResists({ ctx, file, final, finalChanges, proto, row, budget });
     ({ final, finalChanges } = fixed); if (fixed.step) repairs.steps.push(fixed.step);
+    const met = repairAttributes({ ctx, file, final, finalChanges, proto, row, budget });
+    ({ final, finalChanges } = met); if (met.step) repairs.steps.push(met.step);
     const paid = repairLifeCost({ ctx, file, final, finalChanges, proto, row, budget });
     ({ final, finalChanges } = paid); if (paid.step) repairs.steps.push(paid.step); }
-  // Kit layers and keystones can still turn a sustained prototype into a deficit (fix2: fireball, deadeye): last fallback.
-  if (sustainOf(final) < 0) {
-    ({ final, finalChanges } = manaFallback({ file, gems, budget, concurrency, state: { final, finalChanges, sup, util }, steps: repairs.steps, after: 'kit_layers' }));
-    const c = manaCondition(sustainOf(final), 1);
-    repairs.conditions = [...(repairs.conditions ?? []).filter(x => x.code !== c?.code && x.code !== 'mana_deficit_unresolved'), ...(c ? [c] : [])];
-  } else repairs.conditions = (repairs.conditions ?? []).filter(x => x.code !== 'mana_deficit_unresolved');
+  // Mana is paid for last: every step above chose by strength (a layer never turns a sustained build into a deficit).
+  const mana = repairManaLast({ ctx: { ...ctx, masteryCandidates }, file, row, request, t, gems, proto, budget, final, finalChanges, cards });
+  ({ final, finalChanges } = mana); repairs.steps.push(...mana.steps);
+  sup.chosen = finalChanges.skills.add_groups[0].gems.slice(1).map(x => x.name);
+  for (const [key, label] of [['offence', 'Aura'], ['defence', 'Aura 2']]) { const g = finalChanges.skills.add_groups.find(x => x.label === label); if (util[key] && g?.gems[0].name === 'Clarity') util[key] = { name: 'Clarity', gain_pct: null, purpose: 'mana sustain repair' }; }
+  { const c = manaCondition(sustainOf(final), mana.rounds); if (c) repairs.conditions.push(c); }
   const finalGroups = finalChanges.skills.add_groups.map(gr => typedGroup(gr, gems));
   proto.supportState=sup;proto.corpusCards=cards;
   const done = finishPrototype({ id: row.id, dir, file, final, finalChanges, request, row, budget:tailBudget, concurrency, proto, finalGroups, layers, links });
@@ -1818,7 +1722,7 @@ export function layerMarkdown(r) {
     lines.push('- **' + p.id + '**');
     for (const l of p.layers) lines.push('  - ' + l.layer + ': ' + (l.taken ? 'taken' : 'not taken') + g(l.gain_vs_alternative) + '; alternative: ' + l.alternative + '; ' + l.reason);
     for (const fl of p.flags ?? []) lines.push('  - flag: ' + fl);
-    for (const st of (p.repairs ?? []).filter(x => x.step === 'mana_corpus')) lines.push('  - mana repair round ' + st.round + ': ' + (st.change ?? st.result) + ' (' + (st.sustain_before ?? st.sustain) + ' -> ' + (st.sustain_after ?? '-') + '/s)');
+    for (const st of (p.repairs ?? []).filter(x => x.step === 'mana')) lines.push('  - mana repair, ' + st.class + ': ' + st.change + ' (' + st.sustain_before + ' -> ' + st.sustain_after + '/s)');
   }
   return lines;
 }

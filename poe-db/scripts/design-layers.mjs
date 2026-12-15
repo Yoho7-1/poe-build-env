@@ -1,15 +1,11 @@
 // WP11 stage 1: layer decisions and mana repair for design prototypes (used by design-generate.mjs).
 //  probeKitLayers      : eldritch implicits, automatic flasks, amulet anoint - each probed by PoB against the same kit
 //                        without it; a layer that does not pay off is removed.
-//  repairManaFromCorpus: mana deficit repair from the components the corpus norm group of the skill family uses more
-//                        often in PoB-sustained builds than in deficit builds, plus the kit mana affix of the family's
-//                        main mana source (leech or regen share of the norms); every candidate is a PoB probe.
 // Engine helpers (batch, runPob wrapper, prototypeChanges ...) are injected by the generator through `ctx`.
 import fs from 'node:fs';
 import { runPob } from './pob.mjs';
 import { itemKit, ELDRITCH_SLOTS } from './design-kit.mjs';
 import { anointOptions, withAnoint } from './analysis-candidates.mjs';
-import { sustainComponents, chooseNormGroup } from './corpus-norms.mjs';
 import { connectOne } from './tree-graph.mjs';
 import { metrics as coreMetrics } from './analysis-core.mjs';
 import { damageOf } from './analysis-encounter.mjs';
@@ -146,9 +142,6 @@ export function probeKitLayers({ ctx, file, final, finalChanges, proto, row, bud
 // ---------- mana repair ----------
 export function manaFamily(g) { const t = new Set(g?.types ?? []); return t.has('Minion') || t.has('CreatesMinion') ? 'minion' : t.has('Attack') ? 'attack' : 'spell'; }
 
-// Probes a single repair round may spend: the remaining share split over the rounds still to come, so three rounds
-// always fit into the share instead of the first one eating it (WP11 stage 1). Candidates are taken by corpus lift.
-export function probeCap(left, roundsLeft) { return Math.max(1, Math.floor(Math.max(0, left) / Math.max(1, roundsLeft))); }
 // An unresolved mana deficit is an explicit condition on the prototype, not a silent warning: the DPS PoB reports is
 // not paid for by mana recovery in the sustained scenario.
 export function manaCondition(sustain, rounds = 0) {
@@ -217,99 +210,4 @@ export function probePriorKeystones({ ctx, file, row, request, t, gems, budget, 
     `prior let it through (${x.reason}); ${!x.r ? 'probe failed in PoB' : pick.includes(x) ? 'beats the regrown tree and the prototype' : x.gain?.total > 0 ? 'gains on the regrown tree but not over the prototype as built' : 'does not beat the same points on the tree'}`,
     { decided_by: x.r ? 'pob_probe' : 'alternative_failed', prior: x.prior }));
   return { state: { final, finalChanges }, layers };
-}
-
-const manaSourceRank = v => { const t = (v.key + ' ' + v.label).toLowerCase();
-  return /leech/.test(t) ? 0 : /cost|efficien|inspiration/.test(t) ? 1 : /eldritch battery/.test(t) ? 2 : /regen|clarity/.test(t) ? 4 : 3; };
-export function repairManaFromCorpus({ ctx, file, row, request, t, gems, budget, state, cards = null, rounds = 3 }) {
-  const { batch, prototypeChanges, gemSpec, withGroup } = ctx;
-  let { final, finalChanges, proto } = state;
-  const steps = [], applied = new Set(), attempted = new Set();
-  let anoint = null;
-  const family = manaFamily(proto.gem);
-  let comps, manaNorm = null;
-  // Mana is solved by skill family (attacks: leech, spells: regen in the corpus), so the family group is used.
-  try { comps = sustainComponents({ cards: cards ?? undefined, family }); manaNorm = chooseNormGroup({ cards: cards ?? undefined, family }).norms.mana; }
-  catch (e) { return { steps: [{ step: 'mana_corpus', error: e.message.slice(0, 200) }], state: { final, finalChanges }, anoint, rounds_run: 0 }; }
-  const cls = t.classes.find(c => c.name === row.class);
-  const regrow = (force, extra = []) => regrowWith({ ctx, row, request, t, gems, proto, finalChanges }, force, extra);
-  const gemByName = (n, support) => [...gems.values()].find(x => x.name === n && x.is_support === support && x.pob_known);
-  const variantsFor = () => {
-    const out = [];
-    // Kit mana affixes of the family's main mana source; only the changed slots (rings, weapon) are replaced.
-    const kitMana = [];
-    if ((manaNorm?.uses_leech ?? 0) >= 0.3 && !proto.mana?.leech) kitMana.push(['leech', manaNorm.uses_leech]);
-    if ((manaNorm?.regen_primary_without_leech ?? 0) >= 0.3 && !proto.mana?.regen && !proto.kitArgs?.manaRegen) kitMana.push(['regen', manaNorm.regen_primary_without_leech]);
-    for (const [kind, share] of kitMana) {
-      const key = `kit:${kind}`;
-      if (applied.has(key)) continue;
-      const mana = { ...(proto.mana ?? {}), [kind]: true };
-      const p = prototypeChanges(row, request, t, gems, { needAttrs: proto.kitArgs?.needAttrs ?? [], mana });
-      const items = p.changes.replace_items.filter(i => i.slot !== 'Amulet' && !/^Flask/.test(i.slot) && slotItem(finalChanges, i.slot) && slotItem(finalChanges, i.slot).text !== i.text);
-      if (!items.length) continue;
-      out.push({ key, lift: share, label: `kit mana ${kind} affixes (${items.map(i => i.slot).join(', ')}; norm share ${share})`,
-        c: withItems(finalChanges, Object.fromEntries(items.map(i => [i.slot, i]))), after: () => { proto.mana = mana; proto.kitArgs = p.kitArgs; } });
-    }
-    for (const x of comps.candidates) {
-      const key = `${x.kind}:${x.key}`;
-      if (applied.has(key)) continue;
-      // Support selection belongs to damage search; sustain repair preserves its link.
-      if (x.kind === 'support') continue;
-      if (x.kind === 'active') {
-        const g = gemByName(x.name, false);
-        if (!g || finalChanges.skills.add_groups.some(gr => gr.gems.some(y => y.name === x.name))) continue;
-        out.push({ key, lift: x.lift, label: `${x.name} as an extra group`, c: withGroup(finalChanges, { label: 'Sustain', slot: 'Helmet', gems: [gemSpec(g)] }) });
-        for (const label of ['Aura 2', 'Aura']) {
-          const gr = finalChanges.skills.add_groups.find(y => y.label === label);
-          if (gr) out.push({ key, lift: x.lift, label: `${x.name} replaces ${gr.gems[0].name}`, c: { ...finalChanges, skills: { add_groups: finalChanges.skills.add_groups.map(y => y === gr ? { ...y, gems: [gemSpec(g)] } : y) } } });
-        }
-      } else if (x.kind === 'anoint') {
-        const am = slotItem(finalChanges, 'Amulet');
-        if (anoint || !am || !withAnoint(am.text, x.name)) continue;
-        out.push({ key, lift: x.lift, label: `anoint ${x.name}`, c: withItems(finalChanges, { Amulet: { ...am, text: withAnoint(am.text, x.name) } }), after: () => { anoint = { name: x.name }; } });
-      } else if (x.kind === 'keystone') {
-        const n = [...t.nodes.values()].find(y => y.type === 'keystone' && y.name === x.name && !y.ascendancy && y.eligibility === 'tree_defined');
-        if (!n || (finalChanges.tree?.allocate ?? []).map(Number).includes(n.id)) continue;
-        const g = regrow([n.id]);
-        out.push({ key, lift: x.lift, label: `keystone ${x.name} (tree regrown around it)`, c: g.c, after: () => { proto.force = [...(proto.force ?? []), n.id]; proto.tree = g.p.tree; } });
-      } else if (x.kind === 'mastery') {
-        const nodes = [...t.nodes.values()].filter(y => y.type === 'mastery' && y.name === x.mastery && !y.ascendancy && (y.mastery_effects ?? []).some(e => e.effect === x.effect));
-        if (!nodes.length || (finalChanges.tree?.masteries ?? []).some(m => m.effect === x.effect)) continue;
-        // Nearest member of a group carrying that mastery, by path cost from the class start.
-        const starts = new Set([cls.start]);
-        const best = nodes.flatMap(m => [...t.nodes.values()].filter(y => y.group === m.group && ['normal', 'notable'].includes(y.type)).map(y => ({ m, y, step: connectOne(t, cls, starts, y.id, null) })))
-          .filter(z => z.step).sort((a, b) => a.step.cost - b.step.cost || a.y.id - b.y.id)[0];
-        if (!best) continue;
-        const g = regrow([best.y.id], [{ node: best.m.id, effect: x.effect }]);
-        out.push({ key, lift: x.lift, label: `mastery ${x.mastery}: ${x.text} (tree regrown to reach it)`, c: g.c, after: () => { proto.force = [...(proto.force ?? []), best.y.id]; proto.tree = g.p.tree; } });
-      }
-    }
-    // Order (user, 26.11.2026, docs/BUILDING.md): leech, then mana cost reduction, Eldritch Battery, regeneration last;
-    // corpus lift orders inside a class. A probe still decides; regen stays a candidate (sometimes it is the right one).
-    return out.sort((a, b) => manaSourceRank(a) - manaSourceRank(b) || b.lift - a.lift || a.key.localeCompare(b.key));
-  };
-  let roundsRun = 0;
-  for (let i = 0; i < rounds && (sustainOf(final) ?? 0) < 0 && budget.left() > 0; i++) {
-    const s0 = sustainOf(final), v0 = valueOf(final);
-    const vars = variantsFor().filter(v => !attempted.has(JSON.stringify(v.c)));
-    if (!vars.length) break;
-    // The round probes only as many of the best candidates (by corpus lift) as its slice of the share allows.
-    const cap = probeCap(budget.left(), rounds - i);
-    const take = vars.slice(0, cap);
-    for (const v of take) attempted.add(JSON.stringify(v.c));
-    roundsRun = i + 1;
-    const res = batch(file, take.map(v => v.c), budget);
-    const rows = take.map(v => ({ ...v, r: res.get?.(v.c) })).filter(v => v.r && !v.r.error && (!v.check || (v.r.applied_supports ?? []).some(a => a.name === v.check)))
-      .map(v => ({ ...v, s: sustainOf(v.r) ?? s0, gain: layerGain(valueOf(v.r), v0) }));
-    const fixed = rows.filter(v => v.s >= 0 && !cannotPay(v.r)).sort((a, b) => b.gain.total - a.gain.total);
-    const score = v => (v.s - s0) / Math.abs(s0) * 100 + v.gain.total;
-    const pick = fixed[0] ?? rows.filter(v => v.s > s0 + 1 && !cannotPay(v.r)).sort((a, b) => score(b) - score(a))[0];
-    const spend = { probes: rows.length, probed: take.length, probe_cap: cap, candidates: vars.length };
-    if (!pick) { steps.push({ step: 'mana_corpus', round: i + 1, ...spend, result: 'no candidate improved mana sustain', sustain: round(s0, 1) }); continue; }
-    finalChanges = pick.c; final = pick.r; applied.add(pick.key); pick.after?.();
-    if (anoint && pick.key.startsWith('anoint:') && !anoint.gain) anoint.gain = pick.gain;
-    steps.push({ step: 'mana_corpus', round: i + 1, candidate: pick.key, change: pick.label, corpus_lift: pick.lift, ...spend, sustain_before: round(s0, 1), sustain_after: round(pick.s, 1), gain_pct: pick.gain });
-  }
-  if (steps.length) steps.unshift({ step: 'mana_corpus_source', family, group: comps.group, candidates: comps.candidates.length, rounds_allowed: rounds, rule: comps.rule });
-  return { steps, state: { final, finalChanges }, anoint, rounds_run: roundsRun };
 }

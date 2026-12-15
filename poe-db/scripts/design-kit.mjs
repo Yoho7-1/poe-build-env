@@ -213,26 +213,38 @@ export function eldritchValue(text, axes, family) {
 
 const kitCache = new Map();
 // axes: generator scaling axes [{axis, pattern, weight}] (eldritch implicit choice); without axes no eldritch implicits.
-export function itemKit({ attr, family, damageTypes, form, needAttrs = [], manaRegen = false, manaLeech = false, axes = null, fill = [], first = [], level = 'strong' }) {
+const BENCH_SLOTS = new Set(['Ring 1', 'Ring 2', 'Amulet']);
+// Strongest bench recipe of an affix type for the item class.
+function benchMod(cat, itemClass, type) {
+  return [...cat.recipes.values()].filter(r => r.actions?.add_explicit_mod && r.item_classes.includes(itemClass)).map(r => cat.mods.get(r.actions.add_explicit_mod)).filter(m => m?.type === type)
+    .sort((a, b) => b.required_level - a.required_level || a.id.localeCompare(b.id))[0] ?? null;
+}
+export function itemKit({ attr, family, damageTypes, form, needAttrs = [], manaRegen = false, manaLeech = false, axes = null, fill = [], first = [], bench = [], eldritch = null, level = 'strong' }) {
+  // bench: [{type, count}] one crafted affix on `count` pieces of jewellery; eldritch: {slot: type} a wanted implicit.
   // first: [{type, count}] affixes a later choice needs (attributes of a utility gem) on `count` items, before the fill.
-  const key = JSON.stringify({ fill, first, level, attr, family, damageTypes, form, needAttrs, manaRegen, manaLeech, axes: axes?.map(a => [a.axis, a.weight]) ?? null });
+  const key = JSON.stringify({ fill, first, bench, eldritch, level, attr, family, damageTypes, form, needAttrs, manaRegen, manaLeech, axes: axes?.map(a => [a.axis, a.weight]) ?? null });
   if (kitCache.has(key)) return kitCache.get(key);
   const cat = itemCatalog(), notes = [];
   const ctx = kitContext({ attr, damageTypes });
-  const replace_items = [], bases = [], need = first.map(x => ({ ...x })), lv = levelOf(level);
+  const replace_items = [], bases = [], need = first.map(x => ({ ...x })), crafts = bench.map(x => ({ ...x })), lv = levelOf(level);
   for (const [slot, name, intents, sockets] of kitPlan({ attr, family, form, needAttrs, manaRegen, manaLeech })) {
     const base = resolveBase(cat, name);
     let types = itemPool({ base, item_level: 84, tiers: 20, limit: 500 }, cat).types.filter(t => !lv.banned?.test(t.type));
-    let mods, missing, r, implicits;
+    let mods, missing, r, implicits, craft = BENCH_SLOTS.has(slot) ? crafts.map(b => b.count > 0 ? benchMod(cat, cat.bases.get(base).item_class, b.type) : null).find(Boolean) ?? null : null;
     const eld = axes?.length && ELDRITCH_SLOTS.includes(slot) ? pickEldritch(eldritchPool(cat, base), text => eldritchValue(text, axes, family)) : null;
+    if (eld && eldritch?.[slot]) { const want = eldritchPool(cat, base).find(e => e.type === eldritch[slot]); if (want) eld[want.side] = want; }
     if (eld) implicits = Object.values(eld).map(e => e.id);
     // A type the builder cannot export (violation names the mod) is removed from the pool and the intent re-picked.
     for (let attempt = 0; attempt < 8; attempt++) {
       ({ mods, missing } = pickMods(types, intents, ctx, lv.tier, lv.planned));
       for (const n of need) if (n.count > 0) mods = fillMods(types, mods, [n.type], lv.tier, lv.limit);
-      if (fill.length) mods = fillMods(types, mods, fill, lv.tier, lv.limit);
-      r = buildItem({ base, item_level: 84, rarity: 'rare', roll: 'mid', mods: mods.map(m => m.id), sockets, ...(implicits ? { implicits } : {}) }, cat);
+      if (craft && (mods.length >= lv.limit || mods.filter(m => m.side === craft.generation_type).length >= 3)) craft = null;
+      // The crafted affix takes one of the open places of the item.
+      const room = lv.limit - (craft ? 1 : 0), held = craft ? [{ intent: 'bench', type: craft.type, side: craft.generation_type }] : [];
+      if (fill.length) mods = fillMods(types, [...held, ...mods], fill, lv.tier, room + held.length).filter(m => m.intent !== 'bench');
+      r = buildItem({ base, item_level: 84, rarity: 'rare', roll: 'mid', mods: mods.map(m => m.id), ...(craft ? { crafted: [craft.id] } : {}), sockets, ...(implicits ? { implicits } : {}) }, cat);
       if (r.legal) break;
+      if (craft && r.violations.some(v => v.mod === craft.id)) { craft = null; continue; }
       const bad = new Set(r.violations.map(v => mods.find(m => m.id === v.mod)?.type).filter(Boolean));
       if (!bad.size) break;
       notes.push(`${slot} ${name}: skipped ${[...bad].join(', ')} (${r.violations.map(v => v.code).join(', ')})`);
@@ -241,6 +253,7 @@ export function itemKit({ attr, family, damageTypes, form, needAttrs = [], manaR
     if (missing.length) notes.push(`${slot} ${name}: no legal ${missing.join(', ')}`);
     if (!r.legal) throw new Error(`Kit item ${name} illegal: ${r.violations.map(v => `${v.code} ${v.detail ?? ''}`).join('; ').slice(0, 300)}`);
     for (const n of need) if (n.count > 0 && mods.some(m => m.type === n.type && m.intent === 'fill')) n.count--;
+    if (craft) crafts.find(b => b.type === craft.type).count--;
     replace_items.push({ slot, text: r.text });
     bases.push(`${slot}: ${name} (${mods.map(m => m.type).join(', ')})${eld ? ` + eldritch ${Object.values(eld).map(e => e.type).join(' / ')}` : ''}`);
   }

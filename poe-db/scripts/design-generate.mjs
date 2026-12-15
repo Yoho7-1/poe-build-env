@@ -7,6 +7,7 @@ import {marketContext} from './market-context.mjs';
 import {automaticLocalSearch} from './design-local-search.mjs';
 import {robustnessReport} from './design-robustness.mjs';
 import {summarise,explosionText,balancedScore} from './design-metrics.mjs';
+import {probeKitFill,repairResists} from './design-gear.mjs';
 import {stepPlan,triagePlan,bestTriage} from './design-budget.mjs';
 import {finalizeKits,rankPackages,tradeoffReport} from './price-finalize.mjs';
 import {kitManifest,quoteKit,importLocalQuotes} from './price-ledger.mjs';
@@ -273,7 +274,7 @@ function prototypeChanges(row, request, t, gems, { needAttrs = [], treeAttrs = [
   // Armour/jewellery attribute follows the class; gem attribute deficits are covered by the attribute repair.
   const attr = B.CLASS_ATTRIBUTES[row.class][0];
   // mana: kit mana affixes chosen by the WP11 mana repair ({regen, leech}); the flask-free constraint keeps regen on.
-  const kitArgs = { attr, family: row.family, damageTypes: row.damage_types, form: row.form, needAttrs, manaRegen: (!!request.constraints?.no_mana_flask && row.form !== 'minion') || !!mana.regen, manaLeech: !!mana.leech, axes: tree.axes };
+  const kitArgs = { attr, family: row.family, damageTypes: row.damage_types, form: row.form, needAttrs, manaRegen: (!!request.constraints?.no_mana_flask && row.form !== 'minion') || !!mana.regen, manaLeech: !!mana.leech, axes: tree.axes, ...(row.kit_fill?.length ? { fill: row.kit_fill } : {}) };
   const kit = itemKit(kitArgs);
   const changes = { tree: { allocate: tree.allocate, ascendancy_points: 8 }, replace_items: kit.replace_items,
     skills: { add_groups: [{ label: 'Main', slot: 'Body Armour', main: true, gems: [gemSpec(g)] }] } };
@@ -726,6 +727,7 @@ function probeOrdinaryJewels({file,final,base,t,proto,row,budget,concurrency,res
 }
 
 function evaluateArchitecture({ dir, row, request, t, gems, budget, concurrency, links, masteryReserve = 0, cards = null, priors = [] }) {
+  row = { ...row }; delete row.kit_fill; // the affix ranking belongs to this evaluation
   // WP11: the prototype's budget share is split into step caps; what a step leaves stays for the next steps/prototypes.
   // The tail keeps SCRATCH_TAIL_CALCS for finishPrototype: socket layout run, saved run, export replay, boss + rare
   // encounters (S1: a tail of 3 left a passed prototype without boss/rare metrics).
@@ -800,6 +802,8 @@ function evaluateArchitecture({ dir, row, request, t, gems, budget, concurrency,
   proto.masteries = masteries;
   const jewelLayer=probeOrdinaryJewels({file,final,base:finalChanges,t,proto,row,budget:part('jewels'),concurrency,reserve:jewelReserve});
   final=jewelLayer.final;finalChanges=jewelLayer.changes;layers.push(jewelLayer.layer);
+  const gear = probeKitFill({ ctx, file, final, finalChanges, proto, row, budget: part('gear') });
+  ({ final, finalChanges } = gear); layers.push(...gear.layers);
   // The corpus mana repair takes at most 60% of the repair step: Lifetap/kit, auras and attributes need the rest.
   const repairBudget = part('repairs');
   const repairs = repairPrototype({ file, row, request, t, gems, budget: repairBudget, concurrency, state: { final, finalChanges, proto, sup, util }, cards, ctx, manaBudget: repairBudget.sub(Math.max(12, Math.floor(repairBudget.left() * 0.6))) });
@@ -826,6 +830,9 @@ function evaluateArchitecture({ dir, row, request, t, gems, budget, concurrency,
     ({ final, finalChanges } = pk.state);
     layers.push(...pk.layers);
   }
+  // Uniques and a tree regrown for a keystone both take resistances away: repaired once, after the last of them.
+  { const fixed = repairResists({ ctx, file, final, finalChanges, proto, row, budget });
+    ({ final, finalChanges } = fixed); if (fixed.step) repairs.steps.push(fixed.step); }
   // Kit layers and keystones can still turn a sustained prototype into a deficit (fix2: fireball, deadeye): last fallback.
   if (sustainOf(final) < 0) {
     ({ final, finalChanges } = manaFallback({ file, gems, budget, concurrency, state: { final, finalChanges, sup, util }, steps: repairs.steps, after: 'kit_layers' }));

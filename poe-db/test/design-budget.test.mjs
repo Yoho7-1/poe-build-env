@@ -7,7 +7,7 @@ import { splitUnparsed } from '../scripts/design-metrics.mjs';
 const sum = p => Object.values(p.alloc).reduce((a, b) => a + b, 0);
 test('budget: shares never exceed the prototype share and late steps keep their minimum', () => {
   assert.ok(Math.abs(STEPS.reduce((n, s) => n + s.share, 0) - 1) < 1e-9);
-  for (const total of [0, 20, 80, 81, 160, 600, 1000]) assert.ok(sum(stepPlan(total)) <= total, String(total));
+  for (const total of [0, 20, 92, 93, 160, 600, 1000]) assert.ok(sum(stepPlan(total)) <= total, String(total));
   const p = stepPlan(160);
   for (const s of STEPS) assert.ok(p.alloc[s.id] >= s.min);
   // Every step greedily spends its whole cap: the last one still gets its allocation.

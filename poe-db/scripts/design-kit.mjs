@@ -70,6 +70,31 @@ export function pickMods(types, intents, ctx, tier = KIT_TIER) {
   return { mods, missing };
 }
 
+// A generated rare stops at five explicit affixes: six wanted ones of this tier are not a realistic default item.
+export const KIT_MAX_MODS = 5;
+// Pure: add affix types in the given order to the open sides of an item.
+export function fillMods(types, mods, fill, tier = KIT_TIER, limit = KIT_MAX_MODS) {
+  const out = [...mods], groups = new Set(types.filter(t => mods.some(m => m.type === t.type)).flatMap(t => t.groups));
+  for (const name of fill) {
+    if (out.length >= limit) break;
+    const t = types.find(x => x.type === name);
+    if (!t || out.filter(m => m.side === t.side).length >= 3 || t.groups.some(g => groups.has(g))) continue;
+    const chosen = t.tiers[Math.min(tier, t.tiers.length) - 1];
+    out.push({ intent: 'fill', type: t.type, id: chosen.id, side: t.side, text: chosen.text }); t.groups.forEach(g => groups.add(g));
+  }
+  return out;
+}
+// Affix types that fit an open side of at least one kit item: [{type, side, text}].
+export function fillCandidates(args) {
+  const cat = itemCatalog(), ctx = kitContext(args), out = new Map();
+  for (const [, name, intents] of kitPlan(args)) {
+    const types = itemPool({ base: resolveBase(cat, name), item_level: 84, tiers: 20, limit: 500 }, cat).types, { mods } = pickMods(types, intents, ctx);
+    for (const t of types) if (!out.has(t.type) && fillMods(types, mods, [t.type]).length > mods.length) out.set(t.type, { type: t.type, side: t.side, text: t.tiers[Math.min(KIT_TIER, t.tiers.length) - 1].text });
+  }
+  return [...out.values()];
+}
+const kitContext = ({ attr, damageTypes }) => ({ T: damageTypes[0] ?? 'Physical', attr: ATTR_TYPE[attr] ?? 'Intelligence' });
+
 function resolveBase(cat, name) {
   if (cat.bases.has(name)) return name;
   const m = [...cat.bases.values()].filter(b => b.name.toLowerCase() === name.toLowerCase()).sort((a, b) => (b.drop_level ?? 0) - (a.drop_level ?? 0) || a.id.localeCompare(b.id));
@@ -182,11 +207,11 @@ export function eldritchValue(text, axes, family) {
 
 const kitCache = new Map();
 // axes: generator scaling axes [{axis, pattern, weight}] (eldritch implicit choice); without axes no eldritch implicits.
-export function itemKit({ attr, family, damageTypes, form, needAttrs = [], manaRegen = false, manaLeech = false, axes = null }) {
-  const key = JSON.stringify({ attr, family, damageTypes, form, needAttrs, manaRegen, manaLeech, axes: axes?.map(a => [a.axis, a.weight]) ?? null });
+export function itemKit({ attr, family, damageTypes, form, needAttrs = [], manaRegen = false, manaLeech = false, axes = null, fill = [] }) {
+  const key = JSON.stringify({ fill, attr, family, damageTypes, form, needAttrs, manaRegen, manaLeech, axes: axes?.map(a => [a.axis, a.weight]) ?? null });
   if (kitCache.has(key)) return kitCache.get(key);
   const cat = itemCatalog(), notes = [];
-  const ctx = { T: damageTypes[0] ?? 'Physical', attr: ATTR_TYPE[attr] ?? 'Intelligence' };
+  const ctx = kitContext({ attr, damageTypes });
   const replace_items = [], bases = [];
   for (const [slot, name, intents, sockets] of kitPlan({ attr, family, form, needAttrs, manaRegen, manaLeech })) {
     const base = resolveBase(cat, name);
@@ -197,6 +222,7 @@ export function itemKit({ attr, family, damageTypes, form, needAttrs = [], manaR
     // A type the builder cannot export (violation names the mod) is removed from the pool and the intent re-picked.
     for (let attempt = 0; attempt < 8; attempt++) {
       ({ mods, missing } = pickMods(types, intents, ctx));
+      if (fill.length) mods = fillMods(types, mods, fill);
       r = buildItem({ base, item_level: 84, rarity: 'rare', roll: 'mid', mods: mods.map(m => m.id), sockets, ...(implicits ? { implicits } : {}) }, cat);
       if (r.legal) break;
       const bad = new Set(r.violations.map(v => mods.find(m => m.id === v.mod)?.type).filter(Boolean));

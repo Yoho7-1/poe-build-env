@@ -32,7 +32,7 @@ export const SCOREBOARD_SCHEMA = 'poe-scoreboard/1';
 // 26.11.2026 probe: 40 generation calcs left corpus seeds unevaluated (share below the 9-calc seed minimum) and the scratch
 // prototype failed requirements; package 35 used 160. refinement 24 = up to three verified architectures x 8.
 // robustness 30: a complete check of a probe prototype used 26 (6 stopped after the boss/rare scenarios).
-export const DEFAULT_POLICY = Object.freeze({ generation_calcs: 160, refinement_calcs: 24, robustness_calcs: 30, generation_limit: 3, generation_screen: 6, generation_seed: 'none' });
+export const DEFAULT_POLICY = Object.freeze({ generation_calcs: 600, refinement_calcs: 24, robustness_calcs: 30, generation_limit: 3, generation_screen: 6, generation_seed: 'none' });
 
 const base = (ascendancy, skill, extra = {}) => ({ schema: 'poe-design-request/1', classes: [{ ascendancy }], skill, themes: [], avoid_themes: [], level: 95, map_tier: 16,
   assumptions: ['Neutral scoreboard task; no personal profile; stated criteria are test conditions, not user preferences'], ...extra });
@@ -231,7 +231,7 @@ export function scoreboardCommand(args) {
 }
 export const scoreboardHelp = {
   'scoreboard tasks': 'Frozen neutral end-to-end tasks (validation/independent tiers) and the default per-task workflow policy',
-  'scoreboard run --out <dir> [--tasks id,id] [--generation-calcs 160] [--refinement-calcs 24] [--robustness-calcs 30] [--baseline <old dir>] [--strength-ratio 0.25] [--seed-scope fallback|all]': 'Run design workflow on every task and score delivery (valid replay, request fit, metrics, unknowns, calculations, time) plus informational strength_warnings (delivered far below the best seed or the --baseline run; never a gate); resumable on the same code version; refused outside the project root; long CPU run under the operation lock, only with user consent',
+  'scoreboard run --out <dir> [--tasks id,id] [--generation-calcs 600] [--refinement-calcs 24] [--robustness-calcs 30] [--baseline <old dir>] [--strength-ratio 0.25] [--seed-scope fallback|all]': 'Run design workflow on every task and score delivery (valid replay, request fit, metrics, unknowns, calculations, time) plus informational strength_warnings (delivered far below the best seed or the --baseline run; never a gate); resumable on the same code version; refused outside the project root; long CPU run under the operation lock, only with user consent',
   'scoreboard show <dir> [--baseline <old dir>] [--strength-ratio 0.25] [--seed-scope fallback|all]': 'Compact scorecard of a stored run; strength warnings recomputed read-only (no write)',
   'scoreboard rescore <dir> [--baseline <old dir>] [--strength-ratio 0.25] [--seed-scope fallback|all]': 'Re-score stored workflow reports with the current scorer (no engine runs); keeps the run fingerprint and records rescored_at',
   'scoreboard qa --dir <scoreboard dir> [--out <dir>] [--tasks id,id] [--baseline <old dir>] [--strength-ratio 0.25] [--seed-scope fallback|all]': `Artifact QA of delivered prototypes: share export/import round trip, fresh replay without cache, state key/main skill, ASCII Notes, RU guide, support evidence; classifies ready/conditional/no_delivery (qa_failed/unverified otherwise). Metered: ${QA_CALLS_PER_TASK} engine calls per delivered task; a run stopped by the limit is partial, not pass. Strength warnings are informational (no effect on qa/classification). Writes <out or dir/qa>/qa.json; run from the project root`,

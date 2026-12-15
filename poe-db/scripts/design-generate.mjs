@@ -7,6 +7,7 @@ import {marketContext} from './market-context.mjs';
 import {automaticLocalSearch} from './design-local-search.mjs';
 import {robustnessReport} from './design-robustness.mjs';
 import {summarise,explosionText,balancedScore} from './design-metrics.mjs';
+import {stepPlan,triagePlan,bestTriage} from './design-budget.mjs';
 import {finalizeKits,rankPackages,tradeoffReport} from './price-finalize.mjs';
 import {kitManifest,quoteKit,importLocalQuotes} from './price-ledger.mjs';
 import {rareConflictDrops} from './design-acquisition.mjs';
@@ -730,13 +731,8 @@ function evaluateArchitecture({ dir, row, request, t, gems, budget, concurrency,
   // encounters (S1: a tail of 3 left a passed prototype without boss/rare metrics).
   const tailBudget=budget; budget=budget.sub(Math.max(0,budget.left()-SCRATCH_TAIL_CALCS));
   const S = budget.max;
-  // Repairs (mana, attributes) decide validity; the layers before them are optional. A share of REPAIR_SHARE (at least
-  // 12, at most 45%) is kept out of the pre-repair layer caps (S1c: champion's 33-calc share and hiero's 89 were spent
-  // before the repairs ran, so a fixable deficit stayed a rejection).
-  const repairReserve = Math.min(Math.max(12, Math.floor(S * REPAIR_SHARE)), Math.floor(S * 0.45));
-  const pre = budget.sub(Math.max(0, budget.left() - repairReserve));
-  const part = (f, min = 4) => pre.sub(Math.max(min, Math.floor(S * f)));
-  const partAfter = (f, min = 4) => budget.sub(Math.max(min, Math.floor(S * f)));
+  // design-budget.mjs: each step may spend what is left except the guaranteed share of the steps after it.
+  const plan = stepPlan(S), part = id => budget.sub(plan.cap(id, budget.left()));
   const ctx = { batch: (f, l, b) => batch(f, l, b, concurrency), prototypeChanges, gemSpec, withGroup, CLUSTER_RESERVE };
   const file = classBase(dir, row.class, row.ascendancy, request.level);
   const clusterReserve = clusterReserveFor(row, gems.get(row.gem), cards);
@@ -744,15 +740,15 @@ function evaluateArchitecture({ dir, row, request, t, gems, budget, concurrency,
   const jewelReserve=3;
   const altProto = prototypeChanges(row, request, t, gems, { reserve: masteryReserve+jewelReserve });
   let proto = clusterReserve ? prototypeChanges(row, request, t, gems, { reserve: masteryReserve + clusterReserve+jewelReserve }) : altProto;
-  const cluster = probeClusters({ file, base: proto.changes, alt: altProto.changes, t, row, axes: proto.tree.axes, budget: part(0.12), concurrency, reserve: clusterReserve });
+  const cluster = probeClusters({ file, base: proto.changes, alt: altProto.changes, t, row, axes: proto.tree.axes, budget: part('cluster'), concurrency, reserve: clusterReserve });
   if (cluster.chosen) proto.changes = withCluster(proto.changes, cluster.chosen);
   else proto = altProto;
   proto.cluster = cluster;
   const layers = [cluster.layer];
-  const sup = probeSupports({ file, base: proto.changes, g: proto.gem, request, gems, budget: part(0.22), concurrency, links, hints: row.hints });
+  const sup = probeSupports({ file, base: proto.changes, g: proto.gem, request, gems, budget: part('supports'), concurrency, links, hints: row.hints });
   const withSup = { ...proto.changes, skills: { add_groups: [{ ...proto.changes.skills.add_groups[0], gems: [gemSpec(proto.gem), ...sup.chosen.map(n => gemSpec([...gems.values()].find(x => x.name === n && x.is_support)))] }] } };
   const needCurse = proto.tree.enablers.includes('curse');
-  const util = probeUtility({ file, base: withSup, request, gems, budget: part(0.15), concurrency, needCurse });
+  const util = probeUtility({ file, base: withSup, request, gems, budget: part('utility'), concurrency, needCurse });
   // Final: add utilities; drop the defensive then the offensive aura if the main skill can no longer be paid for.
   const groupsFor = (useOff, useDef) => [
     ...(util.curse ? [{ label: 'Curse aura', slot: 'Helmet', gems: [{ name: util.curse.name, level: 20, quality: 20 }, ...(util.curse.with ? [{ name: util.curse.with, level: 20, quality: 20 }] : [])] }] : []),
@@ -770,20 +766,22 @@ function evaluateArchitecture({ dir, row, request, t, gems, budget, concurrency,
   }
   if (!final) return { id: row.id, status: 'not_evaluated', reason: 'calculation budget exhausted' };
   // WP5b: spend the mastery reserve on PoB-probed mastery effects (after auras: mana sustain depends on them).
-  const masteries = probeMasteries({ file, base: finalChanges, t, budget: part(0.15), concurrency, count: masteryReserve });
-  if (masteries.chosen.length && pre.left() > 0) {
+  // Two calculations of the step are kept for confirming the set and for the alternative tree.
+  const masteryBudget = part('masteries');
+  const masteries = probeMasteries({ file, base: finalChanges, t, budget: masteryBudget.sub(masteryBudget.left() - 2), concurrency, count: masteryReserve });
+  if (masteries.chosen.length && masteryBudget.left() > 0) {
     const c = withMasteries(finalChanges, masteries.chosen);
     const r = runPob({ input: fs.readFileSync(file), scenario: 'sustained', changes: c });
-    pre.take(1);
+    masteryBudget.take(1);
     if (!r.error) { finalChanges = c; final = r; } else masteries.chosen = [];
   }
   // WP11 masteries layer: the chosen effects against the same points on ordinary tree nodes (tree regrown without
   // the mastery reserve, cluster kept). Without chosen masteries the reserve goes back to the tree.
-  if (masteryReserve > 0 && pre.left() > 0) {
+  if (masteryReserve > 0 && masteryBudget.left() > 0) {
     const p = prototypeChanges(row, request, t, gems, { reserve: jewelReserve+(cluster.chosen ? CLUSTER_RESERVE : 0) });
     const { masteries: _m, ...tree } = { ...finalChanges.tree, ...p.changes.tree, allocate: [...p.changes.tree.allocate, ...(cluster.chosen ? [cluster.chosen.socket] : [])] };
     const altC = { ...finalChanges, tree };
-    pre.take(1);
+    masteryBudget.take(1);
     const altR = runPob({ input: fs.readFileSync(file), scenario: 'sustained', changes: altC });
     const altText = `the same ${masteryReserve} points on ordinary tree nodes`;
     if (altR.error) layers.push(layerRecord('masteries', masteries.chosen.length > 0, null, altText, `alternative failed in PoB: ${String(altR.error).slice(0, 120)}`, { decided_by: 'alternative_failed' }));
@@ -800,29 +798,31 @@ function evaluateArchitecture({ dir, row, request, t, gems, budget, concurrency,
   } else layers.push(layerRecord('masteries', false, null, 'points on the tree', masteryReserve > 0 ? 'not probed (calculation budget)' : 'corpus norm median masteries is 0: no reserve',
     { decided_by: masteryReserve > 0 ? 'budget' : 'no_option' }));
   proto.masteries = masteries;
-  const jewelLayer=probeOrdinaryJewels({file,final,base:finalChanges,t,proto,row,budget:part(0.05,6),concurrency,reserve:jewelReserve});
+  const jewelLayer=probeOrdinaryJewels({file,final,base:finalChanges,t,proto,row,budget:part('jewels'),concurrency,reserve:jewelReserve});
   final=jewelLayer.final;finalChanges=jewelLayer.changes;layers.push(jewelLayer.layer);
-  // The mana share must hold three repair rounds (design-layers probeCap splits it), hence the floor of 12 calculations.
-  const repairs = repairPrototype({ file, row, request, t, gems, budget, concurrency, state: { final, finalChanges, proto, sup, util }, cards, ctx, manaBudget: partAfter(0.16, 12) });
+  // The corpus mana repair takes at most 60% of the repair step: Lifetap/kit, auras and attributes need the rest.
+  const repairBudget = part('repairs');
+  const repairs = repairPrototype({ file, row, request, t, gems, budget: repairBudget, concurrency, state: { final, finalChanges, proto, sup, util }, cards, ctx, manaBudget: repairBudget.sub(Math.max(12, Math.floor(repairBudget.left() * 0.6))) });
   ({ final, finalChanges } = repairs.state);
   // WP11 kit layers on the finished kit: eldritch implicits, automatic flasks, anoint.
   let normAnoints = [];
   try { normAnoints = chooseNormGroup({ cards: cards ?? undefined, ascendancy: row.ascendancy, family: B.damageFormOf(proto.gem) === 'minion' ? 'minion' : proto.gem.types.includes('Attack') ? 'attack' : 'spell' }).norms.anoint.top.map(x => x.value); } catch { normAnoints = []; }
-  const kit = probeKitLayers({ ctx, file, final, finalChanges, proto, row, budget: partAfter(0.12), normAnoints, anointTaken: repairs.anoint });
+  const kit = probeKitLayers({ ctx, file, final, finalChanges, proto, row, budget: part('kit'), normAnoints, anointTaken: repairs.anoint });
   ({ final, finalChanges } = kit);
   layers.push(...kit.layers);
   // Plan revision 5: uniques corpus builds of the skill wear, each against the kit item of its slot (design-uniques).
   if (request.constraints?.uniques !== 'none' && row.hints) {
-    const u = probeHintUniques({ ctx, file, final, finalChanges, row, request, budget: partAfter(0.1, 4) });
+    const u = probeHintUniques({ ctx, file, final, finalChanges, row, request, budget: part('uniques') });
     ({ final, finalChanges } = u);
+    proto.uniqueLines = u.unparsed ?? [];
     layers.push(...u.layers);
   }
   // WP11 item 4: keystones named by confirmed lab principles; the prior prunes or lets through, PoB decides.
   const pctx = priorContext(proto, final);
   const allocatedNames = (finalChanges.tree?.allocate ?? []).map(id => t.nodes.get(Number(id))?.name).filter(Boolean);
-  const plan = [...keystonePlan(priors, pctx, { allocated: allocatedNames }), ...hintKeystonePlan(row.hints, allocatedNames, priors)];
-  if (plan.length) {
-    const pk = probePriorKeystones({ ctx, file, row, request, t, gems, budget: partAfter(0.06, 1 + plan.length), state: { final, finalChanges, proto }, plan });
+  const keystones = [...keystonePlan(priors, pctx, { allocated: allocatedNames }), ...hintKeystonePlan(row.hints, allocatedNames, priors)];
+  if (keystones.length) {
+    const pk = probePriorKeystones({ ctx, file, row, request, t, gems, budget: part('keystones'), state: { final, finalChanges, proto }, plan: keystones });
     ({ final, finalChanges } = pk.state);
     layers.push(...pk.layers);
   }
@@ -876,6 +876,8 @@ export function curseRepairVariants(build, gems, limit) {
 }
 // Shared tail: save the prototype XML, encounters, hard filters, WP9 mechanic rules, WP5b foundation check.
 function finishPrototype({ id, dir, file, final, finalChanges, request, row, budget, concurrency, proto, finalGroups, authorItems = false, layers = [], links = 6 }) {
+  // Catalog uniques of a scratch kit: their own unmodelled lines are judged like author lines, the rest stays ours.
+  const itemLines = () => authorItems || (proto.uniqueLines?.length ? proto.uniqueLines : false);
   // F10: the class socket table judges scratch kits only; a seed's author sockets are checked physically (feasibility).
   const items=new Map(readBuild(file).slots??[]);
   for(const item of finalChanges.replace_items??[])items.set(item.slot,item.text);
@@ -966,7 +968,7 @@ function finishPrototype({ id, dir, file, final, finalChanges, request, row, bud
   // Roadmap 3: rares still unavailable in 3.30 (not legalizable from pinned data) get PoB-gated replacements; with a
   // request budget, unpriced author rares get priced proposals (market reference / craft estimate), reported and
   // applied only when request.rare_replacement.apply_budget is true. Unknown legality stays a reported unknown.
-  const rareReplacement=replaceUnavailableRares({id,dir,xml,final,request,budget,authorItems,legalization:proto.legalization??null});
+  const rareReplacement=replaceUnavailableRares({id,dir,xml,final,request,budget,authorItems,itemLines:itemLines(),legalization:proto.legalization??null});
   if(rareReplacement?.applied?.length&&rareReplacement.final_artifact){fs.copyFileSync(rareReplacement.final_artifact,xml);final=rareReplacement.final_run;}
   if(rareReplacement){delete rareReplacement.final_run;delete rareReplacement.final_artifact;}
   // Inactive item sets and orphan items of the author are delivered with the XML but never calculated: legacy base
@@ -974,7 +976,7 @@ function finishPrototype({ id, dir, file, final, finalChanges, request, row, bud
   let inactiveItems=null;
   try{const r=legalizeInactiveItemSets(fs.readFileSync(xml,'utf8'),{decode:decodeBuild});if(r.changed)fs.writeFileSync(xml,r.xml);inactiveItems=r.rows.length?{changed:r.changed,rows:r.rows}:null;}
   catch(e){inactiveItems={error:String(e.message).slice(0,200)};}
-  const exported=verifyStateExport({state:calculatedState({xml:fs.readFileSync(xml,'utf8'),run:final,scenario:'sustained',authorItems}),expectedRun:final,scenario:'sustained'}); budget.take(1);
+  const exported=verifyStateExport({state:calculatedState({xml:fs.readFileSync(xml,'utf8'),run:final,scenario:'sustained',authorItems:itemLines()}),expectedRun:final,scenario:'sustained'}); budget.take(1);
   final=exported.run; atomicJson(xml+'.state.json',exported.state);
   // Evidence is bound to the exported artifact, never to the earlier shortlist combination.
   const current = readBuild(xml), mainGroup = current.groups.find(g=>g.index===current.main_socket_group);
@@ -997,7 +999,7 @@ function finishPrototype({ id, dir, file, final, finalChanges, request, row, bud
     rare = analyzeEncounter({ file: xml, spec: { enemy: 'rare', tier: request.map_tier, mods: [] }, concurrency });
     budget.take(2);
   }
-  const m = summarise(final, boss, rare, proto.gem, finalGroups, { authorItems });
+  const m = summarise(final, boss, rare, proto.gem, finalGroups, { authorItems: itemLines() });
   let failures = B.hardFilters(m, request);
   failures.push(...socketFailures);
   // Endgame main skill: at least min(5, links - 1) supports (user rule 26.11.2026, docs/BUILDING.md).
@@ -1040,7 +1042,7 @@ function finishPrototype({ id, dir, file, final, finalChanges, request, row, bud
 // the saved XML with the replaced item(s), judged by the same validation/resource/defence/main-link gate. A finish
 // reserve stays for supports evidence, encounters and export. Returns null when nothing is targeted.
 export const RARE_REPLACEMENT_RESERVE = 8;
-function replaceUnavailableRares({ id, dir, xml, final, request, budget, authorItems, legalization }) {
+function replaceUnavailableRares({ id, dir, xml, final, request, budget, authorItems, itemLines = authorItems, legalization }) {
   const rows = rareSlotLegality(readBuild(xml)), unavailable = rows.filter(r => r.status === 'unavailable_in_league');
   const opt = request.rare_replacement ?? {}, budgetMode = !!authorItems && Number.isFinite(request.budget?.amount) && opt.budget !== false && rows.length > 0;
   // Wave 4 (O): unknown-legality author rares of a seed (the generic kit is legal by construction) get a bounded
@@ -1052,12 +1054,12 @@ function replaceUnavailableRares({ id, dir, xml, final, request, budget, authorI
   const want = opt.max_calcs ?? (unavailable.length * 2 + (budgetMode ? 3 : 0) + unknownCalcs);
   const maxCalcs = Math.max(0, Math.min(want, budget.left() - RARE_REPLACEMENT_RESERVE));
   const original = fs.readFileSync(xml, 'utf8');
-  const baselineFailures = calculatedState({ xml: original, run: final, scenario: 'sustained', authorItems }).validation.failures;
+  const baselineFailures = calculatedState({ xml: original, run: final, scenario: 'sustained', authorItems: itemLines }).validation.failures;
   let n = 0;
   const evaluate = changes => {
     const target = path.join(dir, 'repairs', `${id}-rare-${n++}.xml`); fs.mkdirSync(path.dirname(target), { recursive: true }); if (fs.existsSync(target)) fs.rmSync(target);
     const run = runPob({ input: original, scenario: 'sustained', changes, saveXml: target, full: true }); budget.take(1);
-    return { run, state: calculatedState({ xml: fs.readFileSync(target, 'utf8'), run, scenario: 'sustained', authorItems }), artifact: target };
+    return { run, state: calculatedState({ xml: fs.readFileSync(target, 'utf8'), run, scenario: 'sustained', authorItems: itemLines }), artifact: target };
   };
   // One option source with finalize: request.craft_pricing (or acquisition_mode / craft_estimates) or rare_replacement.craft_price.
   const craft = replacementCraftOptions(request);
@@ -1088,7 +1090,6 @@ export function groupRoles(groups, gems) {
 // reported as such instead of letting the job die half-way with "budget exhausted".
 export const SCREEN_SHARE = 0.35;                       // F5: screening share of the architecture budget
 export const SCRATCH_TAIL_CALCS = 5;
-export const REPAIR_SHARE = 0.3;                        // scratch share kept for mana/attribute repairs
 export const SEED_TAIL_CALCS = 4;                        // after supports: final run, group rewrite, tree trim, a repair
 export const SEED_FINISH_CALCS = 4;                      // saved run, export replay, boss + rare; repairs reserve below
 export const SEED_MIN_CALCS = 1 + SEED_TAIL_CALCS + SEED_FINISH_CALCS + 2; // config run + repairs tail + finish + two support probes
@@ -1490,7 +1491,16 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
   // Wave 4 (L): seeds keep their no-reserve share; scratch jobs pay the reserve (reserveLedger, design-seed-repair.mjs).
   const ledger = reserveLedger(seedRepairCalcs, jobs);
   const seedJobs = new Map(jobs.filter(j => j.kind === 'seed').map(j => [j.row.id + '--seed', j]));
+  // Scratch architectures: cheap evaluation of several, the rest of the budget for the best (design-budget.mjs).
+  const triage = jobs.every(j => j.kind === 'scratch') ? triagePlan(jobBudget.left(), jobs.length) : null;
+  if (triage) for (const j of jobs.splice(triage.evaluated)) { weightLeft -= j.weight; results.push({ id: j.row.id, status: 'not_evaluated', reason: 'calculation limit: the budget holds fewer architectures; ranked lower by the bare-skill screen' }); }
+  if (triage?.deep) jobs.push({ kind: 'scratch', deep: true, weight: 0 });
   for (const [jobIndex, job] of jobs.entries()) {
+    if (job.deep) {
+      const best = bestTriage(results, request.preferences?.priority ?? 'balanced'), source = jobs.find(j => !j.deep && j.row.id === best?.id);
+      if (!source) continue; // nothing was calculated: the rejections already say why
+      Object.assign(job, { row: { ...source.row, id: source.row.id + '--full' }, candidate: { ...source.candidate, triage: { source: best.id, status: best.status, balanced: best.metrics.balanced ?? null, evaluated: triage.evaluated, each: triage.each } } });
+    }
     const saved = journal?.state.steps['architecture:' + jobIndex];
     if (saved) {
       weightLeft -= job.weight;
@@ -1506,7 +1516,7 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
       continue;
     }
     const jobStart = control.used;
-    const fair = ledger.fair(job, jobBudget.left(), weightLeft);
+    const fair = job.deep ? jobBudget.left() : triage?.deep ? triage.each : ledger.fair(job, jobBudget.left(), weightLeft);
     const share = jobBudget.sub(Math.min(jobBudget.left(), Math.max(jobMinimum, Math.min(fair, headroom() - (reserveFinal - finalBudget.used) - seedRepairCalcs - 4))), () => control.used - jobStart);
     weightLeft -= job.weight;
     const { row, candidate } = job;
@@ -1643,7 +1653,7 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
             const changes=removeGems.length?{skills:{groups:[{group:build.main_socket_group,remove_gems:removeGems}]}}:{};
             const finalXml=path.join(dir,'prototypes',r.id+'-budget.xml');
             let whole=runPob({input:fs.readFileSync(path.join(projectRoot,r.xml)),scenario:'sustained',changes,saveXml:finalXml});
-            const authorItems=r.seed?(r.metrics?.author_unparsed_item_modifiers??true):false;
+            const authorItems=r.metrics?.author_unparsed_item_modifiers??(r.seed?true:false);
             const exported=verifyStateExport({state:calculatedState({xml:fs.readFileSync(finalXml,'utf8'),run:whole,scenario:'sustained',authorItems}),expectedRun:whole,scenario:'sustained'});
             whole=exported.run; atomicJson(finalXml+'.state.json',exported.state);
             r.export_verification={valid:exported.valid,key:exported.state.key,differences:exported.differences,state_file:path.relative(projectRoot,finalXml+'.state.json')};
@@ -1882,7 +1892,7 @@ export function verifyExample({ id, limit = 6, screen = 24, budgetCalcs = 200, c
 export const workflowSeed = options => options['generation-seed'] ?? 'none';
 export function designCommand(rest) {
   const [op = 'help', ...args] = rest;
-  if(op==='workflow'){const {options}=flags(args,['request','out','generation-calcs','refinement-calcs','generation-limit','generation-screen','generation-seed'],[]);if(!options.request||!options.out)throw Error('design workflow requires --request and --out');const request=B.validateRequest(readJson(path.resolve(options.request)));B.assertSupportedCriteria(request);const result=workflow({request,out:options.out,generationCalcs:Number(options['generation-calcs']??40),refinementCalcs:Number(options['refinement-calcs']??12),localPrices:request.local_prices?importLocalQuotes(request.local_prices):null,generationLimit:Number(options['generation-limit']??3),generationScreen:Number(options['generation-screen']??6),generationSeed:workflowSeed(options),run:generate});return {status:result.status,selected:result.selected,prototype:result.prototype,certified:result.certified,stages:result.stages,report:path.join(options.out,'report.json'),guide:result.prototype?path.join(options.out,'guide-RU.md'):null};}
+  if(op==='workflow'){const {options}=flags(args,['request','out','generation-calcs','refinement-calcs','generation-limit','generation-screen','generation-seed'],[]);if(!options.request||!options.out)throw Error('design workflow requires --request and --out');const request=B.validateRequest(readJson(path.resolve(options.request)));B.assertSupportedCriteria(request);const result=workflow({request,out:options.out,generationCalcs:Number(options['generation-calcs']??600),refinementCalcs:Number(options['refinement-calcs']??24),localPrices:request.local_prices?importLocalQuotes(request.local_prices):null,generationLimit:Number(options['generation-limit']??3),generationScreen:Number(options['generation-screen']??6),generationSeed:workflowSeed(options),run:generate});return {status:result.status,selected:result.selected,prototype:result.prototype,certified:result.certified,stages:result.stages,report:path.join(options.out,'report.json'),guide:result.prototype?path.join(options.out,'guide-RU.md'):null};}
   if (op === 'job') return jobCommand(args, (stage, job, out) => stage === 'candidates' ? (() => { if(job.request.local_base_xml)return {total:1,top:[{source:'local_base_xml'}],excluded:[]};const c=candidates(job.request); return {total:c.rows.length,top:c.rows.slice(0,job.limits.screen),excluded:c.excluded}; })() : (() => {
     const report=generate({request:job.request,budgetCalcs:job.limits.budget_calcs,limit:job.limits.limit,screen:job.limits.screen,out,lab:false,checkpoint:{stopped:()=>fs.existsSync(path.join(out,'..','stop')),stopFile:path.join(out,'..','stop'),wallTimeMs:job.limits.wall_time_ms??null}});
     for(const row of report.prototypes??[])if(row.xml){
@@ -1942,7 +1952,7 @@ export function designCommand(rest) {
 }
 
 export const designHelp = {
- 'design workflow --request file --out new-dir [--generation-calcs 40] [--refinement-calcs 12] [--generation-limit 1..3] [--generation-screen 1..24] [--generation-seed none|both|only]': 'Bounded generation, exact-state prototype handoff, refinement, quote requests and RU guide; unknown prices never certify delivery',
+ 'design workflow --request file --out new-dir [--generation-calcs 600] [--refinement-calcs 24] [--generation-limit 1..3] [--generation-screen 1..24] [--generation-seed none|both|only]': 'Bounded generation, exact-state prototype handoff, refinement, quote requests and RU guide; unknown prices never certify delivery',
   'design job create --request file [--budget-calcs 100] [--limit 1] [--screen 4]': 'Durable request with ID, generation checkpoints and optional --wall-time-ms at work-unit boundaries',
   'design job run|resume|status|stop|retry|result <id>': 'Resume completed work; stop at next unit boundary; retry clears stop/error, interrupted units remain omitted',
   'design search <xml> [--budget-calcs 64] [--width 4] [--rounds 4] [--mode beam|greedy] [--out dir] [--max-chaos N]':'Bounded whole-build PoB beam search: connected tree routes, masteries, support/item/jewel/cluster/flask/aura moves, compatible packages, Pareto candidates and flask-off validation; max-chaos omits paid edits without a complete price ledger',

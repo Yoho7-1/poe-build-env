@@ -1,9 +1,11 @@
 // Request-directed exploration proxies; encounter delivery gates remain authoritative.
 import {createHash} from 'node:crypto';
+import {balancedScore} from './design-metrics.mjs';
 export const xmlIdentity=xml=>createHash('sha256').update(xml).digest('hex');
-const keys={boss_dps:'boss_dps',rare_dps:'rare_dps',weakest_max_hit:'maxhit',ehp:'ehp',mana_sustain:'mana',life:'life'};
+const keys={balanced:'balanced',boss_dps:'boss_dps',rare_dps:'rare_dps',weakest_max_hit:'maxhit',ehp:'ehp',mana_sustain:'mana',life:'life'};
 export function requestScore(request,state,start){
- const v=state.values,b=start.values;
+ const withBalance=x=>({...x,balanced:balancedScore(x.boss_dps??x.dps,x.ehp)??undefined});
+ const v=withBalance(state.values),b=withBalance(start.values);
  const priority=request.preferences?.priority??'boss_dps',key=priority==='cost'?'cost':keys[priority];
  const preferenceKey=['boss_dps','rare_dps'].includes(key)&&!Number.isFinite(v[key])?'dps':key;
  const known=Number.isFinite(v[preferenceKey]),base=Number.isFinite(b[preferenceKey])?Math.max(1,Math.abs(b[preferenceKey])):1;

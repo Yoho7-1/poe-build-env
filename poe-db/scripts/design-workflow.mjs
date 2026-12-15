@@ -47,7 +47,7 @@ export function robustnessMatches(r,xml,state){
  return r?.xml_sha256===createHash('sha256').update(xml).digest('hex')&&r.baseline?.engine!=null&&r.baseline?.contract!=null&&JSON.stringify(r.baseline.engine)===JSON.stringify(state.versions?.engine)&&r.baseline.contract===state.versions?.contract&&r.baseline.scenario===state.scenario?.name&&JSON.stringify(r.baseline.config)===JSON.stringify(state.scenario?.config);
 }
 export function workflow(options){return withOperation(()=>workflowUnlocked(options));}
-function workflowUnlocked({request,out,generationCalcs=40,refinementCalcs=12,run,localPrices=null,generationLimit=3,generationScreen=6,generationSeed='none'}){
+function workflowUnlocked({request,out,generationCalcs=600,refinementCalcs=24,run,localPrices=null,generationLimit=3,generationScreen=6,generationSeed='none'}){
  if(!Number.isInteger(generationLimit)||generationLimit<1||generationLimit>3||!Number.isInteger(generationScreen)||generationScreen<generationLimit||generationScreen>24||!['none','both','only'].includes(generationSeed))throw Error('Invalid bounded generation selection');
  for(const n of [generationCalcs,refinementCalcs])if(!Number.isInteger(n)||n<4)throw Error('Workflow stage limits must be integers >= 4');
  if(request.robustness&&(!Number.isInteger(request.robustness.budget_calcs)||request.robustness.budget_calcs<3))throw Error('Workflow robustness budget_calcs must be an integer >= 3');
@@ -68,8 +68,10 @@ function workflowUnlocked({request,out,generationCalcs=40,refinementCalcs=12,run
  let result=stage(request.local_base_xml?'refinement':'generation',request,request.local_base_xml?refinementCalcs:generationCalcs);
  let candidate=prototypeHandoff(result?.prototypes,request);
  if(candidate&&!request.local_base_xml&&result?.status==='done'){
-  const alternatives=[],seen=new Set();
-  for(const row of result.prototypes??[]){const handoff=prototypeHandoff([row],request);if(!handoff)continue;const identity=JSON.stringify([row.ascendancy??row.blueprint?.ascendancy,row.skill??row.blueprint?.damage_chain?.source?.skill??row.xml]);if(seen.has(identity))continue;seen.add(identity);alternatives.push(handoff);}
+  const alternatives=[],groups=new Map();
+  // One architecture can have a cheap and a full evaluation: its best prototype represents it.
+  for(const row of result.prototypes??[]){const identity=JSON.stringify([row.ascendancy??row.blueprint?.ascendancy,row.skill??row.blueprint?.damage_chain?.source?.skill??row.xml]);groups.set(identity,[...(groups.get(identity)??[]),row]);}
+  for(const rows of groups.values()){const handoff=prototypeHandoff(rows,request);if(handoff)alternatives.push(handoff);}
   const count=Math.min(3,alternatives.length,Math.floor(refinementCalcs/8));
   report.refinement_allocation={policy:'equal distinct verified architectures',budget:refinementCalcs,available:alternatives.length,evaluated:0,planned:count,omitted:alternatives.slice(count).map(r=>({xml:r.xml,reason:'bounded refinement allocation'}))};save();
   const retained=[candidate];

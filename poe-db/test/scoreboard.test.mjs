@@ -63,5 +63,5 @@ test('scoreboard: comparison of two stored runs reuses tier rules and blocks reg
   assert.equal(compareScoreboards(a, worse).verdict, 'regression');
   assert.throws(() => compareScoreboards(a, { ...better, policy_sha256: 'other' }), /policies/);
   assert.equal(a.summary.valid, SCOREBOARD_TASKS.length);
-  assert.equal(DEFAULT_POLICY.generation_calcs + DEFAULT_POLICY.refinement_calcs + DEFAULT_POLICY.robustness_calcs, 214);
+  assert.equal(DEFAULT_POLICY.generation_calcs + DEFAULT_POLICY.refinement_calcs + DEFAULT_POLICY.robustness_calcs, 654);
 });

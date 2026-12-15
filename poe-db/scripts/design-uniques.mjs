@@ -27,6 +27,9 @@ export function affordable(floor, budgetChaosValue) {
   return floor <= budgetChaosValue * UNIQUE_BUDGET_SHARE ? { ok: true, reason: null } : { ok: false, reason: `floor ${Math.round(floor)}c > ${UNIQUE_BUDGET_SHARE * 100}% of the budget` };
 }
 
+// Lines of a taken unique that PoB does not model are the game's own text: reported like an author's item lines
+// (not modelled, effect unknown), not a defect of the generated kit. Lines in other slots stay ours.
+export const uniqueUnparsed = (run, slots) => (run?.unparsed_item_modifiers ?? []).filter(u => slots.includes(u.slot)).map(u => ({ slot: u.slot, line: u.line }));
 export function probeHintUniques({ ctx, file, final, finalChanges, row, request, budget }) {
   const targets = hintUniqueTargets(row.hints);
   if (!targets.length) return { final, finalChanges, layers: [layerRecord('uniques', false, null, 'generated rare kit', 'no unique used by corpus builds of the skill', { decided_by: 'no_option' })] };
@@ -68,7 +71,7 @@ export function probeHintUniques({ ctx, file, final, finalChanges, row, request,
     else { changes = chosen[0].changes; r = chosen[0].r; chosen.splice(1); }
   }
   const taken = changes !== finalChanges;
-  return { final: r, finalChanges: changes, layers: [layerRecord('uniques', taken, taken ? layerGain(valueOf(r), v0) : null, 'generated rare kit item in the same slot',
+  return { final: r, finalChanges: changes, unparsed: taken ? uniqueUnparsed(r, chosen.map(p => p.slot)) : [], layers: [layerRecord('uniques', taken, taken ? layerGain(valueOf(r), v0) : null, 'generated rare kit item in the same slot',
     taken ? `taken: ${chosen.map(p => `${p.name} in ${p.slot} (${p.gain.total >= 0 ? '+' : ''}${p.gain.total}%, floor ${p.floor == null ? 'unknown' : Math.round(p.floor) + 'c'})`).join(', ')}` : 'no hinted unique beat the kit item',
     { probes: probes.map(p => ({ name: p.name, slot: p.slot, share: p.share, floor: p.floor, taken: chosen.includes(p), gain: p.gain, guard: p.guard })), skipped })] };
 }

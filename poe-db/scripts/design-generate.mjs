@@ -10,6 +10,7 @@ import {summarise,explosionText,balancedScore} from './design-metrics.mjs';
 import {probeKitFill,repairResists,repairAttributes,repairLifeCost} from './design-gear.mjs';
 import {probeUtilityGems} from './design-utility.mjs';
 import {repairManaLast} from './design-mana.mjs';
+import {polishTree,refineLink} from './design-polish.mjs';
 import {stepPlan,triagePlan,bestTriage} from './design-budget.mjs';
 import {finalizeKits,rankPackages,tradeoffReport} from './price-finalize.mjs';
 import {kitManifest,quoteKit,importLocalQuotes} from './price-ledger.mjs';
@@ -364,7 +365,8 @@ function probeClusters({ file, base, alt, t, row, axes, budget, concurrency, res
   const cls = t.classes.find(c => c.name === row.class);
   const allocated = new Set(base.tree.allocate.map(Number).filter(id => !t.nodes.get(id)?.ascendancy));
   allocated.add(cls.start);
-  const cands = clusterCandidates({ valueOf: s => B.nodeValue(s, axes, { family: row.family }).value, notableStats: n => notableStats(t, n) });
+  const shield = (base.replace_items ?? []).some(i => i.slot === 'Weapon 2' && /Shield|Buckler/.test(i.text));
+  const cands = clusterCandidates({ family: ['caster', 'minion'].includes(row.family) ? null : row.family, shield, valueOf: s => B.nodeValue(s, axes, { family: row.family }).value, notableStats: n => notableStats(t, n) });
   const near = outerClusterSockets(t).map(id => ({ id, path: connectOne(t, cls, allocated, id, null) })).filter(s => s.path)
     .sort((a, b) => a.path.cost - b.path.cost || a.id - b.id).slice(0, sockets);
   const single = cands.flatMap(c => near.filter(s => s.path.cost + c.points <= reserve).map(s => ({ ...c, socket: s.id, socket_cost: s.path.cost })));
@@ -393,14 +395,17 @@ function probeClusters({ file, base, alt, t, row, axes, budget, concurrency, res
 const withMasteries = (changes, chosen) => chosen.length ? { ...changes, tree: { ...changes.tree, masteries: chosen.map(c => ({ node: c.node, effect: c.effect })) } } : changes;
 
 // Support probes: every compatible support added alone; returns sorted gains.
-function supportPool(g, request, gems) {
+// A support that turns the skill into a totem, trap or mine changes how the build is played: only when builds of the
+// skill do that, or the skill is such a delivery already.
+function supportPool(g, request, gems, hints = null) {
+  const wanted = new Set((hints?.supports ?? []).filter(h => h.own > 0).map(h => h.name)), native = ['SummonsTotem', 'Trapped', 'RemoteMined'].some(x => g.types.includes(x));
   const types = new Set([...g.types, ...g.minion_types]);
   const out = [], excluded = {};
   for (const s of gems.values()) {
     if (!s.is_support || !s.pob_known || s.eligibility !== 'released_in_client') continue;
     const tags = s.pob_tags ?? {};
     const why = tags.awakened ? 'awakened' : tags.exceptional || tags.low_max_level ? 'exceptional' : tags.trigger ? 'trigger'
-      : request.constraints?.exclude_delivery_supports && (tags.totem || tags.trap || tags.mine) ? 'delivery_changes_buttons' : null;
+      : (tags.totem || tags.trap || tags.mine) && !native && (request.constraints?.exclude_delivery_supports || !wanted.has(s.name)) ? 'delivery_changes_buttons' : null;
     if (why) { excluded[why] = (excluded[why] ?? 0) + 1; continue; }
     const c = supportCompatible(s, types, { fromGem: true });
     if (!c.ok) { excluded[c.reason] = (excluded[c.reason] ?? 0) + 1; continue; }
@@ -437,7 +442,7 @@ export function hintSupportOrder(pool, hints) {
   return { hinted, rest: pool.filter(s => !share.has(s.name)) };
 }
 function probeSupports({ file, base, g, request, gems, budget, concurrency, links, cap = 40, prior = null, hints = null }) {
-  const all = supportPool(g, request, gems), excluded = all.excluded;
+  const all = supportPool(g, request, gems, hints), excluded = all.excluded;
   const split = hintSupportOrder(all.pool, hints);
   const capRest = capSupports(split.rest, g, Math.max(0, cap - split.hinted.length), {main_skill:g.name,ascendancy:request.ascendancy??null});
   const pool = [...split.hinted, ...capRest.pool], capped = capRest.capped;
@@ -487,10 +492,16 @@ function probeSupports({ file, base, g, request, gems, budget, concurrency, link
     jointEvidence.push({supports:names,status:r?(accepted?'accepted':valid?'no_meaningful_gain':'constraints_or_measurement_unknown'):'omitted_budget',selected_damage:r?selectedDamage(r):null,calculation_id:r?.calculation_id??null});
     if(accepted){chosen.splice(0,chosen.length,...names);whole=changes[i];wholeRun=replay;}
   }
+  let refined=[];
+  if(!prior&&wholeRun&&!wholeRun.error&&chosen.length>1&&budget.left()>chosen.length*2+4){
+    const ranked=[...new Set([...probes.filter(p=>p.dps>b0&&!p.vetoed).map(p=>p.name),...probes.filter(p=>!p.vetoed).map(p=>p.name)])];
+    const limit=budget.sub(budget.left()-chosen.length),out=refineLink({batchOf:l=>batch(file,l,limit,concurrency),changes:whole,run:wholeRun,candidates:ranked,specOf:n=>gemSpec([...gems.values()].find(x=>x.name===n&&x.is_support)),budget:limit,accept:(n,r)=>!supportProbeVeto(n,r)});
+    refined=out.steps;whole=out.changes;wholeRun=out.run;chosen.splice(0,chosen.length,...whole.skills.add_groups[0].gems.slice(1).map(x=>x.name));
+  }
   const wholeDps=bestDps(wholeRun),removals=chosen.map(n=>combination(chosen.filter(x=>x!==n),!!prior&&wholeRun===prior.run));
   const verification=batch(file,removals,budget,concurrency);
   const marginals=chosen.map((name,i)=>{const r=verification.get?.(removals[i]);return {name,status:!r||r.error||!wholeRun||wholeRun.error?'unknown':wholeDps>bestDps(r)?'positive':'nonpositive',without_dps:r&&!r.error?bestDps(r):null,whole_dps:wholeRun&&!wholeRun.error?wholeDps:null};});
-  return {base_dps:round(b0),chosen,chosen_gems:prior?whole.skills.add_groups[0].gems:null,calculation_id:wholeRun?.calculation_id??null,selected_damage:wholeRun?selectedDamage(wholeRun):null,origin:prior?'author_first_whole_comparison':'isolated_shortlist_whole_comparison',quota:{limit:initialQuota,reserved:verificationReserve,used:initialQuota-budget.left(),shortlist_omitted:res.truncated},joint_replacements:jointEvidence,marginal_verification:marginals,usefulness_policy:'bounded whole-link replacements; positive damage does not certify strong or utility',probes:probes.slice(0,12),excluded,candidates:pool.length,truncated:res.truncated};
+  return {base_dps:round(b0),chosen,chosen_gems:prior?whole.skills.add_groups[0].gems:null,calculation_id:wholeRun?.calculation_id??null,selected_damage:wholeRun?selectedDamage(wholeRun):null,origin:prior?'author_first_whole_comparison':'isolated_shortlist_whole_comparison',quota:{limit:initialQuota,reserved:verificationReserve,used:initialQuota-budget.left(),shortlist_omitted:res.truncated},ranked:probes.filter(p=>!p.vetoed).map(p=>p.name),refined,joint_replacements:jointEvidence,marginal_verification:marginals,usefulness_policy:'bounded whole-link replacements; positive damage does not certify strong or utility',probes:probes.slice(0,12),excluded,candidates:pool.length,truncated:res.truncated};
 }
 
 function utilityPools(gems) {
@@ -737,6 +748,15 @@ function evaluateArchitecture({ dir, row, request, t, gems, budget, concurrency,
     const pk = probePriorKeystones({ ctx, file, row, request, t, gems, budget: part('keystones'), state: { final, finalChanges, proto }, plan: keystones });
     ({ final, finalChanges } = pk.state);
     layers.push(...pk.layers);
+  }
+  // The tree and the link are corrected on the real gear: both were chosen before it existed.
+  {
+    const polish = part('polish'), tree = polishTree({ ctx: { ...ctx, masteryCandidates }, file, final, finalChanges, t, row, proto, budget: polish.sub(Math.ceil(polish.left() * 0.6)) });
+    ({ final, finalChanges } = tree); layers.push(...tree.layers);
+    const link = refineLink({ batchOf: l => batch(file, l, polish, concurrency), changes: finalChanges, run: final, candidates: sup.ranked ?? [], specOf: n => gemSpec([...gems.values()].find(x => x.name === n && x.is_support)), budget: polish, accept: (n, r) => !supportProbeVeto(n, r), width: 10 });
+    const gain = layerGain(valueOf(link.run), valueOf(final)); final = link.run; finalChanges = link.changes;
+    layers.push(layerRecord('link_polish', link.steps.length > 0, gain, 'the link chosen before the gear', link.steps.map(x => `${x.by} instead of ${x.replaced} (+${x.gain.total}%)`).join(', ') || 'no exchange gains on the finished build', { steps: link.steps }));
+    proto.tree.main_picks = finalChanges.tree.allocate.map(id => t.nodes.get(Number(id))).filter(n => n && !n.ascendancy && n.type === 'notable').map(n => ({ name: n.name, ...B.nodeValue(n.stats, proto.tree.axes, { family: row.family }) }));
   }
   // Uniques and a tree regrown for a keystone both take resistances away: repaired once, after the last of them.
   { const fixed = repairResists({ ctx, file, final, finalChanges, proto, row, budget });

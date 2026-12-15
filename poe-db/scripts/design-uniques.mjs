@@ -3,6 +3,7 @@
 // and attribute guards) and fits the request budget; the taken set is confirmed by one combined run. Prices come from
 // the dated poe.ninja snapshot (lowest line of the name, a floor); a unique with no price line is probed only without
 // a budget. Weapons: a two-handed unique empties the off-hand slot.
+import { QUALITY_SLOTS } from './design-kit.mjs';
 import { generateUniqueCandidates, uniquesCatalog } from './analysis-candidates.mjs';
 import { uniqueFloorLookup, budgetChaos } from './delivery-pricing.mjs';
 import { decideLayer, layerRecord, layerGain, valueOf, withItems, slotItem } from './design-layers.mjs';
@@ -30,6 +31,8 @@ export function affordable(floor, budgetChaosValue) {
 // Lines of a taken unique that PoB does not model are the game's own text: reported like an author's item lines
 // (not modelled, effect unknown), not a defect of the generated kit. Lines in other slots stay ours.
 export const uniqueUnparsed = (run, slots) => (run?.unparsed_item_modifiers ?? []).filter(u => slots.includes(u.slot)).map(u => ({ slot: u.slot, line: u.line }));
+// A unique is worn at 20% quality like the rares; text without a quality line gets one before its implicit count.
+export const withQuality = text => /^Quality: /m.test(text) ? text.replace(/^Quality: \+?(\d+)%?/m, (m, q) => Number(q) < 20 ? 'Quality: 20' : m) : text.replace(/^(Implicits: \d+)/m, 'Quality: 20\n$1');
 export function probeHintUniques({ ctx, file, final, finalChanges, row, request, budget }) {
   const targets = hintUniqueTargets(row.hints);
   if (!targets.length) return { final, finalChanges, layers: [layerRecord('uniques', false, null, 'generated rare kit', 'no unique used by corpus builds of the skill', { decided_by: 'no_option' })] };
@@ -48,7 +51,7 @@ export function probeHintUniques({ ctx, file, final, finalChanges, row, request,
       if (!fit.ok) { skipped.push({ ...t, floor, reason: fit.reason }); continue; }
       const twoHanded = slot === 'Weapon 1' && catalog.some(r => r.name === t.name && TWO_HANDED.test(r.item_class ?? ''));
       for (const c of cands) {
-        const item = { ...c.changes.replace_items[0], slot };
+        const raw = c.changes.replace_items[0], item = { ...raw, slot, text: QUALITY_SLOTS.has(slot) ? withQuality(raw.text) : raw.text };
         variants.push({ ...t, slot, floor, label: c.label, item, twoHanded, changes: withItems(finalChanges, { [slot]: item, ...(twoHanded && slotItem(finalChanges, 'Weapon 2') ? { 'Weapon 2': null } : {}) }) });
       }
     }

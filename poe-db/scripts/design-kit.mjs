@@ -213,6 +213,8 @@ export function eldritchValue(text, axes, family) {
 
 const kitCache = new Map();
 // axes: generator scaling axes [{axis, pattern, weight}] (eldritch implicit choice); without axes no eldritch implicits.
+// Weapons and armour are always brought to 20% quality: whetstones and scraps are nearly free.
+export const QUALITY_SLOTS = new Set(['Weapon 1', 'Weapon 2', 'Helmet', 'Body Armour', 'Gloves', 'Boots']);
 const BENCH_SLOTS = new Set(['Ring 1', 'Ring 2', 'Amulet']);
 // Strongest bench recipe of an affix type for the item class.
 function benchMod(cat, itemClass, type) {
@@ -242,7 +244,7 @@ export function itemKit({ attr, family, damageTypes, form, needAttrs = [], manaR
       // The crafted affix takes one of the open places of the item.
       const room = lv.limit - (craft ? 1 : 0), held = craft ? [{ intent: 'bench', type: craft.type, side: craft.generation_type }] : [];
       if (fill.length) mods = fillMods(types, [...held, ...mods], fill, lv.tier, room + held.length).filter(m => m.intent !== 'bench');
-      r = buildItem({ base, item_level: 84, rarity: 'rare', roll: 'mid', mods: mods.map(m => m.id), ...(craft ? { crafted: [craft.id] } : {}), sockets, ...(implicits ? { implicits } : {}) }, cat);
+      r = buildItem({ base, item_level: 84, rarity: 'rare', roll: 'mid', quality: QUALITY_SLOTS.has(slot) ? 20 : 0, mods: mods.map(m => m.id), ...(craft ? { crafted: [craft.id] } : {}), sockets, ...(implicits ? { implicits } : {}) }, cat);
       if (r.legal) break;
       if (craft && r.violations.some(v => v.mod === craft.id)) { craft = null; continue; }
       const bad = new Set(r.violations.map(v => mods.find(m => m.id === v.mod)?.type).filter(Boolean));

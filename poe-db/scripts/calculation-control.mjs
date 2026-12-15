@@ -5,9 +5,13 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 const scope = new AsyncLocalStorage();
 export const currentCalculationControl = () => scope.getStore();
 export const withCalculationControl = (control, work) => scope.run(control, work);
+export const BOUNDED_POWER_DIST = 6, BOUNDED_POWER_COST = 14; // the variants of the same request are part of this price
 export function calculationCost(changes = {}) {
-  // node_power enumerates inside Lua. Until its cardinality is known, bounded tasks must omit it.
-  if (changes.node_power) throw Object.assign(Error('unbounded_node_power_omitted'), { stopped:true });
+  // node_power enumerates inside Lua. With a small radius its size is known (measured: radius 5 = about 160 comparisons
+  // in one process, the time of 10-15 ordinary calculations); a wider one stays unbounded and is refused.
+  const power = changes.node_power;
+  if (power && power.max_dist <= BOUNDED_POWER_DIST) return 1 + BOUNDED_POWER_COST;
+  if (power) throw Object.assign(Error('unbounded_node_power_omitted'), { stopped:true });
   return 1 + (changes.variants?.length ?? 0);
 }
 export function calculationControl({ limit, used = 0, stopped = () => false, stopFile = null, wallTimeMs = null, save = () => {}, now = Date.now }) {

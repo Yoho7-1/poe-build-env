@@ -55,7 +55,7 @@ test('stop/deadline latch before real adapters and no-progress preserves feasibl
   const stopping=calculationControl({limit:10,stopped:()=>stop});stop=true;
   withCalculationControl(stopping,()=>assert.throws(()=>newPob({className:'Witch'}),/stop_requested/));
   const bounded=calculationControl({limit:10});
-  assert.throws(()=>bounded.reserve([{node_power:{max_dist:2}}]),/unbounded_node_power_omitted/);
+  assert.throws(()=>bounded.reserve([{node_power:{max_dist:9}}]),/unbounded_node_power_omitted/);
   const progress={};
   const result=(boss_dps,ehp,weakest_max_hit)=>({status:'passed',metrics:{boss_dps,ehp,weakest_max_hit}});
   assert.equal(architectureProgress(progress,result(10,20,30),2),false);

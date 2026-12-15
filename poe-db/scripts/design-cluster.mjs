@@ -64,12 +64,24 @@ export function pickNotables(rows, shape) {
 }
 
 // Ranked candidates per size. valueOf(stats[]) -> number (generator axis value); notableStats(name) -> stats[] | null.
-export function clusterCandidates({ valueOf, notableStats, perSize = { Large: 3, Medium: 2, Small: 1 }, data = clusterData() }) {
+// Small passives limited to a weapon setup the kit does not have do nothing. family = weapon family of the kit.
+export function clusterUsable(stats, family = null, shield = null) {
+  const text = list(stats).join('\n');
+  if (/holding a shield/i.test(text)) return shield !== false;
+  if (!family) return true;
+  if (/dual wielding/i.test(text)) return false;
+  const two = /^(Two Hand|Staff|Bow)/.test(family);
+  if (/two handed/i.test(text)) return two && family !== 'Bow';
+  if (/one handed/i.test(text)) return !two;
+  const named = [['bow', /\bbows?\b/i], ['wand', /\bwands?\b/i], ['staff', /staff|staves/i], ['sword', /swords?/i], ['axe', /\baxes?\b/i], ['mace', /\bmaces?\b/i], ['sceptre', /sceptres?/i], ['claw', /claws?/i], ['dagger', /daggers?/i]].filter(([, re]) => /\bwith\b|wielding/i.test(text) && re.test(text)).map(x => x[0]);
+  return !named.length || named.some(n => family.toLowerCase().includes(n));
+}
+export function clusterCandidates({ family = null, shield = null, valueOf, notableStats, perSize = { Large: 3, Medium: 2, Small: 1 }, data = clusterData() }) {
   const out = [];
   for (const [size, count] of Object.entries(perSize)) {
     const shape = CLUSTER_SHAPE[size];
     const rows = [];
-    for (const e of data.enchants.filter(x => x.size === size)) {
+    for (const e of data.enchants.filter(x => x.size === size && clusterUsable(x.stats, family, shield))) {
       const notables = pickNotables(legalNotables(e, data).map(n => {
         const stats = notableStats(n.name);
         return stats ? { name: n.name, side: n.side, value: valueOf(stats) } : null;

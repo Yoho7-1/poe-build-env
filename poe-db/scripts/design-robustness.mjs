@@ -249,7 +249,9 @@ export function robustnessReport({ xml, request, out = null, budgetCalcs = 40, m
     }
     mandatoryResolved = resolveMandatory(mandatoryScenarios, omitted);
     // Baseline summary uses the clean map boss and rare as design-generate does; missing ones stay null.
-    const base = summarise(final, rows.get('boss:map_boss') ?? null, rows.get('rare') ?? null, gem ?? { types: [], minion_types: [] }, groups);
+    // Unparsed lines of unique items are the item's own text (as design-generate reports them), not a kit choice.
+    const slots = readBuild(file).slots, uniqueLines = (final.unparsed_item_modifiers ?? []).filter(u => /^Rarity: UNIQUE/m.test(slots.get(u.slot) ?? ''));
+    const base = summarise(final, rows.get('boss:map_boss') ?? null, rows.get('rare') ?? null, gem ?? { types: [], minion_types: [] }, groups, { authorItems: uniqueLines.length ? uniqueLines : false });
     if (!gem) base.clear_score = null;
     report.baseline.metrics = base;
     for (const s of plan.scenarios) {

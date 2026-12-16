@@ -50,3 +50,8 @@ test('utility: reservation packages pair a refused aura with a reservation sourc
   assert.ok(U.RESERVE_NODES.includes('Sovereignty') && U.RESERVE_NODES.includes('Charisma'));
   assert.equal(U.utilityVerdict({ dps: 1, ehp: 1, ms: 1, sustain: 1, life: null, unmet: 0 }, { dps: 2, ehp: 1, ms: 1, sustain: 1, life: null, unmet: 0 }, { payable: false }).guard, U.RESERVATION_GUARD);
 });
+test('utility: the Whispers of Doom anoint of the curse package is recognised for later layers', async () => {
+  const { carriesCurseSlot } = await import('../scripts/design-layers.mjs');
+  assert.equal(carriesCurseSlot('Onyx Amulet\nImplicits: 2\n{crafted}Allocates Whispers of Doom\n+10 to all Attributes'), true);
+  assert.equal(carriesCurseSlot('Onyx Amulet\nImplicits: 2\n{crafted}Allocates Testudo'), false);
+});

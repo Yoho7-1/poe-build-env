@@ -174,7 +174,7 @@ export function probeUtilityGems({ ctx, file, final, finalChanges, proto = null,
     if (second.length && budget.left() >= second.length) {
       const res2 = ctx.batch(file, second.map(x => x.c), budget);
       const best = second.map(x => { const y = res2.get?.(x.c); return y && !y.error ? { ...x, y, v: judge(r, y) } : null; }).filter(x => x?.v.ok).sort((a, b) => b.v.gain.total - a.v.gain.total)[0];
-      if (best) { taken.push({ gem: best.p.g.name, name: `${best.p.g.name} + ${CURSE_SLOT_ANOINT} anoint`, kind: 'curse', gain: best.v.gain, corpus_share: best.p.share }); c = best.c; r = best.y; }
+      if (best) { taken.push({ gem: best.p.g.name, name: `${best.p.g.name} + ${CURSE_SLOT_ANOINT} anoint`, kind: 'curse', gain: best.v.gain, corpus_share: best.p.share }); c = best.c; r = best.y; if (proto) proto.curse_package = best.p.g.name; }
       else skipped.push(`second curse with ${CURSE_SLOT_ANOINT}: no gain on top of the taken groups`);
     }
   }

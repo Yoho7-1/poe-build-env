@@ -57,6 +57,8 @@ export function layerRecord(layer, taken, gain, alternative, reason, extra = {})
   return { layer, taken, gain_vs_alternative: gain, alternative, reason, decided_by, ...rest };
 }
 
+// The utility second-curse package anoints Whispers of Doom; later layers must not drop that slot.
+export const carriesCurseSlot = text => /Allocates Whispers of Doom/.test(String(text ?? ''));
 export const slotItem = (c, slot) => (c.replace_items ?? []).find(i => i.slot === slot);
 // map: slot -> item (replace) or null (remove the slot's item).
 export const withItems = (c, map) => ({ ...c, replace_items: (c.replace_items ?? []).flatMap(i => i.slot in map ? (map[i.slot] ? [map[i.slot]] : []) : [i]) });
@@ -115,8 +117,13 @@ export function probeKitLayers({ ctx, file, final, finalChanges, proto, row, bud
   // anoint: options not on the tree, ranked by axis value (top 12) + the norm group's frequent anoints
   const amulet = slotItem(c, 'Amulet');
   if (anointTaken) layers.push(layerRecord('anoint', true, anointTaken.gain ?? null, 'amulet without anoint', `taken by the mana repair: ${anointTaken.name}`));
+  else if (amulet && carriesCurseSlot(amulet.text) && !proto.curse_package) layers.push(layerRecord('anoint', true, null, 'amulet without anoint', 'kept: the anoint is the curse slot of the utility second-curse package', { decided_by: 'utility_package' }));
   else if (!amulet || !withAnoint(amulet.text, 'X')) layers.push(layerRecord('anoint', false, null, 'amulet without anoint', 'kit amulet text has no implicit header', { decided_by: 'no_option' }));
   else {
+    // The second-curse package (utility) holds the anoint: every other anoint is probed without its curse group, so the
+    // package is kept only when it beats the best ordinary anoint (Ground Slam 16.12.2026 lost Way of the Warrior to it).
+    const pkg = carriesCurseSlot(amulet.text) ? proto.curse_package : null;
+    const src = pkg ? { ...c, skills: { ...c.skills, add_groups: c.skills.add_groups.filter(g => !(g.gems.length === 1 && g.gems[0].name === pkg)) } } : c;
     const allocated = new Set((c.tree?.allocate ?? []).map(String));
     const { options } = anointOptions({ amulet: amulet.text, allocated });
     const scored = options.map(a => ({ a, v: B.nodeValue(a.stats ?? [], proto.tree.axes, { family: row.family }).value, norm: normAnoints.includes(a.name) }));
@@ -124,15 +131,15 @@ export function probeKitLayers({ ctx, file, final, finalChanges, proto, row, bud
     const uniq = [...new Map(pick.map(x => [x.a.name, x])).values()];
     if (!uniq.length) layers.push(layerRecord('anoint', false, null, 'amulet without anoint', 'no anoint option matches the scaling axes or the corpus norm', { decided_by: 'no_option' }));
     else {
-      const mk = name => withItems(c, { Amulet: { ...amulet, text: withAnoint(amulet.text, name) } });
+      const mk = name => withItems(src, { Amulet: { ...amulet, text: withAnoint(amulet.text, name) } });
       const res = batch(file, uniq.map(x => mk(x.a.name)), budget);
       const v0 = valueOf(r);
       const rows = uniq.map(x => { const y = res.get?.(mk(x.a.name)); return y && !y.error ? { name: x.a.name, r: y, gain: layerGain(valueOf(y), v0), guard: layerGuard(v0, valueOf(y)), norm: x.norm } : null; })
         .filter(Boolean).sort((p, q) => q.gain.total - p.gain.total);
       const best = rows.find(x => x.gain.total > 0 && !x.guard) ?? null;
-      if (best) { c = mk(best.name); r = best.r; }
-      layers.push(layerRecord('anoint', !!best, best?.gain ?? rows[0]?.gain ?? null, 'amulet without anoint',
-        best ? `${best.name}: best of ${rows.length} probed${best.norm ? ' (corpus norm anoint)' : ''}` : rows.length ? `best of ${rows.length} probed (${rows[0].name}) gives no gain` : 'not probed (calculation budget)',
+      if (best) { c = mk(best.name); r = best.r; if (pkg) proto.curse_package = null; }
+      layers.push(layerRecord('anoint', !!best, best?.gain ?? rows[0]?.gain ?? null, pkg ? `Whispers of Doom with ${pkg} (second-curse package)` : 'amulet without anoint',
+        best ? `${best.name}: best of ${rows.length} probed${best.norm ? ' (corpus norm anoint)' : ''}${pkg ? `, replaces the second curse ${pkg}` : ''}` : pkg ? `second curse ${pkg} with Whispers of Doom kept: beats ${rows.length} anoints probed without it` : rows.length ? `best of ${rows.length} probed (${rows[0].name}) gives no gain` : 'not probed (calculation budget)',
         { decided_by: rows.length ? 'pob_probe' : 'budget', top: rows.slice(0, 5).map(x => `${x.name} ${sign(x.gain)}`) }));
     }
   }

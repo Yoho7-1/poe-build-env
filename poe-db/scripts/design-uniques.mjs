@@ -6,7 +6,7 @@
 import { QUALITY_SLOTS } from './design-kit.mjs';
 import { generateUniqueCandidates, uniquesCatalog } from './analysis-candidates.mjs';
 import { uniqueFloorLookup, budgetChaos } from './delivery-pricing.mjs';
-import { decideLayer, layerRecord, layerGain, valueOf, withItems, slotItem } from './design-layers.mjs';
+import { decideLayer, layerRecord, layerGain, valueOf, withItems, slotItem, carriesCurseSlot } from './design-layers.mjs';
 
 export const UNIQUE_SLOTS = ['Helmet', 'Body Armour', 'Gloves', 'Boots', 'Belt', 'Amulet', 'Ring 1', 'Ring 2', 'Weapon 1', 'Weapon 2'];
 export const HINT_UNIQUE_SHARE = 0.15, HINT_UNIQUES_MAX = 8, UNIQUE_BUDGET_SHARE = 0.5;
@@ -44,6 +44,7 @@ export function probeHintUniques({ ctx, file, final, finalChanges, row, request,
     for (const t of targets) {
       const slot = t.slot === 'Ring 2' ? 'Ring 1' : t.slot;
       if (!slotItem(finalChanges, slot)) { skipped.push({ ...t, reason: 'slot not in the kit' }); continue; }
+      if (carriesCurseSlot(slotItem(finalChanges, slot).text)) { skipped.push({ ...t, reason: 'the amulet anoint carries the second curse' }); continue; }
       let cands = [];
       try { cands = generateUniqueCandidates({ file, slot, search: t.name }).candidates.filter(c => c.generated?.name === t.name).slice(0, 2); } catch (e) { skipped.push({ ...t, reason: String(e.message).slice(0, 120) }); continue; }
       if (!cands.length) { skipped.push({ ...t, reason: 'no 3.30 obtainable variant with PoB text' }); continue; }

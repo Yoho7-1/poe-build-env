@@ -2,6 +2,35 @@
 
 Новые записи сверху. Записи до 27.11.2026 — [archive/SYSTEM-PROGRESS-journal-20261127.md](archive/SYSTEM-PROGRESS-journal-20261127.md) и [archive/SYSTEM-PROGRESS-journal-20261125.md](archive/SYSTEM-PROGRESS-journal-20261125.md).
 
+## 16.12.2026 — этап A (редакция 7): базовая линия
+
+- Полный `node --test`: 716/716 (71 с) до правок, 717/717 после.
+- Табло `board-s6` (`36536bc`, 600+24+30, без семян; прогноз записан до запуска): valid 9/10, медиана К3 0.427 — прогноз 0.47–0.53 **не подтверждён**. Три регрессии от пакетов 16.12:
+  - Skeletons отклонён: слой anoint заменил Whispers of Doom на Testudo → 2 curse при лимите 1;
+  - Champion `fit fail`: robustness считала строку уникального пояса Ryslatha's Coil («Gain 50 Life when you Stun an Enemy») неразобранным аффиксом комплекта;
+  - Ground Slam 1.73M → 1.12M: пакет второго curse занял слот anoint и оценивался против пустого anoint.
+- Исправления:
+  - слой anoint (`design-layers.mjs`) сравнивает пакет («Whispers of Doom + второй curse») с каждым обычным anoint без этой curse-группы и оставляет лучшее (`proto.curse_package`);
+  - `design-uniques.mjs` не заменяет амулет, несущий пакет (`carriesCurseSlot`);
+  - `design-robustness.mjs` передаёт неразобранные строки предметов UNIQUE в `summarise` как собственные строки предмета — так же, как генератор.
+- **Базовая линия `board-s6b`** (прогноз: 10/10, Skeletons ≥ 1.0, медиана 0.45–0.52 — подтверждён): К1 **10/10** (request fit 9 pass, 1 unknown — бюджет Explosive Trap), К3 медиана **0.459**, минимум 0.315 (Essence Drain).
+  | Задача | Boss DPS | EHP | К3 |
+  |---|---|---|---|
+  | Ground Slam | 1.12M | 33.3k | 1.09 |
+  | Fireball | 1.26M | 68.4k | 0.43 |
+  | SRS | 89k | 61.4k | 0.49 |
+  | Barrage | 255k | 27.0k | 0.87 |
+  | Cyclone | 2.29M | 40.8k | 0.51 |
+  | Skeletons | 58.6k | 1.63M | 1.63 |
+  | Essence Drain | 1.14M | 113k | 0.32 |
+  | Holy Flame Totem | 398k | 104k | 0.33 |
+  | Explosive Trap | 365k | 43.2k | 0.35 |
+  | Champion (Boneshatter) | 638k | 24.2k | 0.43 |
+- Ground Slam ниже 15.12 (1.23): пакет при честном сравнении остаётся (лучше 22 anoint); слой keystones теперь берёт Mind Over Matter (EHP 27.6k → 33.3k, DPS 1.73M → 1.12M) — это перекос меры «сумма %», этап B1.
+- **К4** (`analyze coverage` по 10 прототипам, private `gen-20261216/coverage/`): пустые гнёзда камней — 23 находки (напр. Champion: 6 из 6 в Weapon 1), Pantheon не выбран — 10/10, пустые гнёзда jewel — 4, неизрасходованные очки — 2, пустой слот флакона — 1; проверки (не пробелы): без keystone 8, без eldritch implicit 7.
+- **К7:** время на задачу в `board-s6` 42–309 с (≤ 5.2 мин; кэш PoB частично прогрет — нижняя оценка), всё табло 19.7 мин.
+- Черновики волны 5 закрыты без подключения (файлы остаются в private `research/lab/wave5-20261209/`): A — аналитический крафт, заморожен планом; G — остаток генератора на семенах, семена выключены с 12.12; R — replay/certify табло, написан под код 09.12 (для проверки разделения кода в этапе E нужен заново, на текущем `scoreboard`).
+
 ## 16.12.2026 — резерв для аур: узлы дерева и поздний шаг
 
 - Узлы reservation efficiency на дереве 3.30: Charisma 16%, Sovereignty 12%, Leader of the Pack 12%, Champion of the Cause 8%, Contemplative Meditation 8%, Presage (herald 20%); мастерия Mana 12%. Вручную на Holy Flame Totem (сверх бюджета): Anger + Charisma + Sovereignty (21 очко) — свободная мана −277 → 92, DPS 359k → 410k.

@@ -7,7 +7,7 @@ import { runPob } from './pob.mjs';
 import { itemKit, ELDRITCH_SLOTS } from './design-kit.mjs';
 import { anointOptions, withAnoint } from './analysis-candidates.mjs';
 import { connectOne } from './tree-graph.mjs';
-import { metrics as coreMetrics } from './analysis-core.mjs';
+import { metrics as coreMetrics, resourceModel } from './analysis-core.mjs';
 import { damageOf } from './analysis-encounter.mjs';
 import * as B from './design-blueprint.mjs';
 
@@ -16,11 +16,15 @@ export const bestDps = r => r && !r.error ? damageOf(r.output ?? {}, null, r.min
 export const unmetAttrs = r => [...new Set((r?.engine_warnings ?? []).map(w => /do not meet the (Strength|Dexterity|Intelligence) requirement/i.exec(w)?.[1]).filter(Boolean))].map(a => a.slice(0, 3).toLowerCase());
 export const sustainOf = r => coreMetrics.mana_sustain.read(r?.output ?? {});
 export const lifeSustainOf = r => coreMetrics.life_cost_sustain.read(r?.output ?? {}) ?? null; // null: no life cost
+// ES cost (Eldritch Battery, Pain Attunement-free CI builds): net ES per second as the delivery gate reads it; null: no ES cost.
+export const esSustainOf = r => { const o = r?.output ?? {}; return o.ESPerSecondCost > 0 ? resourceModel(o)?.es?.net_continuous ?? null : null; };
 export const cannotPay = r => { const o = r?.output ?? {}, pool = o.ManaCostPayablePool ?? o.ManaUnreserved; return o.ManaUnreserved < 0 || (pool != null && o.ManaCost != null && pool < o.ManaCost); };
 
 // ---------- layer value ----------
 // value = % DPS + % EHP (+ % movement speed for flasks) of the variant over its alternative on the same resource.
-export const valueOf = r => ({ dps: bestDps(r), ehp: r?.output?.TotalEHP ?? 0, ms: r?.output?.EffectiveMovementSpeedMod ?? 1, sustain: sustainOf(r) ?? 0, life: lifeSustainOf(r), payable: !cannotPay(r), unmet: unmetAttrs(r).length });
+// Tried 16.12.2026: 100 * (ln DPS ratio + ln EHP ratio), which ranks as the K3 measure balanced does. Full scoreboard
+// (board-s7d vs board-s6b): median K3 0.455 vs 0.459, minimum 0.269 vs 0.315, Skeletons unchanged - not kept.
+export const valueOf = r => ({ dps: bestDps(r), ehp: r?.output?.TotalEHP ?? 0, ms: r?.output?.EffectiveMovementSpeedMod ?? 1, sustain: sustainOf(r) ?? 0, life: lifeSustainOf(r), es: esSustainOf(r), payable: !cannotPay(r), unmet: unmetAttrs(r).length });
 export function layerGain(a, b, { ms = false } = {}) {
   const pct = (x, y) => y > 0 ? (x / y - 1) * 100 : 0;
   const dps = pct(a.dps, b.dps), ehp = pct(a.ehp, b.ehp), mv = ms ? pct(a.ms, b.ms) : 0;
@@ -37,7 +41,7 @@ export function layerGuard(withV, without) {
 // The other direction: a layer whose presence breaks mana sustain is not taken, whatever it gains (a deficit build is rejected).
 export const layerBreaksMana = (withV, without) => withV.sustain < 0 && without.sustain >= 0;
 // The same for a life cost without recovery and for a cost or reservation the pool cannot pay.
-export const layerBreaksCost = (withV, without) => (withV.life < 0 && !(without.life < 0)) || (withV.payable === false && without.payable !== false);
+export const layerBreaksCost = (withV, without) => (withV.life < 0 && !(without.life < 0)) || (withV.es < 0 && !(without.es < 0)) || (withV.payable === false && without.payable !== false);
 export function decideLayer(withV, without, opts = {}) {
   const gain = layerGain(withV, without, opts), guard = layerGuard(withV, without);
   if (layerBreaksMana(withV, without)) return { taken: false, gain, guard: 'it leaves mana unsustained' };

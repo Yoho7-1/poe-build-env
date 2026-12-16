@@ -4,7 +4,7 @@
 // when the current one has nothing acceptable left. The first pass accepts cheap measures only (the loss is bounded by
 // the share of the deficit closed); the second pass allows expensive ones. The main link never loses a support gem:
 // a cost support may only replace another support.
-import { valueOf, layerGain, layerBreaksCost, sustainOf, slotItem, withItems, regrowWith, manaFamily, bestDps } from './design-layers.mjs';
+import { valueOf, layerGain, layerBreaksCost, sustainOf, slotItem, withItems, regrowWith, manaFamily, bestDps, carriesCurseSlot } from './design-layers.mjs';
 import { itemKit } from './design-kit.mjs';
 import { swapLayeredKit, missingResists } from './design-gear.mjs';
 import { freeSockets, placeFor } from './design-utility.mjs';
@@ -88,7 +88,10 @@ export function manaCandidates({ ctx, cls, t, gems, row, request, proto, finalCh
     const lift = new Map((comps?.candidates ?? []).filter(c => c.kind === 'anoint').map(c => [c.name, c.lift]));
     const list = anointOptions({ amulet: amulet.text, allocated }).options.map(a => ({ a, lines: (a.stats ?? []).filter(s => manaClass(s) === cls) })).filter(x => x.lines.length)
       .sort((x, y) => (lift.get(y.a.name) ?? 0) - (lift.get(x.a.name) ?? 0) || size(y.lines.join(' ')) - size(x.lines.join(' ')) || x.a.name.localeCompare(y.a.name)).slice(0, 4);
-    for (const { a } of list) push(`anoint:${a.name}`, `anoint ${a.name}`, withItems(finalChanges, { Amulet: { ...amulet, text: withAnoint(amulet.text, a.name) } }));
+    // An anoint that carries the second curse (utility package) gives its slot up only together with that curse group.
+    const pkg = carriesCurseSlot(amulet.text) ? proto.curse_package : null;
+    const base = pkg ? { ...finalChanges, skills: { ...finalChanges.skills, add_groups: groups.filter(g => !(g.gems.length === 1 && g.gems[0].name === pkg)) } } : finalChanges;
+    if (!carriesCurseSlot(amulet.text) || pkg) for (const { a } of list) push(`anoint:${a.name}`, `anoint ${a.name}${pkg ? ` (drops the second curse ${pkg})` : ''}`, withItems(base, { Amulet: { ...amulet, text: withAnoint(amulet.text, a.name) } }), pkg ? () => { proto.curse_package = null; } : undefined);
   }
   return out;
 }

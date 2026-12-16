@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decideLayer, layerGain, withItems, manaCondition, layerRecord, DECIDED_BY } from '../scripts/design-layers.mjs';
+import { decideLayer, layerGain, withItems, manaCondition, layerRecord, DECIDED_BY, layerBreaksCost } from '../scripts/design-layers.mjs';
 import { neutralConfig } from '../scripts/design-seed.mjs';
 import { screenQuota, prototypeFlags, reconcileFoundation, SEED_MIN_CALCS, SEED_TAIL_CALCS, JOB_MIN_CALCS } from '../scripts/design-generate.mjs';
 import { kitPlan } from '../scripts/design-kit.mjs';
@@ -132,4 +132,8 @@ test('explosion display retains known zero and marks absent metadata unknown', a
  assert.equal(explosionText({chance:0,pct_life:10,type:'Physical'}),'unknown 0% x 10% life Physical');
  assert.equal(explosionText({source:'Devastator',chance:.15,pct_life:10,type:'Physical'}),'Devastator 15% x 10% life Physical');
  assert.equal(explosionText({}),'unknown unknown x unknown life unknown');
+});
+test('layer decision: a layer that leaves an ES cost unsustained breaks the cost (Eldritch Battery)', () => {
+  assert.equal(layerBreaksCost({ life: null, es: -110, payable: true }, { life: null, es: null, payable: true }), true);
+  assert.equal(layerBreaksCost({ life: null, es: 20, payable: true }, { life: null, es: null, payable: true }), false);
 });

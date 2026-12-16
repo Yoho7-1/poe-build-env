@@ -205,10 +205,12 @@ export function readBuild(file, text = null) {
   const allocated = new Set(String(spec?.nodes ?? '').split(',').filter(Boolean));
   // Chosen mastery effects of the active spec ({node,effect} pairs; only allocated mastery nodes count).
   const masteries = [...String(spec?.masteryEffects ?? '').matchAll(/\{(\d+),(\d+)\}/g)].map(m => ({ node: Number(m[1]), effect: Number(m[2]) })).filter(m => allocated.has(String(m.node)));
+  // PoB stores tree jewels as Spec > Sockets > Socket; itemId 0 is an empty socket.
+  const sockets = asArray(spec?.Sockets?.Socket ?? spec?.Socket).filter(s => s.itemId && String(s.itemId) !== '0');
   return { level: Number(root.Build.level), class: root.Build.className, ascendancy: root.Build.ascendClassName, main_socket_group: Number(root.Build.mainSocketGroup ?? 1),
-    item_records:itemRecords, item_identities:itemIdentities, slot_item_ids:new Map(asArray(itemSet?.Slot??root.Items?.Slot).map(s=>[s.name,String(s.itemId)])), jewel_item_ids:new Map(asArray(spec?.Socket).map(s=>[Number(s.nodeId),String(s.itemId)])), use_second_weapon_set:(itemSet?.useSecondWeaponSet??root.Items?.useSecondWeaponSet)==='true',
+    item_records:itemRecords, item_identities:itemIdentities, slot_item_ids:new Map(asArray(itemSet?.Slot??root.Items?.Slot).map(s=>[s.name,String(s.itemId)])), jewel_item_ids:new Map(sockets.map(s=>[Number(s.nodeId),String(s.itemId)])), use_second_weapon_set:(itemSet?.useSecondWeaponSet??root.Items?.useSecondWeaponSet)==='true',
     tree_overrides:asArray(spec?.Overrides?.Override).map(o=>({node:Number(o.nodeId),name:o.dn??null,identity:{...o},allocated:allocated.has(String(o.nodeId))})),
-    groups, slots, allocated, masteries, jewels:new Map(asArray(spec?.Socket).map(s=>[Number(s.nodeId),items.get(String(s.itemId))??null])) };
+    groups, slots, allocated, masteries, jewels:new Map(sockets.map(s=>[Number(s.nodeId),items.get(String(s.itemId))??null])) };
 }
 const itemName = text => { const l = (text ?? '').replace(/\r/g, '').split('\n').map(s => s.trim()).filter(Boolean); return l[0]?.startsWith('Rarity:') ? l[1] : l[0]; };
 const itemBase = text => { const l = (text ?? '').replace(/\r/g, '').split('\n').map(s => s.trim()).filter(Boolean); return /^Rarity: (UNIQUE|RARE|RELIC)/i.test(l[0] ?? '') ? l[2] : l[1]; };

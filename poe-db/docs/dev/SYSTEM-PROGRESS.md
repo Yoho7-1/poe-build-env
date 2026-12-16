@@ -2,6 +2,11 @@
 
 Новые записи сверху. Записи до 27.11.2026 — [archive/SYSTEM-PROGRESS-journal-20261127.md](archive/SYSTEM-PROGRESS-journal-20261127.md) и [archive/SYSTEM-PROGRESS-journal-20261125.md](archive/SYSTEM-PROGRESS-journal-20261125.md).
 
+## 16.12.2026 — самоцветы дерева в `readBuild`
+
+- Подозрение 16.12 подтвердилось: `readBuild` (`analysis-candidates.mjs`) читал `Spec > Socket`, а PoB хранит `Spec > Sockets > Socket`; самоцветы дерева не видели легальность (`build-feasibility`), identity выдачи, `trimTreeLeaves` (могли срезаться гнёзда), architecture repair и point transfers. Теперь читается `Sockets.Socket`, пустые гнёзда (`itemId 0`) пропускаются. На билде корпуса с 10 самоцветами: 0 → 10.
+- Тест `read-build-jewels.test.mjs`; целевые тесты потребителей 20/20, полный набор не запускался. Влияние на силу генератора не перемерено: возможны новые `unknown`/`fail` легальности у самоцветов, которые раньше не проверялись.
+
 ## 16.12.2026 — этап 5, часть 1: доводка дерева и связки, быстрые цены крафта
 
 - `design-polish.mjs`, шаг бюджета `polish` (мин. 30, доля .18) — после keystones, до ремонтов. Дерево: PoB Node Power (радиус 6) оценивает notables и каждую занятую ветвь за один запрос, слабые ветви меняются на сильные notables, masteries и гнёзда с самоцветами при том же числе очков; обмен подтверждает полный расчёт. Связка: самые слабые supports заменяются замером на целой связке (при выборе и ещё раз на готовом билде).

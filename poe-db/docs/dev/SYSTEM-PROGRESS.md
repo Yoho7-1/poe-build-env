@@ -2,6 +2,26 @@
 
 Новые записи сверху. Записи до 27.11.2026 — [archive/SYSTEM-PROGRESS-journal-20261127.md](archive/SYSTEM-PROGRESS-journal-20261127.md) и [archive/SYSTEM-PROGRESS-journal-20261125.md](archive/SYSTEM-PROGRESS-journal-20261125.md).
 
+## 16.12.2026 — разбор разрыва Cyclone и Essence Drain с мерилом (этап 5.3)
+
+- Cyclone / Slayer: мерило 5.37M boss DPS (корпусный Slayer `d3848…`, та же конфигурация, что у прототипа: разница только в сброшенных флагах и Pantheon) против 1.00M у прототипа. Замеры заменой на одной из сторон (T16 map boss, private `gen-20261216/`):
+  | Опыт | Boss DPS |
+  |---|---|
+  | корпус как есть | 5.37M |
+  | Cyclone of Tumult → Cyclone | 3.60M (×0.67) |
+  | без offensive-слоя (Pride, Blood Rage, General's Cry + Autoexertion, Blood and Sand, Assassin's Mark) | 2.01M (×0.38) |
+  | оба | 1.35M (×0.25) — почти прототип |
+  | прототип: все rare корпуса вместо своих | ×0.80; только оружие ×1.11 |
+  | прототип: Pulverise вместо Impale | ×0.85 |
+  | прототип: Pride вместо Grace / Vulnerability вместо Enfeeble | ×1.20 (EHP ×0.87) / ×1.33 (EHP ×0.77) |
+- Причины (общие, не одной задачи):
+  1. **Transfigured-варианты.** `matchCards` считает `Cyclone of Tumult` тем же навыком (`baseGemName`): 12 из 23 корпусных Cyclone — Tumult (медиана 8.1M против 2.9M у простого). Генератор строит только названный камень. Мерило и прототип сравнивают разные камни.
+  2. **Offensive utility вне пула.** `utilityKind` (`design-utility.mjs`) принимает reservation, curse/mark, guard, golem, banner, stance; warcry с exert и баффы с длительностью (Blood Rage, Berserk…) возвращают `null` и не пробуются. У прототипа весь слой оборонительный (Grace, Flesh and Stone, Enfeeble, Immortal Call, Stone Golem).
+  3. Остаток ×1.35 — дерево (Ambidexterity и Ballistics на двуручной булаве дают 0 по ablation; у корпуса Titanic Impacts, Counterweight, Disemboweling).
+- Предметы и supports генератора разрыв не объясняют (замены выше).
+- Essence Drain / Occultist: мерило слабое — 1 свой билд Occultist (1.47M / 133k) и 1 Wickedness; медиана 5.9M берётся из похожих по тегам. Против своего Occultist отношение √(DPS·EHP) ≈ 0.61, а не 0.24. Тот же оборонительный перекос utility (Tempest Shield, Clarity, Immortal Call; без Malevolence/Zealotry).
+- Предложение: (1) пробовать transfigured-варианты названного камня как кандидатов основного навыка (запись в `assumptions`); (2) добавить в пул utility warcry/exert и баффы с длительностью с подтверждением PoB; (3) не считать мерило по похожим тегам сопоставимым при `own` < 3 в К3 без пометки. Код не менялся.
+
 ## 16.12.2026 — самоцветы дерева в `readBuild`
 
 - Подозрение 16.12 подтвердилось: `readBuild` (`analysis-candidates.mjs`) читал `Spec > Socket`, а PoB хранит `Spec > Sockets > Socket`; самоцветы дерева не видели легальность (`build-feasibility`), identity выдачи, `trimTreeLeaves` (могли срезаться гнёзда), architecture repair и point transfers. Теперь читается `Sockets.Socket`, пустые гнёзда (`itemId 0`) пропускаются. На билде корпуса с 10 самоцветами: 0 → 10.

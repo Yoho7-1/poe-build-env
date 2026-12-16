@@ -2,6 +2,27 @@
 
 Новые записи сверху. Записи до 27.11.2026 — [archive/SYSTEM-PROGRESS-journal-20261127.md](archive/SYSTEM-PROGRESS-journal-20261127.md) и [archive/SYSTEM-PROGRESS-journal-20261125.md](archive/SYSTEM-PROGRESS-journal-20261125.md).
 
+## 16.12.2026 — полное табло после 5.3 и дегенерация в ресурсах
+
+- Табло 10 задач (`79e48f9`, 600+24+30, только с нуля, 30 мин, private `gen-20261216/board-s5`; прогноз записан до запуска — подтверждён): **valid 9/10** (было 5), медиана К3 0.453 (было 0.36), ниже 0.25 — ни одной; вариант основного камня взят в 6 задачах.
+- Отказ Ground Slam: Blood Rage (дегенерация 264/с) + Mind Over Matter — PoB берёт 40% дегенерации из маны (`NetManaRegen` −89.3). `resourceModel` (`analysis-core.mjs`) читал обычную регенерацию (+67.7/с), проверка выдачи — чистую (−37.9/с). Теперь при `TotalBuildDegen > 0` `resourceModel` берёт `Net*Regen` для маны, Life и ES — как `design-state.mjs`. Повтор задачи (`board-s5b`): passed, MoM не взят, 1.73M / 27.6k, К3 1.23.
+- Итог по задачам (Ground Slam — из повтора на исправленном коде, остальные — `board-s5`; у остальных проверка выдачи уже считала чистую регенерацию):
+  | Задача | Камень | Boss DPS | EHP | К3 (15.12 → 16.12) |
+  |---|---|---|---|---|
+  | Ground Slam / Juggernaut | of Earthshaking | 1.73M | 27.6k | 0.57 → 1.23 |
+  | Fireball / Elementalist | Fireball | 783k | 83.9k | 0.28 → 0.37 |
+  | SRS / Necromancer | SRS | 89k за миньона | 61.4k | 0.36 → 0.49 |
+  | Barrage / Deadeye | Barrage | 313k | 22.5k | — → 0.88 (слабое) |
+  | Cyclone / Slayer | of Tumult | 2.09M | 35.7k | 0.16 → 0.45 |
+  | Skeletons / Guardian | Skeletons | 59k за миньона | 1.63M | — → 1.63 |
+  | Essence Drain / Occultist | of Desperation | 1.34M | 107k | — → 0.33 (слабое) |
+  | Holy Flame Totem / Hierophant | of Ire | 411k | 88.8k | — → 0.31 (слабое) |
+  | Explosive Trap / Saboteur (300c) | of Magnitude | 327k | 40.7k | — → 0.32 (слабое); бюджет не подтверждён |
+  | Champion, навык на выбор | Boneshatter of Complex Trauma | 987k | 22.9k | 0.46 → 0.52 |
+- Медиана К3 по 10 задачам ≈ 0.47; К3 «медиана ≥ 0.5» ещё не достигнут. Слабее всего Holy Flame Totem, Explosive Trap, Essence Drain (у всех трёх мерило слабое).
+- Замечено: Skeletons — DPS 107k → 59k при EHP 1.63M (EHP определяется уклонением, оценка `balanced` тянет в оборону); у Explosive Trap цены rare не подтверждены.
+- Тесты: `resource-assessment` и связанные 36/36; полный набор не запускался.
+
 ## 16.12.2026 — этап 5.3: transfigured-варианты и offensive utility
 
 - **Варианты основного камня.** Первая попытка — варианты как отдельные архитектуры — провалилась: отсев 3 × 88 расчётов оставил лучшей 381/319, Cyclone of Tumult (1.26M / 56k) отклонён по атрибутам, у Essence Drain не починена мана (−138/с). Принято: `probeMainVariant` (`design-generate.mjs`) на готовом билде заменяет активный камень основной группы на каждый вариант (1 расчёт на вариант, бюджет шага `polish`) до доводки дерева и связки; берётся лучший с приростом ≥ 1% без новых требований и с оплачиваемым навыком. Слой `main_variant`, поле прототипа `main_variant_of`. `transfigured: false` / `design request --no-transfigured` — только названный камень; названный вариант всегда точный. Выбор кандидатов — по-прежнему точное имя.

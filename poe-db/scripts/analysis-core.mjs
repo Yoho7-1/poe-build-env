@@ -102,11 +102,15 @@ export function resourceModel(o, { useRate = num(o?.TotemPlacementSpeed) > 0 ? T
       net: c == null ? null : rec - c * scale, net_continuous: c == null ? null : rec - c,
       leech_cap_per_s: num(cap), uncounted: [...((num(recoup) ?? 0) > 0 ? ['recoup'] : []), ...((num(onKill) ?? 0) > 0 ? ['on_kill'] : [])] };
   };
+  // Build degeneration (Blood Rage, RF) is paid from regeneration; with Mind Over Matter PoB takes part of it from mana.
+  // PoB Net*Regen already subtracts it, so it is the regeneration that can pay skill costs (the delivery gate in
+  // design-state.mjs counts the same; 16.12.2026: Blood Rage + MoM read +68/s here and -38/s there).
+  const degen = num(o.TotalBuildDegen) > 0, regenOf = (net, gross) => degen && num(net) != null ? num(net) : gross;
   return { basis: 'single_target', use_rate: { assumed: continuous ? 'continuous' : useRate, pob: pob ?? null, scale, source: continuous ? 'pob_continuous' : totem && useRate === TOTEM_USE_RATE ? 'totem_replacement_rate' : 'assumed_typical_use_rate' },
-    mana: {...one(o.ManaPerSecondCost, num(o.ManaRegenRecovery) ?? num(o.ManaRegen), o.ManaLeechGainRate, o.ManaOnHitRate, o.MaxManaLeechRate, o.ManaRecoup, o.ManaOnKill, o.ManaCost, num(o.ManaCostPayablePool) ?? o.ManaUnreserved),regen_known:num(o.ManaRegenRecovery) != null || num(o.ManaRegen) != null},
-    life: {...one(o.LifePerSecondCost, o.LifeRegenRecovery, o.LifeLeechGainRate, o.LifeOnHitRate, o.MaxLifeLeechRate, o.LifeRecoup, o.LifeOnKill, o.LifeCost, o.LifeUnreserved),regen_known:num(o.LifeRegenRecovery)!=null},
+    mana: {...one(o.ManaPerSecondCost, regenOf(o.NetManaRegen, num(o.ManaRegenRecovery) ?? num(o.ManaRegen)), o.ManaLeechGainRate, o.ManaOnHitRate, o.MaxManaLeechRate, o.ManaRecoup, o.ManaOnKill, o.ManaCost, num(o.ManaCostPayablePool) ?? o.ManaUnreserved),regen_known:num(o.ManaRegenRecovery) != null || num(o.ManaRegen) != null},
+    life: {...one(o.LifePerSecondCost, regenOf(o.NetLifeRegen, o.LifeRegenRecovery), o.LifeLeechGainRate, o.LifeOnHitRate, o.MaxLifeLeechRate, o.LifeRecoup, o.LifeOnKill, o.LifeCost, o.LifeUnreserved),regen_known:num(o.LifeRegenRecovery)!=null},
     // EB costs are exported as ESPerSecondCost while ESCost can remain zero in the pinned engine.
-    es: {...one(o.ESPerSecondCost, o.EnergyShieldRegenRecovery, o.EnergyShieldLeechGainRate, o.EnergyShieldOnHitRate, o.MaxEnergyShieldLeechRate, o.EnergyShieldRecoup, o.EnergyShieldOnKill, o.ESCost>0?o.ESCost:o.ESPerSecondCost>0&&pob>0?o.ESPerSecondCost/pob:o.ESCost, o.EnergyShield),regen_known:num(o.EnergyShieldRegenRecovery)!=null} };
+    es: {...one(o.ESPerSecondCost, regenOf(o.NetEnergyShieldRegen, o.EnergyShieldRegenRecovery), o.EnergyShieldLeechGainRate, o.EnergyShieldOnHitRate, o.MaxEnergyShieldLeechRate, o.EnergyShieldRecoup, o.EnergyShieldOnKill, o.ESCost>0?o.ESCost:o.ESPerSecondCost>0&&pob>0?o.ESPerSecondCost/pob:o.ESCost, o.EnergyShield),regen_known:num(o.EnergyShieldRegenRecovery)!=null} };
 }
 
 export const metrics = {

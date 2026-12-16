@@ -30,3 +30,10 @@ test('paid-event bound excludes hit recovery and does not turn into gameplay evi
  const unknownLife=resourceRateBoundary(resourceModel({Speed:2,ManaPerSecondCost:40,ManaRegenRecovery:10,ESPerSecondCost:0}));
  assert.equal(unknownLife.status,'partial');assert.equal(unknownLife.paid_events_per_second,null);
 });
+
+test('build degeneration is paid from regeneration before skill costs (Blood Rage with Mind Over Matter)', async () => {
+  const { resourceModel } = await import('../scripts/analysis-core.mjs');
+  const o = { ManaPerSecondCost: 81.4, ManaRegenRecovery: 16.3, NetManaRegen: -89.3, ManaLeechGainRate: 132.8, ManaCost: 63, ManaUnreserved: 166, TotalBuildDegen: 264 };
+  assert.equal(Math.round(resourceModel(o).mana.net * 10) / 10, -37.9);
+  assert.equal(Math.round(resourceModel({ ...o, TotalBuildDegen: 0 }).mana.net * 10) / 10, 67.7);
+});

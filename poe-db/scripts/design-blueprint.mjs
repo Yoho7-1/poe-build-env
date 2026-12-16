@@ -179,6 +179,8 @@ export function validateRequest(r) {
   if (r.required_nodes != null && (!Array.isArray(r.required_nodes) || r.required_nodes.some(x => typeof x !== 'string' || !x.trim()))) throw new Error('request.required_nodes must be an array of keystone/notable names');
   r.required_nodes = r.required_nodes ?? [];
   if (r.corpus_hints != null && typeof r.corpus_hints !== 'boolean') throw new Error('request.corpus_hints must be a boolean');
+  // Transfigured variants of the requested gem compete unless the user wants the named gem only.
+  if (r.transfigured != null && typeof r.transfigured !== 'boolean') throw new Error('request.transfigured must be a boolean');
   for (const key of ['league', 'skill']) {
     if (r[key] != null && typeof r[key] !== 'string') throw new Error('request.' + key + ' must be a string or null');
     r[key] ??= null;
@@ -349,8 +351,10 @@ export function countButtons(groups) {
     const actives = g.gems.filter(x => x.types?.length);
     if (!actives.length || g.enabled === false) continue;
     const linked = new Set(g.gems.flatMap(x => x.support_types ?? []));
+    const autoexertion = g.gems.some(x => x.name === 'Autoexertion'); // casts the warcries of its group automatically
     for (const a of actives) {
       const t = new Set(a.types);
+      if (autoexertion && t.has('Warcry')) continue;
       if (t.has('Aura') || t.has('Herald') || t.has('HasReservation') || t.has('Triggered') || t.has('InbuiltTrigger') || linked.has('trigger')) continue;
       if (a.role === 'enabler_auto') continue;
       pressed.push(a.name);

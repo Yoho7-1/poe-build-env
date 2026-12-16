@@ -246,11 +246,24 @@ const withGroup = (changes, group) => ({ ...changes, skills: { add_groups: [...(
 const gemSpec = (g, q = 20) => ({ name: g.name, level: Math.min(20, g.natural_max_level ?? 20), quality: q });
 
 // ---------- candidates ----------
+export function requestedSkill(g, request) {
+  return request.skill == null || [g?.id, g?.name].some(x => x?.toLowerCase() === request.skill.toLowerCase());
+}
+// For a player a transfigured gem (`Cyclone of Tumult`) is the requested skill. Separate architectures per variant
+// split the budget (16.12.2026: three of 90 calculations left the best one 320 and its repairs undone), so variants are
+// tried on the finished build, one calculation each, before the tree and link polish adapt to the chosen one.
+// request.transfigured === false, or a requested variant itself, keeps the named gem.
+export function transfiguredVariants(gems, g, request) {
+  if (request.transfigured === false || !g || g.is_support) return [];
+  const base = g.name.toLowerCase() + ' of ';
+  return gems.filter(x => x.id !== g.id && !x.is_support && x.pob_known && x.eligibility === 'released_in_client' && (!x.release || x.release === 'released')
+    && x.name.toLowerCase().startsWith(base) && B.isMainSkillCandidate(x).ok && B.weaponFamilyFor(x) === B.weaponFamilyFor(g));
+}
 export function candidates(request, { gems = loadGems(), t = loadTree() } = {}) {
   const excluded = {}, rows = [];
   const skip = (reason, g) => { (excluded[reason] ??= { count: 0, examples: [] }).count++; if (excluded[reason].examples.length < 5) excluded[reason].examples.push(g.name); };
   for (const g of gems.values()) {
-    if (request.skill != null && ![g.id,g.name].some(x => x?.toLowerCase() === request.skill.toLowerCase())) { skip('requested_skill_mismatch',g); continue; }
+    if (!requestedSkill(g, request)) { skip('requested_skill_mismatch',g); continue; }
     const ok = B.isMainSkillCandidate(g);
     if (!ok.ok) { if (!g.is_support) skip(ok.reason, g); continue; }
     if (!g.pob_known) { skip('not_in_pob', g); continue; }
@@ -265,6 +278,23 @@ export function candidates(request, { gems = loadGems(), t = loadTree() } = {}) 
     }
   }
   return { rows: rows.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id)), excluded };
+}
+
+// The main group's active gem replaced by each transfigured variant on the finished build; the best gain of at least 1%
+// is kept when it does not add unmet attributes or make the skill unpayable (sustain is repaired last). row keeps the
+// chosen gem, variant_of the requested one.
+function probeMainVariant({ file, final, finalChanges, row, proto, request, gems, budget, concurrency }) {
+  const variants = transfiguredVariants([...gems.values()], gems.get(row.gem), request);
+  const main = finalChanges.skills?.add_groups?.findIndex(g => g.main) ?? -1;
+  if (!variants.length || main < 0 || budget.left() < 1) return { final, finalChanges, layer: null };
+  const swap = v => ({ ...finalChanges, skills: { ...finalChanges.skills, add_groups: finalChanges.skills.add_groups.map((g, i) => i !== main ? g : { ...g, gems: g.gems.map((x, k) => k === 0 ? { ...x, name: v.name } : x) }) } });
+  const list = variants.map(v => ({ v, c: swap(v) })), res = batch(file, list.map(x => x.c), budget, concurrency), now = valueOf(final);
+  const probes = list.map(x => { const r = res.get?.(x.c); if (!r || r.error) return null; const v = valueOf(r); return { ...x, r, gain: layerGain(v, now), ok: v.unmet <= now.unmet && !cannotPay(r) }; }).filter(Boolean);
+  const best = probes.filter(p => p.ok && p.gain.total >= 1).sort((a, b) => b.gain.total - a.gain.total)[0] ?? null;
+  const tried = probes.map(p => `${p.v.name} ${p.gain.total >= 0 ? '+' : ''}${p.gain.total}%${p.ok ? '' : ' (attributes or cost)'}`).join(', ');
+  if (best) { row.variant_of = row.skill; row.skill = best.v.name; row.gem = best.v.id; proto.gem = best.v; }
+  return { final: best?.r ?? final, finalChanges: best?.c ?? finalChanges,
+    layer: layerRecord('main_variant', !!best, best?.gain ?? null, row.variant_of ?? row.skill, best ? `${best.v.name} instead of ${row.variant_of}: ${tried}` : (tried ? `no variant gains: ${tried}` : 'not probed (calculation budget)'), { tried: probes.length }) };
 }
 
 // Prototype changes for one architecture (without supports/auras/enablers).
@@ -751,7 +781,10 @@ function evaluateArchitecture({ dir, row, request, t, gems, budget, concurrency,
   }
   // The tree and the link are corrected on the real gear: both were chosen before it existed.
   {
-    const polish = part('polish'), tree = polishTree({ ctx: { ...ctx, masteryCandidates }, file, final, finalChanges, t, row, proto, budget: polish.sub(Math.ceil(polish.left() * 0.6)) });
+    const polish = part('polish');
+    const swap = probeMainVariant({ file, final, finalChanges, row, proto, request, gems, budget: polish, concurrency });
+    ({ final, finalChanges } = swap); if (swap.layer) layers.push(swap.layer);
+    const tree = polishTree({ ctx: { ...ctx, masteryCandidates }, file, final, finalChanges, t, row, proto, budget: polish.sub(Math.ceil(polish.left() * 0.6)) });
     ({ final, finalChanges } = tree); layers.push(...tree.layers);
     const link = refineLink({ batchOf: l => batch(file, l, polish, concurrency), changes: finalChanges, run: final, candidates: sup.ranked ?? [], specOf: n => gemSpec([...gems.values()].find(x => x.name === n && x.is_support)), budget: polish, accept: (n, r) => !supportProbeVeto(n, r), width: 10 });
     const gain = layerGain(valueOf(link.run), valueOf(final)); final = link.run; finalChanges = link.changes;
@@ -775,7 +808,7 @@ function evaluateArchitecture({ dir, row, request, t, gems, budget, concurrency,
   proto.supportState=sup;proto.corpusCards=cards;
   const done = finishPrototype({ id: row.id, dir, file, final, finalChanges, request, row, budget:tailBudget, concurrency, proto, finalGroups, layers, links });
   const blueprint = blueprintOf({ row, request, proto, sup, util, finalGroups, m: done.metrics });
-  return { ...done, blueprint, layers, prior_context: pctx, cluster_parts: clusterParts(proto.cluster?.chosen, clusterText), tree: { search_strategy:proto.tree.strategy,main_notables: proto.tree.main_picks.map(p => p.name), ascendancy: proto.tree.ascendancy_picks.map(p => p.name), unspent: proto.tree.unspent, enablers: proto.tree.enablers, forced: proto.tree.forced ?? [],
+  return { ...done, blueprint, layers, main_variant_of: row.variant_of ?? null, prior_context: pctx, cluster_parts: clusterParts(proto.cluster?.chosen, clusterText), tree: { search_strategy:proto.tree.strategy,main_notables: proto.tree.main_picks.map(p => p.name), ascendancy: proto.tree.ascendancy_picks.map(p => p.name), unspent: proto.tree.unspent, enablers: proto.tree.enablers, forced: proto.tree.forced ?? [],
       cluster: proto.cluster?.chosen ? `${proto.cluster.chosen.size} ${proto.cluster.chosen.name} in socket ${proto.cluster.chosen.socket}: ${proto.cluster.chosen.notables.map(n => n.name).join(', ')}${proto.cluster.chosen.nested ? `; ${proto.cluster.chosen.nested.size} ${proto.cluster.chosen.nested.name} in inner socket ${proto.cluster.chosen.inner_socket}: ${proto.cluster.chosen.nested.notables.map(n => n.name).join(', ')}` : ''}` : null,
       cluster_probe: proto.cluster ? { probes: proto.cluster.probes, reserve: proto.cluster.reserve ?? 0, reason: proto.cluster.reason, top: proto.cluster.top } : null,
       masteries: proto.masteries?.chosen?.map(m => `${m.name}: ${m.text}`) ?? [], mastery_probe: proto.masteries ? { probes: proto.masteries.probes, reserve: proto.masteries.reserve, reason: proto.masteries.reason, top: proto.masteries.top } : null },
@@ -1362,7 +1395,7 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
   atomicJson(path.join(dir, 'request.json'), request);
   // 1. candidates (code), theme filter (relaxed when fewer than `limit` meet every requested theme)
   const cand = candidates(request, { gems, t });
-  let pool = cand.rows.filter(r => (!onlyGems || onlyGems.includes(r.gem)) && (request.skill == null || [r.gem,r.skill].some(x => x?.toLowerCase() === request.skill.toLowerCase())));
+  let pool = cand.rows.filter(r => (!onlyGems || onlyGems.includes(r.gem)) && requestedSkill(gems.get(r.gem), request));
   if (request.corpus_hints !== false) for (const r of pool) r.hints = hintsForRow(r, gems, t);
   const full = pool.filter(r => !r.themes_missing.length);
   const themeFilter = request.themes.length ? (full.length >= limit ? 'all_themes_met' : 'relaxed') : 'none';
@@ -1683,7 +1716,7 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
     excluded_skills: cand.excluded,
     screen: screened.map(r => ({ id: r.id, skill: r.skill, ascendancy: r.ascendancy, form: r.form, damage: r.damage_types, score: r.score, themes_met: r.themes_met.map(x => `${x.theme}:${x.by}`), screen_dps: r.screen_dps, exploration_score:r.screen_quality, exploration_dps_scope:'generic preference proxy; encounter constraints unknown', error: r.screen_error ?? undefined, warnings: r.screen_warnings?.length ? r.screen_warnings : undefined })),
     prototypes: results.map(r => r.status === 'passed' || r.status === 'rejected' ? {
-      id: r.id, status: r.status, failures: r.failures, seed_repair:r.seed_repair??undefined, architecture_repair:r.architecture_repair,seed_action:r.candidate?.seed_action,item_repair:r.item_repair,item_legality:r.item_legality,rare_replacement:r.rare_replacement,inactive_item_sets:r.inactive_item_sets??null,final_support_evidence:r.final_support_evidence??null,joint_search:r.joint_search,curse_repair:r.curse_repair,skill: r.blueprint.damage_chain.source.skill, ascendancy: r.blueprint.ascendancy, form: r.blueprint.damage_chain.form, damage: r.blueprint.damage_chain.damage_types,
+      id: r.id, status: r.status, failures: r.failures, seed_repair:r.seed_repair??undefined, architecture_repair:r.architecture_repair,seed_action:r.candidate?.seed_action,item_repair:r.item_repair,item_legality:r.item_legality,rare_replacement:r.rare_replacement,inactive_item_sets:r.inactive_item_sets??null,final_support_evidence:r.final_support_evidence??null,joint_search:r.joint_search,curse_repair:r.curse_repair,skill: r.blueprint.damage_chain.source.skill, main_variant_of: r.main_variant_of ?? undefined, ascendancy: r.blueprint.ascendancy, form: r.blueprint.damage_chain.form, damage: r.blueprint.damage_chain.damage_types,
       origin: r.seed ? 'corpus_seed' : 'scratch', novelty: r.novelty ?? null, seed: r.seed ? { file: r.seed.file, main_skill: r.seed.main_skill, score: r.seed.score, reasons: r.seed.reasons, source: r.seed.source } : undefined,
       foundation: r.foundation?.error ? r.foundation : r.foundation ? { status: r.foundation.status, counts: r.foundation.counts, warnings: r.foundation.warnings?.map(w => `${w.code}: ${w.detail}`),
         layer_decisions: r.foundation.layer_decisions?.map(d => `${d.code} (${d.detail}): ${d.decision}`) } : null,
@@ -1845,7 +1878,7 @@ export function designCommand(rest) {
   if (op === 'optimize') return optimizeCommand(rest);
   if (op === 'search') return searchCommand(rest,loadGems());
   if (op === 'reverse') return reverseCommand(rest);
-  const { positional, options } = flags(args, ['profile', 'request', 'ascendancy', 'themes', 'limit', 'screen', 'budget-calcs', 'level', 'map-tier', 'out', 'concurrency', 'example', 'gems', 'links', 'seed','local-prices','skill','require-node','budget','priority'], ['no-lab', 'prototype', 'no-novelty','no-joint-search']);
+  const { positional, options } = flags(args, ['profile', 'request', 'ascendancy', 'themes', 'limit', 'screen', 'budget-calcs', 'level', 'map-tier', 'out', 'concurrency', 'example', 'gems', 'links', 'seed','local-prices','skill','require-node','budget','priority'], ['no-lab', 'prototype', 'no-novelty','no-joint-search','no-transfigured']);
   const int = (v, d, name) => { if (v == null) return d; const x = Number(v); if (!Number.isInteger(x) || x < 1) throw new Error(`--${name} must be a positive integer`); return x; };
   if (op === 'help') return { usage: designHelp };
   if (op === 'request' || op === 'generate' || op === 'candidates') {
@@ -1863,6 +1896,7 @@ export function designCommand(rest) {
     if(options['no-joint-search'])request.joint_search=false;
     if (options.ascendancy) request.classes = options.ascendancy.split(',').map(a => ({ ascendancy: a.trim() }));
     if (options.skill) request.skill = options.skill;
+    if (options['no-transfigured']) request.transfigured = false;
     if (options['require-node']) request.required_nodes = options['require-node'].split(',').map(s => s.trim()).filter(Boolean);
     if (options.budget) request.budget = parseBudget(options.budget);
     if (options.priority) request.preferences = { ...(request.preferences ?? {}), priority: options.priority };
@@ -1897,7 +1931,7 @@ export const designHelp = {
   'design search <xml> [--budget-calcs 64] [--width 4] [--rounds 4] [--mode beam|greedy] [--out dir] [--max-chaos N]':'Bounded whole-build PoB beam search: connected tree routes, masteries, support/item/jewel/cluster/flask/aura moves, compatible packages, Pareto candidates and flask-off validation; max-chaos omits paid edits without a complete price ledger',
   ...optimizeHelp,
   ...reverseHelp,
-  'design request --skill "<active skill gem>" [--ascendancy A,B] [--require-node "Name,Name"] [--budget 20div] [--priority balanced|boss_dps|ehp|weakest_max_hit|cost] | [--profile <build.json> | --request req.json] [--ascendancy A,B] [--themes t1,t2] [--level N] [--map-tier N]': 'Build Request Mode: structured request from the profile (unknown = null, defaults listed in assumptions), blueprint schema id and success criteria',
+  'design request --skill "<active skill gem>" [--ascendancy A,B] [--require-node "Name,Name"] [--no-transfigured] [--budget 20div] [--priority balanced|boss_dps|ehp|weakest_max_hit|cost] | [--profile <build.json> | --request req.json] [--ascendancy A,B] [--themes t1,t2] [--level N] [--map-tier N]': 'Build Request Mode: structured request from the profile (unknown = null, defaults listed in assumptions), blueprint schema id and success criteria',
   'design candidates [same request options] [--limit 30]': 'Main-skill candidates from the knowledge DB x requested ascendancies: theme/axis/ascendancy-synergy score and excluded skills with reasons (no engine)',
   'design generate --request request.json (local_base_xml, local_prices, budget chaos; optional local_plans, preferences.priority, robustness {budget_calcs, mandatory_scenarios}; local_base_xml may list 2..4 XMLs, searched with equal shares) [--budget-calcs N] [--out dir]': 'Local path: bounded search or plan bundles on one base XML (or equal shares over 2..4 bases), complete-kit ledger, quote-requests.json, optional robustness stage on the selected XML with its own limit',
   'design generate [same request options] [--no-joint-search] [--limit 6] [--screen 24] [--budget-calcs 1000] [--links 6] [--gems id,id] [--seed none|both|only (default none: corpus builds are hints, not prototypes)] [--no-novelty] [--no-lab] [--out dir]': 'Candidates -> (scratch: greedy axis tree + generic rare kit; corpus seed: tree/items/jewels/flasks/masteries of the closest corpus build of the ascendancy with only the main group replaced; --seed both by default) -> structural novelty vs the corpus as an extra Pareto axis (--no-novelty off) -> PoB screen -> PoB-probed supports/auras/curse enabler -> joint tree/item refinement (default since the S7 comparison; --no-joint-search off) -> T-tier boss/rare encounters -> hard filters -> Pareto front; Blueprints, XML and report in research/lab/designs/<run>/, rejected prototypes as lab failures',

@@ -18,7 +18,10 @@ export const MIN_UTILITY_GAIN = 1; // percent (DPS + EHP): below it a gem is not
 // skill really run them.
 export const HIDDEN_COST = { 'Petrified Blood': 'stops life recovery above half life', 'Arcane Cloak': 'spends mana on every use', 'Blood and Sand': 'needs stance switching' };
 export const HIDDEN_COST_SHARE = 0.25;
-const EXCLUSIVE = new Set(['curse', 'guard', 'golem', 'banner', 'stance']);
+const EXCLUSIVE = new Set(['curse', 'guard', 'golem', 'banner', 'stance', 'warcry']);
+// Self buffs without reservation that need no other entity; burning self-degeneration (Righteous Fire) is a build
+// archetype, not a utility gem.
+const BUFF_EXCLUDED = ['HasReservation', 'Travel', 'Minion', 'CreatesMinion', 'Damage', 'Link', 'CausesBurning', 'Aura', 'Guard'];
 
 // Pure: which role an active gem can play beside the main skill; null = none.
 export function utilityKind(g) {
@@ -31,6 +34,8 @@ export function utilityKind(g) {
   if (t.has('Golem')) return 'golem';
   if (t.has('Banner')) return 'banner';
   if (t.has('Stance')) return 'stance';
+  if (t.has('Warcry')) return 'warcry'; // exert and buff: PoB measures uptime from cooldown and cast rate
+  if (t.has('Buff') && t.has('Instant') && t.has('Cooldown') && !BUFF_EXCLUDED.some(x => t.has(x))) return 'buff';
   return t.has('HasReservation') ? 'reservation' : null;
 }
 // Free sockets per slot: item capacity (planning cap for items without a known base) minus gems already planned there.
@@ -91,13 +96,14 @@ export function probeUtilityGems({ ctx, file, final, finalChanges, proto = null,
     }
   }
   // 2. candidates, the ones corpus builds of the skill use first (a short budget tests those).
-  const share = new Map((row.hints?.utility ?? []).map(h => [h.name, h.share])), blasphemy = byName.get('Blasphemy');
+  const share = new Map((row.hints?.utility ?? []).map(h => [h.name, h.share])), blasphemy = byName.get('Blasphemy'), autoexertion = byName.get('Autoexertion');
   const occupied = new Set([...has].map(n => byName.get(n)).filter(Boolean).map(utilityKind).filter(k => EXCLUSIVE.has(k)));
   const cands = all.filter(g => g.pob_known && g.eligibility === 'released_in_client' && !has.has(g.name) && g.id !== row.gem).flatMap(g => {
     const kind = utilityKind(g); if (!kind || occupied.has(kind)) return [];
     if (avoid.has('minion') && (g.types.includes('Minion') || g.types.includes('CreatesMinion'))) return [];
     if (HIDDEN_COST[g.name] && (share.get(g.name) ?? 0) < HIDDEN_COST_SHARE) { skipped.push(`${g.name}: ${HIDDEN_COST[g.name]}, not in the score and rare in matched builds`); return []; }
     const one = { g, kind, name: g.name, list: [g] };
+    if (kind === 'warcry' && autoexertion) return [{ ...one, name: g.name + ' + Autoexertion', list: [g, autoexertion] }, one];
     return kind === 'curse' && g.types.includes('Hex') && blasphemy ? [{ ...one, name: g.name + ' + Blasphemy', list: [g, blasphemy] }, one] : [one];
   }).map(x => ({ ...x, share: share.get(x.g.name) ?? 0 })).sort((a, b) => b.share - a.share || a.name.localeCompare(b.name));
   const variants = cands.map(x => ({ ...x, c: add(c, 'Utility', x.list) })).filter(x => x.c && buttonsOk(x.c));

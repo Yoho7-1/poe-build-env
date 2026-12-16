@@ -2,6 +2,19 @@
 
 Новые записи сверху. Записи до 27.11.2026 — [archive/SYSTEM-PROGRESS-journal-20261127.md](archive/SYSTEM-PROGRESS-journal-20261127.md) и [archive/SYSTEM-PROGRESS-journal-20261125.md](archive/SYSTEM-PROGRESS-journal-20261125.md).
 
+## 16.12.2026 — этап 5.3: transfigured-варианты и offensive utility
+
+- **Варианты основного камня.** Первая попытка — варианты как отдельные архитектуры — провалилась: отсев 3 × 88 расчётов оставил лучшей 381/319, Cyclone of Tumult (1.26M / 56k) отклонён по атрибутам, у Essence Drain не починена мана (−138/с). Принято: `probeMainVariant` (`design-generate.mjs`) на готовом билде заменяет активный камень основной группы на каждый вариант (1 расчёт на вариант, бюджет шага `polish`) до доводки дерева и связки; берётся лучший с приростом ≥ 1% без новых требований и с оплачиваемым навыком. Слой `main_variant`, поле прототипа `main_variant_of`. `transfigured: false` / `design request --no-transfigured` — только названный камень; названный вариант всегда точный. Выбор кандидатов — по-прежнему точное имя.
+- **Utility.** `utilityKind`: `warcry` (взаимоисключающий, пробуется и в паре с Autoexertion — она не считается кнопкой в `countButtons`) и `buff` (self-buff без резерва: Blood Rage, Berserk, Corrupting Fever, Plague Bearer; без Righteous Fire, Travel, Minion, Link).
+- Замер (600 расчётов, только генерация, private `gen-20261216/v4-*`; прогноз v3 записан до запуска):
+  | Задача | Boss DPS | EHP | Камень | К3 |
+  |---|---|---|---|---|
+  | Cyclone / Slayer | 1.00M → **2.09M** | 42.6k → 35.7k | Cyclone of Tumult (+55% на замене) | 0.253 → 0.453 (мерило Tumult; 0.333 против простого Cyclone) |
+  | Essence Drain / Occultist | 783k → **1.34M** | 93.4k → 106.8k | Essence Drain of Desperation (+58%) | 0.237 → 0.331 (слабое мерило) |
+- Utility взял: Cyclone — Blood Rage (+8.5%), Battlemage's Cry (+3.3%); Essence Drain — Ancestral Cry (+1.6%). Pride и Zealotry по-прежнему отклоняются по резерву.
+- Прогноз v3: Cyclone 1.2–2.0M, EHP ≥ 40k — DPS подтверждён (2.09M), EHP нет (35.7k); Essence Drain 0.9–1.3× — превышен (1.71×), passed — подтверждено.
+- Тесты: 119/119 по затронутым модулям (`design-transfigured.test.mjs` новый). Полное табло не запускалось; остальные 8 задач на новом коде не перемерены.
+
 ## 16.12.2026 — разбор разрыва Cyclone и Essence Drain с мерилом (этап 5.3)
 
 - Cyclone / Slayer: мерило 5.37M boss DPS (корпусный Slayer `d3848…`, та же конфигурация, что у прототипа: разница только в сброшенных флагах и Pantheon) против 1.00M у прототипа. Замеры заменой на одной из сторон (T16 map boss, private `gen-20261216/`):
@@ -15,7 +28,7 @@
   | прототип: Pulverise вместо Impale | ×0.85 |
   | прототип: Pride вместо Grace / Vulnerability вместо Enfeeble | ×1.20 (EHP ×0.87) / ×1.33 (EHP ×0.77) |
 - Причины (общие, не одной задачи):
-  1. **Transfigured-варианты.** `matchCards` считает `Cyclone of Tumult` тем же навыком (`baseGemName`): 12 из 23 корпусных Cyclone — Tumult (медиана 8.1M против 2.9M у простого). Генератор строит только названный камень. Мерило и прототип сравнивают разные камни.
+  1. **Transfigured-варианты.** 12 из 23 корпусных Cyclone — Tumult (медиана 8.1M против 2.9M у простого); на сравнённом билде Tumult даёт ×1.5. Генератор строит только названный камень. (Поправка: мерило `matchCards` варианты не смешивает — имя сравнивается точно; 5 своих билдов Slayer с простым Cyclone дают 1.3–57M, `d3848` — Tumult.)
   2. **Offensive utility вне пула.** `utilityKind` (`design-utility.mjs`) принимает reservation, curse/mark, guard, golem, banner, stance; warcry с exert и баффы с длительностью (Blood Rage, Berserk…) возвращают `null` и не пробуются. У прототипа весь слой оборонительный (Grace, Flesh and Stone, Enfeeble, Immortal Call, Stone Golem).
   3. Остаток ×1.35 — дерево (Ambidexterity и Ballistics на двуручной булаве дают 0 по ablation; у корпуса Titanic Impacts, Counterweight, Disemboweling).
 - Предметы и supports генератора разрыв не объясняют (замены выше).

@@ -91,6 +91,9 @@ test('buttons: auras, reservation and auto curse enablers are not pressed; durat
     { label: 'Curse', gems: [{ name: 'Frostbite', types: ['Hex', 'AppliesCurse'], role: 'enabler_auto' }] },
     { label: 'Off', enabled: false, gems: [{ name: 'Cyclone', types: ['Attack', 'Channel'] }] }]);
   assert.equal(b.pressed, 1); assert.deepEqual(b.recast_on_duration, ['Vortex']);
+  const cry = [{ name: "General's Cry", types: ['Warcry', 'Duration'] }];
+  assert.equal(B.countButtons([{ label: 'Cry', gems: cry }]).pressed, 1);
+  assert.equal(B.countButtons([{ label: 'Cry', gems: [...cry, { name: 'Autoexertion', types: ['Spell', 'HasReservation'] }] }]).pressed, 0);
 });
 
 test('hard filters: damage, requirements, cost, flask-free mana sustain, unparsed mods', () => {

@@ -11,6 +11,12 @@ test('utility: role of a gem beside the main skill', () => {
   assert.equal(utilityKind(gem('Fireball', ['Spell'])), null);
   assert.equal(utilityKind(gem('Vaal Grace', ['Aura', 'HasReservation', 'Vaal'])), null);
   assert.equal(utilityKind(gem('Blasphemy', ['HasReservation'], { is_support: true })), null);
+  // Offensive layer of attack builds: warcries (exert) and self buffs without reservation.
+  assert.equal(utilityKind(gem("General's Cry", ['Buff', 'Area', 'Duration', 'Warcry', 'Cooldown'])), 'warcry');
+  assert.equal(utilityKind(gem('Blood Rage', ['Spell', 'Buff', 'Duration', 'Instant', 'Physical', 'Cooldown'])), 'buff');
+  assert.equal(utilityKind(gem('Righteous Fire', ['Spell', 'Buff', 'Instant', 'Cooldown', 'CausesBurning'])), null);
+  assert.equal(utilityKind(gem('Withering Step', ['Travel', 'Buff', 'Instant', 'Cooldown', 'Blink'])), null);
+  assert.equal(utilityKind(gem('Convocation', ['Spell', 'Buff', 'Instant', 'Cooldown', 'Minion'])), null);
 });
 test('utility: groups go only into free sockets', () => {
   const c = { replace_items: ['Gloves', 'Boots', 'Helmet'].map(slot => ({ slot, text: slot })), skills: { add_groups: [{ slot: 'Gloves', gems: [1, 2, 3] }, { slot: 'Boots', gems: [1, 2, 3, 4] }] } };

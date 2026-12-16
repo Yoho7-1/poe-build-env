@@ -5,7 +5,8 @@
 // the requested button limit. Buffs, curses and guards are counted as active, as PoB does: upkeep is not modelled.
 import { runPob } from './pob.mjs';
 import fs from 'node:fs';
-import { valueOf, layerGain, layerRecord, cannotPay, slotItem } from './design-layers.mjs';
+import { valueOf, layerGain, layerRecord, cannotPay, slotItem, withItems } from './design-layers.mjs';
+import { withAnoint } from './analysis-candidates.mjs';
 import { itemKit } from './design-kit.mjs';
 import { swapKit } from './design-gear.mjs';
 import { unmetAttrs, layerBreaksCost } from './design-layers.mjs';
@@ -18,6 +19,8 @@ export const MIN_UTILITY_GAIN = 1; // percent (DPS + EHP): below it a gem is not
 // skill really run them.
 export const HIDDEN_COST = { 'Petrified Blood': 'stops life recovery above half life', 'Arcane Cloak': 'spends mana on every use', 'Blood and Sand': 'needs stance switching' };
 export const HIDDEN_COST_SHARE = 0.25;
+export const CURSE_SLOT_ANOINT = 'Whispers of Doom'; // +1 curse; anointable on any amulet
+export const CURSE_PACKAGE_CALCS = 3; // kept from the single probes and the greedy pass for the second-curse package
 const EXCLUSIVE = new Set(['curse', 'guard', 'golem', 'banner', 'stance', 'warcry']);
 // Self buffs without reservation that need no other entity; burning self-degeneration (Righteous Fire) is a build
 // archetype, not a utility gem.
@@ -107,7 +110,7 @@ export function probeUtilityGems({ ctx, file, final, finalChanges, proto = null,
     return kind === 'curse' && g.types.includes('Hex') && blasphemy ? [{ ...one, name: g.name + ' + Blasphemy', list: [g, blasphemy] }, one] : [one];
   }).map(x => ({ ...x, share: share.get(x.g.name) ?? 0 })).sort((a, b) => b.share - a.share || a.name.localeCompare(b.name));
   const variants = cands.map(x => ({ ...x, c: add(c, 'Utility', x.list) })).filter(x => x.c && buttonsOk(x.c));
-  const confirmReserve = Math.min(20, Math.floor(budget.left() / 3)), res = ctx.batch(file, variants.map(v => v.c), budget.sub(budget.left() - confirmReserve));
+  const confirmReserve = Math.min(20, Math.floor(budget.left() / 3)) + CURSE_PACKAGE_CALCS, res = ctx.batch(file, variants.map(v => v.c), budget.sub(budget.left() - confirmReserve));
   const judge = (now, x) => utilityVerdict(valueOf(now), valueOf(x), { payable: !cannotPay(x), life: x.output?.LifeUnreserved ?? 1 });
   const probes = variants.map(v => { const x = res.get?.(v.c); return x && !x.error ? { ...v, ...judge(r, x), attrs: unmetAttrs(x) } : null; }).filter(Boolean);
   // 3. greedy: best first, each confirmed on top of what is already taken. Automatic groups win ties over pressed ones.
@@ -132,7 +135,7 @@ export function probeUtilityGems({ ctx, file, final, finalChanges, proto = null,
   // The best candidate stopped only by attributes: the kit gives up its least valuable affixes for that attribute on as
   // few items as work, and the whole set is compared with the set that needs no attribute.
   const blocked = order.find(p => p.guard === ATTRIBUTES && p.attrs.length === 1), reserve = blocked && proto ? Math.floor(budget.left() / 2) : 0;
-  let pick = greedy(c, r, order.filter(p => p.ok), reserve), attribute = null;
+  let pick = greedy(c, r, order.filter(p => p.ok), reserve + CURSE_PACKAGE_CALCS), attribute = null;
   if (reserve >= 4) {
     const args = proto.kitArgs, type = { str: 'Strength', dex: 'Dexterity', int: 'Intelligence' }[blocked.attrs[0]], plain = itemKit(args);
     for (const count of [1, 2, 3, 5]) {
@@ -141,12 +144,27 @@ export function probeUtilityGems({ ctx, file, final, finalChanges, proto = null,
       const x = probe ? ctx.batch(file, [probe], budget).get?.(probe) : null;
       if (!x || x.error || unmetAttrs(x).length) continue;
       const rb = ctx.batch(file, [base], budget).get?.(base); if (!rb || rb.error) break;
-      const alt = greedy(base, rb, order, 0);
+      const alt = greedy(base, rb, order, CURSE_PACKAGE_CALCS);
       if (alt.taken.length && layerGain(valueOf(alt.r), valueOf(pick.r)).total > 0) { pick = alt; attribute = { type, items: count }; proto.kitArgs = kitArgs; row.kit_first = kitArgs.first; }
       break;
     }
   }
   ({ c, r } = pick); taken.push(...pick.taken); skipped.push(...pick.skipped);
+  // A second curse needs a curse slot, and a slot alone gains nothing, so they are probed as one package: the amulet
+  // anoint Whispers of Doom with each of the best untaken curses (corpus 16.12.2026: Holy Flame Totem x1.64 from extra
+  // curses). The later anoint layer may still replace the anoint when another one gains more.
+  const amulet = slotItem(c, 'Amulet');
+  if (taken.some(t => t.kind === 'curse') && amulet && withAnoint(amulet.text, CURSE_SLOT_ANOINT) && !/Allocates Whispers of Doom/.test(amulet.text)) {
+    const anointed = withItems(c, { Amulet: { ...amulet, text: withAnoint(amulet.text, CURSE_SLOT_ANOINT) } });
+    const second = order.filter(p => p.kind === 'curse' && !taken.some(t => t.gem === p.g.name) && p.list.length === 1).slice(0, 3)
+      .map(p => ({ p, c: add(anointed, 'Utility ' + (taken.length + 1), p.list) })).filter(x => x.c && buttonsOk(x.c));
+    if (second.length && budget.left() >= second.length) {
+      const res2 = ctx.batch(file, second.map(x => x.c), budget);
+      const best = second.map(x => { const y = res2.get?.(x.c); return y && !y.error ? { ...x, y, v: judge(r, y) } : null; }).filter(x => x?.v.ok).sort((a, b) => b.v.gain.total - a.v.gain.total)[0];
+      if (best) { taken.push({ gem: best.p.g.name, name: `${best.p.g.name} + ${CURSE_SLOT_ANOINT} anoint`, kind: 'curse', gain: best.v.gain, corpus_share: best.p.share }); c = best.c; r = best.y; }
+      else skipped.push(`second curse with ${CURSE_SLOT_ANOINT}: no gain on top of the taken groups`);
+    }
+  }
   const refused = probes.filter(p => !p.ok && !taken.some(t => t.gem === p.g.name) && p.guard && p.gain.total >= MIN_UTILITY_GAIN).sort((a, b) => b.gain.total - a.gain.total).slice(0, 8).map(p => `${p.name} (+${p.gain.total}%): ${p.guard}`);
   const total = taken.length ? layerGain(valueOf(r), valueOf(final)) : null;
   return { final: r, finalChanges: c, mobility, taken, layers: [layerRecord('utility', taken.length > 0, total, alternative,

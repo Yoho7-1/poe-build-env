@@ -2,6 +2,14 @@
 
 Новые записи сверху. Записи до 27.11.2026 — [archive/SYSTEM-PROGRESS-journal-20261127.md](archive/SYSTEM-PROGRESS-journal-20261127.md) и [archive/SYSTEM-PROGRESS-journal-20261125.md](archive/SYSTEM-PROGRESS-journal-20261125.md).
 
+## 16.12.2026 — резерв для аур: Enlighten в группе аур
+
+- Ауры стабильно отклонялись по резерву. В корпусе 3.30 Enlighten есть в 45% билдов (связан со всеми аурами), Arrogance — в 24%.
+- Замер в PoB на прототипе Holy Flame Totem: Enlighten 3 только рядом с новой аурой почти ничего не даёт (Anger: −277 → −233 свободной маны); Arrogance переносит Anger на 100% Life; Enlighten в группе с Zealotry освобождает ~4%, этого хватает только для herald на 25% (Herald of Ash +14% DPS при 66 свободной маны).
+- Код (`design-utility.mjs`): после жадного прохода до 2 раундов пакетов «невзятая аура (отклонённая или вытесненная в жадном проходе) + Enlighten в существующую группу аур», 6 кандидатов, подтверждение PoB, 12 расчётов в резерве; Arrogance не пробуется. В `skipped` — причина по каждому кандидату.
+- Замер (600, только генерация, private `gen-20261216/v7…v9b`; прогнозы записаны до запуска): Cyclone берёт Herald of Purity + Enlighten (+13%), **2.29M / 40.8k, К3 0.51** (было 0.45). У Holy Flame Totem, Fireball, Essence Drain — отказ «reservation leaves too little mana»: после ауры свободной маны меньше стоимости каста (`ManaCost`), отказ честный. Прогноз «Holy Flame Totem возьмёт Herald of Ash» не подтверждён.
+- Медиана К3 по 10 задачам ≈ 0.48 → ≈ 0.49 (Cyclone). Следующий рычаг резерва — reservation efficiency на дереве (mastery, Sovereignty) и в предметах: так ауры размещает корпус.
+
 ## 16.12.2026 — слабые задачи: второй curse
 
 - Разбор: Essence Drain и Explosive Trap слабы только против мерила по похожим навыкам; против своих билдов корпуса ≈ 0.86 и ≈ 0.52. Настоящий разрыв — Holy Flame Totem и Fireball. Корпусный Holy Flame Totem (`1bcaf…`, 3.24M в честной конфигурации): несколько curse (Anathema + группа) ×1.64, heralds ×1.33, Searing Bond + RF ×1.25; вместе 1.17M против 411k у прототипа. Предметы корпуса на прототипе — ×2.03 (Amulet, Helmet, кольца; в основном уникальные).

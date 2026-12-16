@@ -21,6 +21,12 @@ export const HIDDEN_COST = { 'Petrified Blood': 'stops life recovery above half 
 export const HIDDEN_COST_SHARE = 0.25;
 export const CURSE_SLOT_ANOINT = 'Whispers of Doom'; // +1 curse; anointable on any amulet
 export const CURSE_PACKAGE_CALCS = 3; // kept from the single probes and the greedy pass for the second-curse package
+// An aura refused for reservation joins an existing reservation group together with Enlighten (corpus 3.30: Enlighten in
+// 45% of builds, linked to all auras). Enlighten next to the new aura alone frees too little, and Arrogance moved a 50% aura
+// onto the whole life pool (PoB 16.12.2026), so neither is probed. Up to RESERVE_ROUNDS rounds of RESERVE_CANDIDATES.
+export const RESERVE_ENABLER = 'Enlighten', RESERVE_CANDIDATES = 6, RESERVE_ROUNDS = 2;
+export const RESERVE_PACKAGE_CALCS = RESERVE_CANDIDATES * RESERVE_ROUNDS;
+export const RESERVATION_GUARD = 'reservation leaves too little mana or life';
 const EXCLUSIVE = new Set(['curse', 'guard', 'golem', 'banner', 'stance', 'warcry']);
 // Self buffs without reservation that need no other entity; burning self-degeneration (Righteous Fire) is a build
 // archetype, not a utility gem.
@@ -67,7 +73,7 @@ const ATTRIBUTES = 'attribute requirements unmet';
 // Pure: may `next` replace `now`? gain is measured against `now`.
 export function utilityVerdict(now, next, { payable = true, life = 1 } = {}) {
   const gain = layerGain(next, now);
-  if (!payable || !(life > 0)) return { ok: false, gain, guard: 'reservation leaves too little mana or life' };
+  if (!payable || !(life > 0)) return { ok: false, gain, guard: RESERVATION_GUARD };
   if (next.sustain < Math.min(0, now.sustain) - 1) return { ok: false, gain, guard: 'it worsens mana sustain' };
   if (next.life < 0 && !(now.life < 0)) return { ok: false, gain, guard: 'it leaves the life cost unsustained' };
   if (next.unmet > now.unmet) return { ok: false, gain, guard: ATTRIBUTES };
@@ -110,7 +116,7 @@ export function probeUtilityGems({ ctx, file, final, finalChanges, proto = null,
     return kind === 'curse' && g.types.includes('Hex') && blasphemy ? [{ ...one, name: g.name + ' + Blasphemy', list: [g, blasphemy] }, one] : [one];
   }).map(x => ({ ...x, share: share.get(x.g.name) ?? 0 })).sort((a, b) => b.share - a.share || a.name.localeCompare(b.name));
   const variants = cands.map(x => ({ ...x, c: add(c, 'Utility', x.list) })).filter(x => x.c && buttonsOk(x.c));
-  const confirmReserve = Math.min(20, Math.floor(budget.left() / 3)) + CURSE_PACKAGE_CALCS, res = ctx.batch(file, variants.map(v => v.c), budget.sub(budget.left() - confirmReserve));
+  const confirmReserve = Math.min(20, Math.floor(budget.left() / 3)) + CURSE_PACKAGE_CALCS + RESERVE_PACKAGE_CALCS, res = ctx.batch(file, variants.map(v => v.c), budget.sub(budget.left() - confirmReserve));
   const judge = (now, x) => utilityVerdict(valueOf(now), valueOf(x), { payable: !cannotPay(x), life: x.output?.LifeUnreserved ?? 1 });
   const probes = variants.map(v => { const x = res.get?.(v.c); return x && !x.error ? { ...v, ...judge(r, x), attrs: unmetAttrs(x) } : null; }).filter(Boolean);
   // 3. greedy: best first, each confirmed on top of what is already taken. Automatic groups win ties over pressed ones.
@@ -135,7 +141,7 @@ export function probeUtilityGems({ ctx, file, final, finalChanges, proto = null,
   // The best candidate stopped only by attributes: the kit gives up its least valuable affixes for that attribute on as
   // few items as work, and the whole set is compared with the set that needs no attribute.
   const blocked = order.find(p => p.guard === ATTRIBUTES && p.attrs.length === 1), reserve = blocked && proto ? Math.floor(budget.left() / 2) : 0;
-  let pick = greedy(c, r, order.filter(p => p.ok), reserve + CURSE_PACKAGE_CALCS), attribute = null;
+  let pick = greedy(c, r, order.filter(p => p.ok), reserve + CURSE_PACKAGE_CALCS + RESERVE_PACKAGE_CALCS), attribute = null;
   if (reserve >= 4) {
     const args = proto.kitArgs, type = { str: 'Strength', dex: 'Dexterity', int: 'Intelligence' }[blocked.attrs[0]], plain = itemKit(args);
     for (const count of [1, 2, 3, 5]) {
@@ -144,7 +150,7 @@ export function probeUtilityGems({ ctx, file, final, finalChanges, proto = null,
       const x = probe ? ctx.batch(file, [probe], budget).get?.(probe) : null;
       if (!x || x.error || unmetAttrs(x).length) continue;
       const rb = ctx.batch(file, [base], budget).get?.(base); if (!rb || rb.error) break;
-      const alt = greedy(base, rb, order, CURSE_PACKAGE_CALCS);
+      const alt = greedy(base, rb, order, CURSE_PACKAGE_CALCS + RESERVE_PACKAGE_CALCS);
       if (alt.taken.length && layerGain(valueOf(alt.r), valueOf(pick.r)).total > 0) { pick = alt; attribute = { type, items: count }; proto.kitArgs = kitArgs; row.kit_first = kitArgs.first; }
       break;
     }
@@ -164,6 +170,29 @@ export function probeUtilityGems({ ctx, file, final, finalChanges, proto = null,
       if (best) { taken.push({ gem: best.p.g.name, name: `${best.p.g.name} + ${CURSE_SLOT_ANOINT} anoint`, kind: 'curse', gain: best.v.gain, corpus_share: best.p.share }); c = best.c; r = best.y; }
       else skipped.push(`second curse with ${CURSE_SLOT_ANOINT}: no gain on top of the taken groups`);
     }
+  }
+  // Reservation packages: an untaken aura (refused alone, or squeezed out in the greedy pass) moves into an existing reservation group, which gets Enlighten if it has none.
+  const enlighten = all.find(g => g.name === RESERVE_ENABLER && g.is_support);
+  const isAuraGroup = g => !g.main && g.gems.length && g.gems.every(x => byName.get(x.name)?.is_support ? x.name === RESERVE_ENABLER : byName.get(x.name)?.types?.includes('HasReservation'));
+  const merge = (c, g) => {
+    const groups = c.skills.add_groups, at = groups.findIndex(isAuraGroup);
+    if (at < 0) return add(c, 'Utility ' + (taken.length + 1), [g, enlighten]);
+    const old = groups[at], extra = [g, ...(old.gems.some(x => x.name === RESERVE_ENABLER) ? [] : [enlighten])].map(spec);
+    const rest = { ...c, skills: { ...c.skills, add_groups: groups.filter((_, i) => i !== at) } };
+    const slot = placeFor(freeSockets(rest), old.gems.length + extra.length);
+    return slot ? { ...rest, skills: { ...rest.skills, add_groups: [...rest.skills.add_groups, { ...old, slot, gems: [...old.gems, ...extra] }] } } : null;
+  };
+  for (let round = 0; round < RESERVE_ROUNDS && enlighten; round++) {
+    const blocked = probes.filter(p => p.kind === 'reservation' && (p.ok || p.guard === RESERVATION_GUARD) && p.gain.total >= MIN_UTILITY_GAIN && p.list.length === 1 && !taken.some(t => t.gem === p.g.name))
+      .sort((a, b) => b.gain.total - a.gain.total).slice(0, RESERVE_CANDIDATES);
+    const built = blocked.map(p => ({ p, c: merge(c, p.g) })), packs = built.filter(x => x.c && buttonsOk(x.c));
+    const why = built.filter(x => !packs.includes(x)).map(x => `${x.p.g.name}: ${x.c ? 'button limit' : 'no free socket'}`);
+    if (!packs.length || budget.left() < packs.length) { if (blocked.length) skipped.push(`reservation package: ${why.join('; ') || 'calculation budget'}`); break; }
+    const res3 = ctx.batch(file, packs.map(x => x.c), budget);
+    const tried = packs.map(x => { const y = res3.get?.(x.c); return y && !y.error ? { ...x, y, v: judge(r, y) } : null; }).filter(Boolean);
+    const best = tried.filter(x => x.v.ok).sort((a, b) => b.v.gain.total - a.v.gain.total)[0];
+    if (!best) { skipped.push(`reservation package with ${RESERVE_ENABLER}: ${[...why, ...tried.map(x => `${x.p.g.name}: ${x.v.guard ?? `gain ${x.v.gain.total}%`}`)].join('; ')}`); break; }
+    taken.push({ gem: best.p.g.name, name: `${best.p.g.name} + ${RESERVE_ENABLER} (aura group)`, kind: 'reservation', gain: best.v.gain, corpus_share: best.p.share }); c = best.c; r = best.y;
   }
   const refused = probes.filter(p => !p.ok && !taken.some(t => t.gem === p.g.name) && p.guard && p.gain.total >= MIN_UTILITY_GAIN).sort((a, b) => b.gain.total - a.gain.total).slice(0, 8).map(p => `${p.name} (+${p.gain.total}%): ${p.guard}`);
   const total = taken.length ? layerGain(valueOf(r), valueOf(final)) : null;

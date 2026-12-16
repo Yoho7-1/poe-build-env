@@ -25,8 +25,11 @@ export const CURSE_PACKAGE_CALCS = 3; // kept from the single probes and the gre
 // 45% of builds, linked to all auras). Enlighten next to the new aura alone frees too little, and Arrogance moved a 50% aura
 // onto the whole life pool (PoB 16.12.2026), so neither is probed. Up to RESERVE_ROUNDS rounds of RESERVE_CANDIDATES.
 export const RESERVE_ENABLER = 'Enlighten', RESERVE_CANDIDATES = 6, RESERVE_ROUNDS = 2;
-export const RESERVE_PACKAGE_CALCS = RESERVE_CANDIDATES * RESERVE_ROUNDS;
 export const RESERVATION_GUARD = 'reservation leaves too little mana or life';
+// Tree notables with general (mana) reservation efficiency; without them a 50% aura rarely fits next to the first ones
+// (Holy Flame Totem 16.12.2026: Anger needs Charisma + Sovereignty). Presage is herald-only but cheap near Templar/Witch.
+export const RESERVE_NODES = ['Charisma', 'Sovereignty', 'Leader of the Pack', 'Champion of the Cause', 'Contemplative Meditation', 'Presage'];
+export const RESERVE_TREE_AURAS = 2;
 const EXCLUSIVE = new Set(['curse', 'guard', 'golem', 'banner', 'stance', 'warcry']);
 // Self buffs without reservation that need no other entity; burning self-degeneration (Righteous Fire) is a build
 // archetype, not a utility gem.
@@ -80,12 +83,17 @@ export function utilityVerdict(now, next, { payable = true, life = 1 } = {}) {
   return { ok: gain.total >= MIN_UTILITY_GAIN, gain, guard: null };
 }
 
-export function probeUtilityGems({ ctx, file, final, finalChanges, proto = null, row, request, gems, budget }) {
-  const all = [...gems.values()], spec = g => ctx.gemSpec(g), alternative = 'the same build without the group';
+function utilityTools(ctx, gems, request) {
+  const all = [...gems.values()], spec = g => ctx.gemSpec(g);
   const byName = new Map(all.map(g => [g.name, g])), maxButtons = request.buttons?.max ?? null, avoid = new Set(request.avoid_themes ?? []);
   const typed = c => c.skills.add_groups.map(g => ({ ...g, gems: g.gems.map(x => ({ name: x.name, types: byName.get(x.name)?.is_support ? [] : byName.get(x.name)?.types ?? [], support_types: byName.get(x.name)?.is_support ? byName.get(x.name).types : [] })) }));
   const buttonsOk = c => maxButtons == null || countButtons(typed(c)).pressed <= maxButtons;
   const add = (c, label, list) => { const slot = placeFor(freeSockets(c), list.length); return slot ? { ...c, skills: { ...c.skills, add_groups: [...c.skills.add_groups, { label, slot, gems: list.map(spec) }] } } : null; };
+  const judge = (now, x) => utilityVerdict(valueOf(now), valueOf(x), { payable: !cannotPay(x), life: x.output?.LifeUnreserved ?? 1 });
+  return { all, spec, byName, maxButtons, avoid, typed, buttonsOk, add, judge };
+}
+export function probeUtilityGems({ ctx, file, final, finalChanges, proto = null, row, request, gems, budget }) {
+  const { all, spec, byName, maxButtons, avoid, typed, buttonsOk, add, judge } = utilityTools(ctx, gems, request), alternative = 'the same build without the group';
   const has = new Set(finalChanges.skills.add_groups.flatMap(g => g.gems.map(x => x.name)));
   const taken = [], skipped = [];
   let c = finalChanges, r = final;
@@ -116,8 +124,7 @@ export function probeUtilityGems({ ctx, file, final, finalChanges, proto = null,
     return kind === 'curse' && g.types.includes('Hex') && blasphemy ? [{ ...one, name: g.name + ' + Blasphemy', list: [g, blasphemy] }, one] : [one];
   }).map(x => ({ ...x, share: share.get(x.g.name) ?? 0 })).sort((a, b) => b.share - a.share || a.name.localeCompare(b.name));
   const variants = cands.map(x => ({ ...x, c: add(c, 'Utility', x.list) })).filter(x => x.c && buttonsOk(x.c));
-  const confirmReserve = Math.min(20, Math.floor(budget.left() / 3)) + CURSE_PACKAGE_CALCS + RESERVE_PACKAGE_CALCS, res = ctx.batch(file, variants.map(v => v.c), budget.sub(budget.left() - confirmReserve));
-  const judge = (now, x) => utilityVerdict(valueOf(now), valueOf(x), { payable: !cannotPay(x), life: x.output?.LifeUnreserved ?? 1 });
+  const confirmReserve = Math.min(20, Math.floor(budget.left() / 3)) + CURSE_PACKAGE_CALCS, res = ctx.batch(file, variants.map(v => v.c), budget.sub(budget.left() - confirmReserve));
   const probes = variants.map(v => { const x = res.get?.(v.c); return x && !x.error ? { ...v, ...judge(r, x), attrs: unmetAttrs(x) } : null; }).filter(Boolean);
   // 3. greedy: best first, each confirmed on top of what is already taken. Automatic groups win ties over pressed ones.
   const order = probes.filter(p => p.ok || p.guard === ATTRIBUTES).sort((a, b) => b.gain.total - a.gain.total || b.list.length - a.list.length);
@@ -141,7 +148,7 @@ export function probeUtilityGems({ ctx, file, final, finalChanges, proto = null,
   // The best candidate stopped only by attributes: the kit gives up its least valuable affixes for that attribute on as
   // few items as work, and the whole set is compared with the set that needs no attribute.
   const blocked = order.find(p => p.guard === ATTRIBUTES && p.attrs.length === 1), reserve = blocked && proto ? Math.floor(budget.left() / 2) : 0;
-  let pick = greedy(c, r, order.filter(p => p.ok), reserve + CURSE_PACKAGE_CALCS + RESERVE_PACKAGE_CALCS), attribute = null;
+  let pick = greedy(c, r, order.filter(p => p.ok), reserve + CURSE_PACKAGE_CALCS), attribute = null;
   if (reserve >= 4) {
     const args = proto.kitArgs, type = { str: 'Strength', dex: 'Dexterity', int: 'Intelligence' }[blocked.attrs[0]], plain = itemKit(args);
     for (const count of [1, 2, 3, 5]) {
@@ -150,7 +157,7 @@ export function probeUtilityGems({ ctx, file, final, finalChanges, proto = null,
       const x = probe ? ctx.batch(file, [probe], budget).get?.(probe) : null;
       if (!x || x.error || unmetAttrs(x).length) continue;
       const rb = ctx.batch(file, [base], budget).get?.(base); if (!rb || rb.error) break;
-      const alt = greedy(base, rb, order, CURSE_PACKAGE_CALCS + RESERVE_PACKAGE_CALCS);
+      const alt = greedy(base, rb, order, CURSE_PACKAGE_CALCS);
       if (alt.taken.length && layerGain(valueOf(alt.r), valueOf(pick.r)).total > 0) { pick = alt; attribute = { type, items: count }; proto.kitArgs = kitArgs; row.kit_first = kitArgs.first; }
       break;
     }
@@ -171,6 +178,24 @@ export function probeUtilityGems({ ctx, file, final, finalChanges, proto = null,
       else skipped.push(`second curse with ${CURSE_SLOT_ANOINT}: no gain on top of the taken groups`);
     }
   }
+  // Auras left out for reservation: probed later on the finished build (probeReservePackages), so that a package is
+  // judged against what the later layers (Mind Over Matter, other keystones) do with the free mana.
+  const reserveCandidates = probes.filter(p => p.kind === 'reservation' && (p.ok || p.guard === RESERVATION_GUARD) && p.gain.total >= MIN_UTILITY_GAIN && p.list.length === 1 && !taken.some(t => t.gem === p.g.name))
+    .sort((a, b) => b.gain.total - a.gain.total).map(p => ({ gem: p.g.name, gain: p.gain.total, share: p.share }));
+  const refused = probes.filter(p => !p.ok && !taken.some(t => t.gem === p.g.name) && p.guard && p.gain.total >= MIN_UTILITY_GAIN).sort((a, b) => b.gain.total - a.gain.total).slice(0, 8).map(p => `${p.name} (+${p.gain.total}%): ${p.guard}`);
+  const total = taken.length ? layerGain(valueOf(r), valueOf(final)) : null;
+  return { final: r, finalChanges: c, mobility, taken, reserveCandidates, layers: [layerRecord('utility', taken.length > 0, total, alternative,
+    (taken.length ? `added ${taken.map(t => `${t.name} (+${t.gain.total}%)`).join(', ')}` : probes.length ? 'no utility gem improved the prototype within its resources' : 'not probed (calculation budget)') + (attribute ? `; ${attribute.type} on ${attribute.items} item(s) for them` : '') + `; movement: ${mobility}; buffs, curses and guards counted as active`,
+    { decided_by: probes.length ? 'pob_probe' : variants.length ? 'budget' : 'no_option', movement: mobility, taken, attribute, skipped: skipped.slice(0, 12), refused, probed: probes.length, not_probed: variants.length - probes.length })] };
+}
+
+// Reservation packages on the finished build (after keystones and uniques): an aura the utility pass left out moves into the
+// existing reservation group with Enlighten, or, when that is not enough, onto a tree regrown around the nearest reservation
+// efficiency notables. Judged like any utility group against the current build.
+export function probeReservePackages({ ctx, file, final, finalChanges, request, gems, budget, candidates = [], reserveTree = null }) {
+  const { all, spec, byName, buttonsOk, add, judge } = utilityTools(ctx, gems, request);
+  const taken = [], skipped = [];
+  let c = finalChanges, r = final;
   // Reservation packages: an untaken aura (refused alone, or squeezed out in the greedy pass) moves into an existing reservation group, which gets Enlighten if it has none.
   const enlighten = all.find(g => g.name === RESERVE_ENABLER && g.is_support);
   const isAuraGroup = g => !g.main && g.gems.length && g.gems.every(x => byName.get(x.name)?.is_support ? x.name === RESERVE_ENABLER : byName.get(x.name)?.types?.includes('HasReservation'));
@@ -183,20 +208,30 @@ export function probeUtilityGems({ ctx, file, final, finalChanges, proto = null,
     return slot ? { ...rest, skills: { ...rest.skills, add_groups: [...rest.skills.add_groups, { ...old, slot, gems: [...old.gems, ...extra] }] } } : null;
   };
   for (let round = 0; round < RESERVE_ROUNDS && enlighten; round++) {
-    const blocked = probes.filter(p => p.kind === 'reservation' && (p.ok || p.guard === RESERVATION_GUARD) && p.gain.total >= MIN_UTILITY_GAIN && p.list.length === 1 && !taken.some(t => t.gem === p.g.name))
-      .sort((a, b) => b.gain.total - a.gain.total).slice(0, RESERVE_CANDIDATES);
+    const blocked = candidates.filter(x => byName.has(x.gem) && !taken.some(t => t.gem === x.gem)).slice(0, RESERVE_CANDIDATES).map(x => ({ g: byName.get(x.gem), share: x.share }));
     const built = blocked.map(p => ({ p, c: merge(c, p.g) })), packs = built.filter(x => x.c && buttonsOk(x.c));
     const why = built.filter(x => !packs.includes(x)).map(x => `${x.p.g.name}: ${x.c ? 'button limit' : 'no free socket'}`);
     if (!packs.length || budget.left() < packs.length) { if (blocked.length) skipped.push(`reservation package: ${why.join('; ') || 'calculation budget'}`); break; }
     const res3 = ctx.batch(file, packs.map(x => x.c), budget);
     const tried = packs.map(x => { const y = res3.get?.(x.c); return y && !y.error ? { ...x, y, v: judge(r, y) } : null; }).filter(Boolean);
-    const best = tried.filter(x => x.v.ok).sort((a, b) => b.v.gain.total - a.v.gain.total)[0];
+    let best = tried.filter(x => x.v.ok).sort((a, b) => b.v.gain.total - a.v.gain.total)[0];
+    // Still no room: the same auras on a tree regrown around the nearest reservation efficiency notables.
+    if (!best && reserveTree && round === 0) {
+      let trees = []; try { trees = reserveTree(c); } catch (e) { skipped.push(`reservation tree: ${String(e.message).slice(0, 80)}`); }
+      const tp = blocked.slice(0, RESERVE_TREE_AURAS).flatMap(p => trees.map(tr => ({ p, tr, c: merge(tr.c, p.g) }))).filter(x => x.c && buttonsOk(x.c));
+      if (tp.length && budget.left() >= tp.length) {
+        const res4 = ctx.batch(file, tp.map(x => x.c), budget);
+        const t4 = tp.map(x => { const y = res4.get?.(x.c); return y && !y.error ? { ...x, y, v: judge(r, y) } : null; }).filter(Boolean);
+        best = t4.filter(x => x.v.ok).sort((a, b) => b.v.gain.total - a.v.gain.total)[0];
+        if (best) best = { ...best, via: best.tr.nodes };
+        else tried.push(...t4.map(x => ({ ...x, p: { g: { name: `${x.p.g.name} with ${x.tr.nodes.join(', ')}` } } })));
+      }
+    }
     if (!best) { skipped.push(`reservation package with ${RESERVE_ENABLER}: ${[...why, ...tried.map(x => `${x.p.g.name}: ${x.v.guard ?? `gain ${x.v.gain.total}%`}`)].join('; ')}`); break; }
-    taken.push({ gem: best.p.g.name, name: `${best.p.g.name} + ${RESERVE_ENABLER} (aura group)`, kind: 'reservation', gain: best.v.gain, corpus_share: best.p.share }); c = best.c; r = best.y;
+    taken.push({ gem: best.p.g.name, name: `${best.p.g.name} + ${RESERVE_ENABLER} (aura group)${best.via ? ` with ${best.via.join(', ')} on the tree` : ''}`, kind: 'reservation', gain: best.v.gain, corpus_share: best.p.share }); c = best.c; r = best.y;
   }
-  const refused = probes.filter(p => !p.ok && !taken.some(t => t.gem === p.g.name) && p.guard && p.gain.total >= MIN_UTILITY_GAIN).sort((a, b) => b.gain.total - a.gain.total).slice(0, 8).map(p => `${p.name} (+${p.gain.total}%): ${p.guard}`);
   const total = taken.length ? layerGain(valueOf(r), valueOf(final)) : null;
-  return { final: r, finalChanges: c, mobility, taken, layers: [layerRecord('utility', taken.length > 0, total, alternative,
-    (taken.length ? `added ${taken.map(t => `${t.name} (+${t.gain.total}%)`).join(', ')}` : probes.length ? 'no utility gem improved the prototype within its resources' : 'not probed (calculation budget)') + (attribute ? `; ${attribute.type} on ${attribute.items} item(s) for them` : '') + `; movement: ${mobility}; buffs, curses and guards counted as active`,
-    { decided_by: probes.length ? 'pob_probe' : variants.length ? 'budget' : 'no_option', movement: mobility, taken, attribute, skipped: skipped.slice(0, 12), refused, probed: probes.length, not_probed: variants.length - probes.length })] };
+  return { final: r, finalChanges: c, layers: [layerRecord('reservation', taken.length > 0, total, 'the same build without the aura',
+    taken.length ? `added ${taken.map(t => `${t.name} (+${t.gain.total}%)`).join(', ')}` : candidates.length ? 'no left-out aura fits or gains' : 'no aura left out for reservation',
+    { decided_by: candidates.length ? 'pob_probe' : 'no_option', taken, skipped: skipped.slice(0, 6), candidates: candidates.slice(0, RESERVE_CANDIDATES).map(x => x.gem) })] };
 }

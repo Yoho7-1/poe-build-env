@@ -7,8 +7,8 @@
 export const STEPS = [
   { id: 'cluster', min: 6, share: 0.04 }, { id: 'supports', min: 14, share: 0.16 }, { id: 'utility', min: 8, share: 0.06 },
   { id: 'masteries', min: 6, share: 0.06 }, { id: 'jewels', min: 5, share: 0.04 }, { id: 'gear', min: 12, share: 0.11 }, { id: 'repairs', min: 6, share: 0.04 },
-  { id: 'reserve', min: 14, share: 0.09 },
-  { id: 'kit', min: 18, share: 0.06 }, { id: 'uniques', min: 6, share: 0.05 }, { id: 'keystones', min: 4, share: 0.03 }, { id: 'polish', min: 30, share: 0.18 },
+  { id: 'reserve', min: 14, share: 0.07 },
+  { id: 'kit', min: 18, share: 0.06 }, { id: 'uniques', min: 6, share: 0.05 }, { id: 'keystones', min: 4, share: 0.03 }, { id: 'reservation', min: 4, share: 0.02 }, { id: 'polish', min: 30, share: 0.18 },
   { id: 'mana', min: 24, share: 0.08 }];
 export const MIN_PROTOTYPE_CALCS = STEPS.reduce((n, s) => n + s.min, 0);
 

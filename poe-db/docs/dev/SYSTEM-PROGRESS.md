@@ -2,6 +2,14 @@
 
 Новые записи сверху. Записи до 27.11.2026 — [archive/SYSTEM-PROGRESS-journal-20261127.md](archive/SYSTEM-PROGRESS-journal-20261127.md) и [archive/SYSTEM-PROGRESS-journal-20261125.md](archive/SYSTEM-PROGRESS-journal-20261125.md).
 
+## 16.12.2026 — резерв для аур: узлы дерева и поздний шаг
+
+- Узлы reservation efficiency на дереве 3.30: Charisma 16%, Sovereignty 12%, Leader of the Pack 12%, Champion of the Cause 8%, Contemplative Meditation 8%, Presage (herald 20%); мастерия Mana 12%. Вручную на Holy Flame Totem (сверх бюджета): Anger + Charisma + Sovereignty (21 очко) — свободная мана −277 → 92, DPS 359k → 410k.
+- Код: `RESERVE_NODES` в `design-utility.mjs`; генератор передаёт `reserveTree` — `regrowWith` с 2 и 3 ближайшими такими notable (очки берутся у узлов текстовых осей). Если Enlighten не хватает, 2 лучшие оставленные ауры пробуются на перевыращенном дереве.
+- Ошибка порядка (v10): пакет в слое utility (Herald of Ash + Sovereignty, +11.6% DPS) съел свободную ману, и слой keystones потом не взял Mind Over Matter: 410k / 70.5k вместо 359k / 104k, К3 0.315 → 0.277. Поэтому пакеты вынесены в `probeReservePackages`: отдельный слой `reservation` после keystones, свой шаг бюджета `reservation` (min 4, 2% — из `reserve`, сумма долей прежняя); utility только передаёт оставленные ауры (`reserveCandidates`).
+- Замер v11 (600, только генерация; прогноз записан до запуска — подтверждён): Holy Flame Totem — пакет −0.3% при MoM, не взят; MoM сохранён, **398k / 104k, К3 0.331** (было 0.315). Cyclone — Herald of Purity + Enlighten, 2.29M / 40.8k, К3 0.508. Fireball 0.425, Essence Drain 0.315 — ауры не помещаются (у Essence Drain — стоимость Life не покрыта).
+- Медиана К3 по 10 задачам ≈ 0.49. Вывод: в этих прототипах резерв не главный рычаг; у Holy Flame Totem разрыв — уникальные предметы корпуса (×2.0) и heralds при большом пуле маны.
+
 ## 16.12.2026 — резерв для аур: Enlighten в группе аур
 
 - Ауры стабильно отклонялись по резерву. В корпусе 3.30 Enlighten есть в 45% билдов (связан со всеми аурами), Arrogance — в 24%.

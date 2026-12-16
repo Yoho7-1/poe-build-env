@@ -8,7 +8,7 @@ import {automaticLocalSearch} from './design-local-search.mjs';
 import {robustnessReport} from './design-robustness.mjs';
 import {summarise,explosionText,balancedScore} from './design-metrics.mjs';
 import {probeKitFill,repairResists,repairAttributes,repairLifeCost} from './design-gear.mjs';
-import {probeUtilityGems} from './design-utility.mjs';
+import { probeUtilityGems, probeReservePackages, RESERVE_NODES } from './design-utility.mjs';
 import {repairManaLast} from './design-mana.mjs';
 import {polishTree,refineLink} from './design-polish.mjs';
 import {stepPlan,triagePlan,bestTriage} from './design-budget.mjs';
@@ -65,7 +65,7 @@ import { createRecord } from './lab.mjs';
 import { referenceDb, exampleQuery } from './reference-store.mjs';
 import { loadBuild } from './build-store.mjs';
 import * as B from './design-blueprint.mjs';
-import { valueOf, layerGain, layerRecord, decideLayer, probeKitLayers, manaCondition, priorContext, probePriorKeystones, jewelSocketForces } from './design-layers.mjs';
+import { valueOf, layerGain, layerRecord, decideLayer, probeKitLayers, manaCondition, priorContext, probePriorKeystones, jewelSocketForces, regrowWith } from './design-layers.mjs';
 import { loadPriors, keystonePlan, trimOrder } from './design-priors.mjs';
 import { parseBudget, prototypeVariants, priceVariant, selectInBudget, withPriceContext, priceSummary, clusterParts } from './design-variants.mjs';
 
@@ -755,6 +755,16 @@ function evaluateArchitecture({ dir, row, request, t, gems, budget, concurrency,
   const repairs = repairPrototype({ file, row, request, t, gems, budget: part('repairs'), state: { final, finalChanges, proto } });
   ({ final, finalChanges } = repairs.state);
   // After the mana repair: utility gems use only what the main skill leaves.
+  // Reservation on the tree: the nearest reservation efficiency notables forced into a regrown tree (points come from the
+  // text-axis nodes), for auras the free reservation cannot hold.
+  const reserveTree = c => {
+    const cls = t.classes.find(x => x.name === row.class), alloc = new Set((c.tree?.allocate ?? []).map(Number));
+    const routes = allocationRoutes(t, rootsFor(t, cls, alloc, null), alloc);
+    const near = [...t.nodes.values()].filter(n => RESERVE_NODES.includes(n.name) && !n.ascendancy && n.eligibility === 'tree_defined' && !alloc.has(n.id) && routes.dist.get(n.id) > 0)
+      .sort((a, b) => routes.dist.get(a.id) - routes.dist.get(b.id) || a.id - b.id);
+    return [near.slice(0, 2), near.slice(0, 3)].filter((s, i, all) => s.length && (i === 0 || s.length > all[0].length))
+      .map(s => ({ nodes: s.map(n => n.name), c: regrowWith({ ctx, row, request, t, gems, proto, finalChanges: c }, s.map(n => n.id)).c }));
+  };
   const extra = probeUtilityGems({ ctx, file, final, finalChanges, proto, row, request, gems, budget: part('reserve') });
   ({ final, finalChanges } = extra); layers.push(...extra.layers);
   // WP11 kit layers on the finished kit: eldritch implicits, automatic flasks, anoint.
@@ -778,6 +788,11 @@ function evaluateArchitecture({ dir, row, request, t, gems, budget, concurrency,
     const pk = probePriorKeystones({ ctx, file, row, request, t, gems, budget: part('keystones'), state: { final, finalChanges, proto }, plan: keystones });
     ({ final, finalChanges } = pk.state);
     layers.push(...pk.layers);
+  }
+  // Auras the utility pass left out for reservation, on the finished build (after keystones such as Mind Over Matter).
+  if (extra.reserveCandidates?.length) {
+    const rp = probeReservePackages({ ctx, file, final, finalChanges, request, gems, budget: part('reservation'), candidates: extra.reserveCandidates, reserveTree });
+    ({ final, finalChanges } = rp); layers.push(...rp.layers);
   }
   // The tree and the link are corrected on the real gear: both were chosen before it existed.
   {

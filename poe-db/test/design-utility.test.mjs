@@ -46,6 +46,7 @@ test('utility: a gem never breaks mana, life reservation or attributes', () => {
 test('utility: reservation packages pair a refused aura with a reservation source', async () => {
   const U = await import('../scripts/design-utility.mjs');
   assert.equal(U.RESERVE_ENABLER, 'Enlighten');
-  assert.equal(U.RESERVE_PACKAGE_CALCS, U.RESERVE_CANDIDATES * U.RESERVE_ROUNDS);
+  assert.equal(typeof U.probeReservePackages, 'function');
+  assert.ok(U.RESERVE_NODES.includes('Sovereignty') && U.RESERVE_NODES.includes('Charisma'));
   assert.equal(U.utilityVerdict({ dps: 1, ehp: 1, ms: 1, sustain: 1, life: null, unmet: 0 }, { dps: 2, ehp: 1, ms: 1, sustain: 1, life: null, unmet: 0 }, { payable: false }).guard, U.RESERVATION_GUARD);
 });

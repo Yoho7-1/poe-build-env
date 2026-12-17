@@ -55,3 +55,18 @@ test('utility: the Whispers of Doom anoint of the curse package is recognised fo
   assert.equal(carriesCurseSlot('Onyx Amulet\nImplicits: 2\n{crafted}Allocates Whispers of Doom\n+10 to all Attributes'), true);
   assert.equal(carriesCurseSlot('Onyx Amulet\nImplicits: 2\n{crafted}Allocates Testudo'), false);
 });
+
+test('an item that raises the curse limit opens slots only for curses the build lacks', async () => {
+  const { freeCurseSlots, fillCurseSlots } = await import('../scripts/design-utility.mjs');
+  const hex = (id, name) => [id, { id, name, types: ['Spell', 'Hex', 'AppliesCurse'], tags: [], is_support: false, pob_known: true, eligibility: 'released_in_client' }];
+  const gems = new Map([hex('a', 'Flammability'), hex('b', 'Despair'), hex('c', 'Enfeeble')]), byName = new Map([...gems.values()].map(g => [g.name, g]));
+  const changes = { replace_items: ['Helmet', 'Gloves', 'Boots'].map(slot => ({ slot, text: 'Rarity: RARE\nX\nHubris Circlet\nSockets: B-B-B-B' })), skills: { add_groups: [{ label: 'Curse', slot: 'Helmet', gems: [{ name: 'Flammability' }] }] } };
+  assert.equal(freeCurseSlots(3, changes, byName), 2);
+  assert.equal(freeCurseSlots(1, changes, byName), 0);
+  const out = dps => ({ output: { CombinedDPS: dps, TotalDPS: dps, TotalEHP: 1000, LifeUnreserved: 10 } });
+  const ctx = { gemSpec: g => ({ name: g.name }), batch: (f, list) => new Map(list.map(c => [c, out(100 + 50 * c.skills.add_groups.filter(g => g.gems[0].name === 'Despair').length)])) };
+  const budget = { left: () => 10, take() {} };
+  const r = fillCurseSlots({ ctx, file: 'x', run: out(100), limit: 2, changes, row: {}, request: {}, gems, budget });
+  assert.deepEqual(r.taken.map(t => t.gem), ['Despair']); // one free slot: the curse without a gain is left out
+  assert.equal(fillCurseSlots({ ctx, file: 'x', run: out(100), limit: 1, changes, row: {}, request: {}, gems, budget }).taken.length, 0);
+});

@@ -116,7 +116,7 @@ export function withYardstick(rows, { gems, hintsOf = designHints } = {}) {
 }
 
 export function summarizeScoreboard(rows) {
-  const n = rows.length, count = f => rows.filter(f).length, med = a => { const s = a.filter(Number.isFinite).sort((x, y) => x - y); return s.length ? s[Math.floor((s.length - 1) / 2)] : null; };
+  const n = rows.length, count = f => rows.filter(f).length, med = a => { const s = a.filter(Number.isFinite).sort((x, y) => x - y), h = s.length >> 1; return s.length ? s.length % 2 ? s[h] : Math.round((s[h - 1] + s[h]) / 2 * 1e4) / 1e4 : null; };
   const tiers = Object.fromEntries(EVIDENCE_TIERS.filter(t => rows.some(r => r.tier === t)).map(t => [t, count(r => r.tier === t)]));
   return { tasks: n, tiers, valid: count(r => r.status === 'passed'), request_fit: { pass: count(r => r.constraints.request_fit === true), fail: count(r => r.constraints.request_fit === false), unknown: count(r => r.constraints.request_fit == null) },
     failed_criteria: rows.flatMap(r => r.criteria.filter(c => c.status === 'fail').map(c => `${r.task}:${c.name}`)),

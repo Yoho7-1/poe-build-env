@@ -21,6 +21,8 @@ export function deliveredExtras(text){
   if(/^\{(?:exarch|eater)\}/.test(x))out.add('eldritch_implicits');
  }
  if(l.includes('Corrupted'))out.add('corruption');
+ // The snapshot has one line for every gem this amulet can roll: the price of a named gem is not in it.
+ if(l.includes("Replica Dragonfang's Flight"))out.add('gem_variant');
  return [...out];
 }
 

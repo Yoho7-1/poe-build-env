@@ -68,6 +68,12 @@ export const slotItem = (c, slot) => (c.replace_items ?? []).find(i => i.slot ==
 export const withItems = (c, map) => ({ ...c, replace_items: (c.replace_items ?? []).flatMap(i => i.slot in map ? (map[i.slot] ? [map[i.slot]] : []) : [i]) });
 const sign = g => g ? `${g.total >= 0 ? '+' : ''}${g.total}%` : '-';
 
+// Anoints worth a probe: the top 12 by axis value and the norm group's frequent ones.
+export function rankAnoints(options, proto, row, norms = []) {
+  const scored = options.map(a => ({ a, v: B.nodeValue(a.stats ?? [], proto.tree.axes, { family: row.family }).value, norm: norms.includes(a.name) }));
+  const pick = [...scored.filter(x => x.v > 0).sort((p, q) => q.v - p.v || p.a.name.localeCompare(q.a.name)).slice(0, 12), ...scored.filter(x => x.norm)];
+  return [...new Map(pick.map(x => [x.a.name, x])).values()];
+}
 // ---------- kit layers ----------
 export function probeKitLayers({ ctx, file, final, finalChanges, proto, row, budget, normAnoints = [], anointTaken = null }) {
   const { batch } = ctx;
@@ -130,9 +136,7 @@ export function probeKitLayers({ ctx, file, final, finalChanges, proto, row, bud
     const src = pkg ? { ...c, skills: { ...c.skills, add_groups: c.skills.add_groups.filter(g => !(g.gems.length === 1 && g.gems[0].name === pkg)) } } : c;
     const allocated = new Set((c.tree?.allocate ?? []).map(String));
     const { options } = anointOptions({ amulet: amulet.text, allocated });
-    const scored = options.map(a => ({ a, v: B.nodeValue(a.stats ?? [], proto.tree.axes, { family: row.family }).value, norm: normAnoints.includes(a.name) }));
-    const pick = [...scored.filter(x => x.v > 0).sort((p, q) => q.v - p.v || p.a.name.localeCompare(q.a.name)).slice(0, 12), ...scored.filter(x => x.norm)];
-    const uniq = [...new Map(pick.map(x => [x.a.name, x])).values()];
+    const uniq = rankAnoints(options, proto, row, normAnoints);
     if (!uniq.length) layers.push(layerRecord('anoint', false, null, 'amulet without anoint', 'no anoint option matches the scaling axes or the corpus norm', { decided_by: 'no_option' }));
     else {
       const mk = name => withItems(src, { Amulet: { ...amulet, text: withAnoint(amulet.text, name) } });

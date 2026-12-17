@@ -9,7 +9,7 @@ import {robustnessReport} from './design-robustness.mjs';
 import {summarise,explosionText,balancedScore} from './design-metrics.mjs';
 import {probeKitFill,repairResists,repairAttributes,repairLifeCost} from './design-gear.mjs';
 import { probeUtilityGems, probeReservePackages, RESERVE_NODES } from './design-utility.mjs';
-import {repairManaLast} from './design-mana.mjs';
+import {repairManaLast,payableUniques} from './design-mana.mjs';
 import {polishTree,refineLink} from './design-polish.mjs';
 import {stepPlan,triagePlan,bestTriage} from './design-budget.mjs';
 import {finalizeKits,rankPackages,tradeoffReport} from './price-finalize.mjs';
@@ -775,7 +775,7 @@ function evaluateArchitecture({ dir, row, request, t, gems, budget, concurrency,
   layers.push(...kit.layers);
   // Plan revision 5: uniques corpus builds of the skill wear, each against the kit item of its slot (design-uniques).
   if (request.constraints?.uniques !== 'none' && row.hints) {
-    const u = probeHintUniques({ ctx, file, final, finalChanges, row, request, budget: part('uniques') });
+    const u = probeHintUniques({ ctx, file, final, finalChanges, row, request, budget: part('uniques'), proto, gems });
     ({ final, finalChanges } = u);
     proto.uniqueLines = u.unparsed ?? [];
     layers.push(...u.layers);
@@ -807,14 +807,18 @@ function evaluateArchitecture({ dir, row, request, t, gems, budget, concurrency,
     proto.tree.main_picks = finalChanges.tree.allocate.map(id => t.nodes.get(Number(id))).filter(n => n && !n.ascendancy && n.type === 'notable').map(n => ({ name: n.name, ...B.nodeValue(n.stats, proto.tree.axes, { family: row.family }) }));
   }
   // Uniques and a tree regrown for a keystone both take resistances away: repaired once, after the last of them.
+  let manaStart = null;
   { const fixed = repairResists({ ctx, file, final, finalChanges, proto, row, budget });
     ({ final, finalChanges } = fixed); if (fixed.step) repairs.steps.push(fixed.step);
+    // Before the attributes: a unique that goes back returns the attributes of its rare too.
+    const paidSet = payableUniques({ ctx: { ...ctx, masteryCandidates }, file, row, request, t, gems, proto, budget, final, finalChanges });
+    ({ final, finalChanges } = paidSet); manaStart = paidSet.start ?? null; if (paidSet.step) repairs.steps.push(paidSet.step);
     const met = repairAttributes({ ctx, file, final, finalChanges, proto, row, budget });
     ({ final, finalChanges } = met); if (met.step) repairs.steps.push(met.step);
     const paid = repairLifeCost({ ctx, file, final, finalChanges, proto, row, budget });
     ({ final, finalChanges } = paid); if (paid.step) repairs.steps.push(paid.step); }
   // Mana is paid for last: every step above chose by strength (a layer never turns a sustained build into a deficit).
-  const mana = repairManaLast({ ctx: { ...ctx, masteryCandidates }, file, row, request, t, gems, proto, budget, final, finalChanges, cards });
+  const mana = repairManaLast({ ctx: { ...ctx, masteryCandidates }, file, row, request, t, gems, proto, budget, final, finalChanges, cards, startRun: manaStart });
   ({ final, finalChanges } = mana); repairs.steps.push(...mana.steps);
   sup.chosen = finalChanges.skills.add_groups[0].gems.slice(1).map(x => x.name);
   for (const [key, label] of [['offence', 'Aura'], ['defence', 'Aura 2']]) { const g = finalChanges.skills.add_groups.find(x => x.label === label); if (util[key] && g?.gems[0].name === 'Clarity') util[key] = { name: 'Clarity', gain_pct: null, purpose: 'mana sustain repair' }; }

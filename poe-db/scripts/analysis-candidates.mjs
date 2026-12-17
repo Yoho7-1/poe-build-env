@@ -83,6 +83,26 @@ export function parseUniqueRaw(raw) {
     level_req: Number(/^(?:Requires Level|LevelReq:) (\d+)/.exec(lines.find(l => /^(Requires Level|LevelReq:) \d+/.test(l)) ?? '')?.[1] ?? NaN) || null };
 }
 
+// Replica Dragonfang's Flight: PoB builds its text at start-up (Special/Generated.lua) with one variant per gem, so it
+// has no static text. The current version of those lines is read from the same file and the gem line is added for one
+// gem. A transfigured gem is named by its base gem, as PoB's own variant list does (no Alt[XY] entries).
+export const GEM_UNIQUE = "Replica Dragonfang's Flight";
+export function gemUniqueRaw(lua, gemName) {
+  const src = lua.slice(lua.indexOf('local replicaDragonfangsFlight = {'), lua.indexOf('table.concat(replicaDragonfangsFlight, '));
+  const blocks = [...src.matchAll(/\[\[([\s\S]*?)\]\]/g)].map(m => m[1].split(/\r?\n/).map(l => l.trim()).filter(Boolean));
+  const versions = blocks.flat().filter(l => l.startsWith('Version: ')).length;
+  if (blocks.length !== 4 || blocks[0][0] !== GEM_UNIQUE || !versions || !gemName) return null;
+  const line = l => { const v = /\{version:([\d,]+)\}/.exec(l); return v && !v[1].split(',').includes(String(versions)) ? null : l.replace(/\{version:[\d,]+\}/, ''); };
+  return [...blocks[0], ...[...blocks[2], `+3 to Level of all ${gemName} Gems`, ...blocks[3]].map(line).filter(Boolean)].join('\n');
+}
+// Gem name Dragonfang's variant list uses for a gem (base gem of a transfigured one); null for supports and unknown names.
+export function gemUniqueTarget(name) {
+  const all = [...pobGems().values()], g = all.find(x => x.name === name && !x.tags?.support);
+  if (!g) return null;
+  const base = g.grantedEffectId.replace(/Alt[XY]$/, '');
+  return base === g.grantedEffectId ? g.name : pobGems().get(base)?.name ?? null;
+}
+
 // Item text PoB parses: rarity line, raw lines, explicit variant selection when the item has variants.
 export function uniqueItemText(raw, variantIndex = null) {
   const { lines } = parseUniqueRaw(raw);
@@ -166,6 +186,10 @@ export const pobUniques = () => once('pobUniques', () => {
     }
   }
   return byName;
+});
+const gemUniqueEntry = gemName => once('gemUnique:' + gemName, () => {
+  const file = 'Special/Generated.lua', raw = gemUniqueRaw(fs.readFileSync(pobSrc('Data/Uniques/' + file), 'utf8'), gemName);
+  return raw ? { file, raw, ...parseUniqueRaw(raw), gem: gemName } : null;
 });
 
 export const uniquesCatalog = () => once('catalog', () => fs.readFileSync(path.join(dbRoot, 'data/uniques-3.30.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l)));
@@ -347,20 +371,22 @@ export function generateSupportCandidates({ file, group = null, replace = 'auto'
 // The pool depends only on slot classes, character level, the equipped item name and search options,
 // not on the rest of the build: cache it per process (price snapshot and catalogs are fixed while running).
 const uniquePoolCache = new Map();
-export function generateUniqueCandidates({ file, slot, search = null, limit = null, includeLegacy = false } = {}) {
+export function generateUniqueCandidates({ file, slot, search = null, limit = null, includeLegacy = false, mainGem = null } = {}) {
   const build = readBuild(file);
   const s = normalizeSlot(slot);
+  // The gem of a "+levels to one gem" unique: the caller's main gem, else the first active gem of the main group.
+  const gem = [mainGem, ...(build.groups[build.main_socket_group - 1]?.gems ?? []).filter(g => g.enabled).map(g => g.name)].filter(Boolean).map(gemUniqueTarget).find(Boolean) ?? null;
   let classes = slotClasses[s];
   const current = build.slots.get(s);
   const k = knowledge();
   if (current && s.startsWith('Weapon')) { const cls = k.baseClass.get(itemBase(current)); if (cls) classes = [cls]; }
-  const cacheKey = limit == null ? JSON.stringify([s, classes, build.level, current ? itemName(current) : null, search, includeLegacy]) : null;
+  const cacheKey = limit == null ? JSON.stringify([s, classes, build.level, current ? itemName(current) : null, search, includeLegacy, gem]) : null;
   if (cacheKey && uniquePoolCache.has(cacheKey)) return structuredClone(uniquePoolCache.get(cacheKey));
-  const result = uniquePool({ build, s, classes, current, search, limit, includeLegacy });
+  const result = uniquePool({ build, s, classes, current, search, limit, includeLegacy, gem });
   if (cacheKey) { if (uniquePoolCache.size > 64) uniquePoolCache.delete(uniquePoolCache.keys().next().value); uniquePoolCache.set(cacheKey, structuredClone(result)); }
   return result;
 }
-function uniquePool({ build, s, classes, current, search, limit, includeLegacy }) {
+function uniquePool({ build, s, classes, current, search, limit, includeLegacy, gem }) {
   const catalog = uniquesCatalog().filter(r => classes.includes(r.item_class) && r.availability?.status === 'source_asserted_obtainable');
   const byName = new Map();
   for (const r of catalog) { if (!byName.has(r.name)) byName.set(r.name, []); byName.get(r.name).push(r); }
@@ -372,7 +398,7 @@ function uniquePool({ build, s, classes, current, search, limit, includeLegacy }
     for (const [name, records] of [...byName].sort((a, b) => a[0].localeCompare(b[0]))) {
       if (text && !name.toLowerCase().includes(text) && !records.some(r => (r.effects?.explicit_fixed ?? '').toLowerCase().includes(text))) continue;
       if (name === currentName) { excluded.push({ name, reason: 'currently_equipped' }); continue; }
-      const entries = (pob.get(name) ?? []).filter(e => records.some(r => r.base_type === e.base) || !records.some(r => (pob.get(name) ?? []).some(x => x.base === r.base_type)));
+      const entries = name === GEM_UNIQUE ? [gem && gemUniqueEntry(gem)].filter(Boolean) : (pob.get(name) ?? []).filter(e => records.some(r => r.base_type === e.base) || !records.some(r => (pob.get(name) ?? []).some(x => x.base === r.base_type)));
       if (!entries.length) { excluded.push({ name, reason: 'no_pob_item_text' }); continue; }
       const reqLevel = Math.min(...records.map(r => r.requirements?.level ?? 0));
       if (reqLevel > build.level) { excluded.push({ name, reason: 'level_requirement', detail: `${reqLevel} > ${build.level}` }); continue; }
@@ -381,12 +407,12 @@ function uniquePool({ build, s, classes, current, search, limit, includeLegacy }
         const variants = e.variants.length ? (includeLegacy ? e.variants.map((v, i) => ({ index: i + 1, name: v })) : e.current) : [{ index: null, name: null }];
         if (!variants.length) { excluded.push({ name, reason: 'only_legacy_variants' }); continue; }
         for (const v of variants) {
-          const pick = error ? { status: dbError ?? error, variant: null } : choosePriceRow(rows, { variantName: v.name, itemVariants: variants.length });
+          const pick = error ? { status: dbError ?? error, variant: null } : choosePriceRow(rows, { variantName: v.name ?? e.gem, itemVariants: e.gem ? 2 : variants.length });
           const price = pick.status === 'matched' ? { name, ...(pick.variant ? { variant: pick.variant } : {}) } : null;
           candidates.push({ id: slugId('uniq', name, entries.length > 1 ? e.base : null, v.index ? `v${v.index}` : null),
-            label: `${name}${v.name ? ` [${v.name}]` : ''} (${e.base}) in ${s}`,
+            label: `${name}${e.gem ? ` [${e.gem}]` : ''}${v.name ? ` [${v.name}]` : ''} (${e.base}) in ${s}`,
             changes: { replace_items: [{ slot: s, text: uniqueItemText(e.raw, v.index) }] }, price, cost: null,
-            generated: { kind: 'uniques', slot: s, name, base: e.base, pob_variant: v.name, pob_variant_index: v.index, pob_file: e.file,
+            generated: { kind: 'uniques', slot: s, name, base: e.base, pob_variant: v.name ?? e.gem ?? null, pob_variant_index: v.index, pob_file: e.file,
               catalog_ids: records.map(r => r.id), catalog_records: records.length, has_alt_variant: e.has_alt_variant,
               rolls: 'ranged lines at PoB default affix quality (0.5)', price_match: pick.status,
               price_note: price ? null : pick.status === 'variant_not_distinguished_in_price_data' ? 'single price row without variant field; not attached to a specific variant' : 'price not attached' } });

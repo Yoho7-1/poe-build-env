@@ -77,7 +77,7 @@ export function repairLifeCost({ ctx, file, final, finalChanges, proto, row, bud
   for (const count of [1, 2, 4]) {
     if (budget.left() < 1) break;
     const kitArgs = { ...args, first: [...(args.first ?? []), { type: 'LifeRegeneration', count }] }, next = swapLayeredKit(finalChanges, args, kitArgs);
-    if (!next.slots.length) break;
+    if (!next.slots.length) continue; // the kit already gives this much: a higher count may still change it
     const r = ctx.batch(file, [next.changes], budget).get?.(next.changes); if (!r || r.error) continue;
     const v = valueOf(r); tried.push({ items: count, life: Math.round(v.life * 10) / 10 });
     if (v.life < 0 || layerBreaksMana(v, before) || layerBreaksCost(v, before) || v.unmet > before.unmet || missingResists(r.output).length > missingResists(final.output).length) continue;
@@ -90,18 +90,23 @@ export function repairLifeCost({ ctx, file, final, finalChanges, proto, row, bud
 // A later layer (a unique, a regrown tree) can leave an attribute requirement unmet: the rares give up affixes for it.
 const ATTRIBUTE = { str: 'Strength', dex: 'Dexterity', int: 'Intelligence' };
 export function repairAttributes({ ctx, file, final, finalChanges, proto, row, budget }) {
-  const before = valueOf(final), need = unmetAttrs(final);
+  const before = valueOf(final), need = unmetAttrs(final); let found = null;
   if (!need.length) return { final, finalChanges, step: null };
   const args = proto.kitArgs, tried = [];
   for (const count of [1, 2, 3, 5]) {
     if (budget.left() < 1) break;
     const kitArgs = { ...args, first: [...need.map(a => ({ type: ATTRIBUTE[a], count })), ...(args.first ?? [])] }, next = swapLayeredKit(finalChanges, args, kitArgs);
-    if (!next.slots.length) break;
+    if (!next.slots.length) continue; // the kit already gives this much: a higher count may still change it
     const r = ctx.batch(file, [next.changes], budget).get?.(next.changes); if (!r || r.error) continue;
     const v = valueOf(r); tried.push({ items: count, unmet: unmetAttrs(r) });
-    if (v.unmet || layerBreaksMana(v, before) || layerBreaksCost(v, before) || missingResists(r.output).length > missingResists(final.output).length) continue;
-    row.kit_first = kitArgs.first; proto.kitArgs = kitArgs;
-    return { final: r, finalChanges: next.changes, step: { step: 'attributes_late', need, items: count, resolved: true, gain_pct: layerGain(v, before) } };
+    if (v.unmet || layerBreaksCost(v, before) || missingResists(r.output).length > missingResists(final.output).length) continue;
+    const hit = { r, v, changes: next.changes, kitArgs, count };
+    if (!layerBreaksMana(v, before)) { found = hit; break; }
+    if (!found || v.sustain > found.v.sustain) found = hit; // the mana repair runs after this one and can still pay for it
+  }
+  if (found) {
+    row.kit_first = found.kitArgs.first; proto.kitArgs = found.kitArgs;
+    return { final: found.r, finalChanges: found.changes, step: { step: 'attributes_late', need, items: found.count, resolved: true, gain_pct: layerGain(found.v, before) } };
   }
   return { final, finalChanges, step: { step: 'attributes_late', need, resolved: false, tried } };
 }

@@ -189,6 +189,29 @@ export function probeUtilityGems({ ctx, file, final, finalChanges, proto = null,
     { decided_by: probes.length ? 'pob_probe' : variants.length ? 'budget' : 'no_option', movement: mobility, taken, attribute, skipped: skipped.slice(0, 12), refused, probed: probes.length, not_probed: variants.length - probes.length })] };
 }
 
+// Curse slots an item opened (Anathema): the best untaken curses, one per free slot, each judged on top of the former.
+// free = curse limit of the run minus the curses already in the build.
+export const CURSE_FILL_TRIED = 6, CURSE_FILL_MAX = 2;
+export const freeCurseSlots = (limit, changes, byName) => Math.max(0, (limit ?? 1) - new Set(changes.skills.add_groups.flatMap(g => g.gems.map(x => x.name)).filter(n => !byName.get(n)?.is_support && byName.get(n)?.types?.includes('AppliesCurse'))).size);
+export function fillCurseSlots({ ctx, file, run, limit, changes, row, request, gems, budget }) {
+  const { all, byName, buttonsOk, add, judge } = utilityTools(ctx, gems, request);
+  const has = new Set(changes.skills.add_groups.flatMap(g => g.gems.map(x => x.name))), share = new Map((row.hints?.utility ?? []).map(h => [h.name, h.share]));
+  let free = Math.min(CURSE_FILL_MAX, freeCurseSlots(limit, changes, byName)), c = changes, r = run;
+  let list = all.filter(g => !g.is_support && g.pob_known && g.eligibility === 'released_in_client' && !has.has(g.name) && utilityKind(g) === 'curse')
+    .sort((a, b) => (share.get(b.name) ?? 0) - (share.get(a.name) ?? 0) || a.name.localeCompare(b.name)).slice(0, CURSE_FILL_TRIED);
+  const taken = [];
+  while (free > 0 && list.length && budget.left() > 0) {
+    const tries = list.map(g => ({ g, c: add(c, 'Extra curse ' + (taken.length + 1), [g]) })).filter(x => x.c && buttonsOk(x.c)).slice(0, budget.left());
+    if (!tries.length) break;
+    const res = ctx.batch(file, tries.map(x => x.c), budget);
+    const ok = tries.map(x => { const y = res.get?.(x.c); return y && !y.error ? { ...x, y, v: judge(r, y) } : null; }).filter(x => x?.v.ok).sort((a, b) => b.v.gain.total - a.v.gain.total);
+    if (!ok.length) break;
+    c = ok[0].c; r = ok[0].y; taken.push({ gem: ok[0].g.name, gain: ok[0].v.gain }); free--;
+    list = ok.slice(1, 4).map(x => x.g);
+  }
+  return { changes: c, run: r, taken };
+}
+
 // Reservation packages on the finished build (after keystones and uniques): an aura the utility pass left out moves into the
 // existing reservation group with Enlighten, or, when that is not enough, onto a tree regrown around the nearest reservation
 // efficiency notables. Judged like any utility group against the current build.

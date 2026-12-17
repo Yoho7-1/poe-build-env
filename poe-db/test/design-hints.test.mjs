@@ -111,3 +111,17 @@ test('scoreboard: ratio to the yardstick is informational, a missing prototype s
   assert.equal(rows[0].yardstick.ratio, 0.5); assert.equal(rows[1].yardstick, null);
   assert.deepEqual(summarizeScoreboard(rows).yardstick, { median_ratio: 0.5, below_quarter: [], weak_reference: [], rated: 1 });
 });
+
+test('unique layer: a Foulborn hint probes the ordinary unique once, the amulet of one gem is never a confirmed price', async () => {
+  const { hintUniqueTargets } = await import('../scripts/design-uniques.mjs');
+  const { deliveredExtras } = await import('../scripts/price-market-confirm.mjs');
+  const t = hintUniqueTargets({ uniques: { Helmet: [{ name: "Foulborn Devoto's Devotion", share: 0.4 }, { name: "Devoto's Devotion", share: 0.2 }] } });
+  assert.deepEqual(t, [{ slot: 'Helmet', name: "Devoto's Devotion", share: 0.4, hinted_as: "Foulborn Devoto's Devotion" }]);
+  assert.deepEqual(deliveredExtras("Rarity: UNIQUE\nReplica Dragonfang's Flight\nOnyx Amulet"), ['gem_variant']);
+});
+
+test('unique layer: items that raise the curse limit are recognised by their line', async () => {
+  const { CURSE_LIMIT_LINE } = await import('../scripts/design-uniques.mjs');
+  for (const l of ['Your Curse Limit is equal to your maximum Power Charges', 'You can apply an additional Curse', 'Enemies can have 1 additional Curse']) assert.match(l, CURSE_LIMIT_LINE);
+  assert.doesNotMatch('You can apply one fewer Curse', CURSE_LIMIT_LINE);
+});

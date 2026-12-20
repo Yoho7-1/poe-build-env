@@ -9,6 +9,10 @@
 - `design deliver` получил `--progression`, `--progression-plan` и `--progression-stages`. Пакет сохраняет `progression.json` и `progression.md`. Plan mode строит только stage/encounter definitions, full mode запускает `analyzeProgression` через закреплённый PoB.
 - Проверка CLI на `poe-db/fixtures/fireball-control.xml` создала оба progression-файла в plan mode. Целевые тесты design/design-deliver прошли 23/23 после правок. Полный регрессионный набор после этого пакета ещё не запущен.
 
+## 20.12.2026 — mechanics snapshot refreshed
+
+- `node poe-db/scripts/agent.mjs mechanic build` regenerated the tracked mechanics source manifest and summary after the pinned `reference-store.mjs` hash drifted. `node poe-db/scripts/agent.mjs doctor --deep` now passes all checks. This is a data snapshot refresh only and does not change the mechanics catalog.
+
 ## Редакция 8 — аудит перед ускорением
 
 Последнее сохранённое табло board-s10a использовало ту же модель, лимиты и задачи, что board-s9k, но другой корпус и код. Из 10 replay прошли 10, request_fit 9, certified 0. Семь robustness без критериев. На девяти совпадающих камнях медианы К3 по фиксированным знаменателям s9k составили 0.490 → 0.880, по s10a — 0.522 → 0.946. У 6 из 10 в s10a слабая группа сравнения. В Cyclone есть предупреждение о стоимости четырёх utility.

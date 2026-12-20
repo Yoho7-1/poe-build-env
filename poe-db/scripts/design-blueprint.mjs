@@ -179,6 +179,8 @@ export function validateRequest(r) {
   if (r.required_nodes != null && (!Array.isArray(r.required_nodes) || r.required_nodes.some(x => typeof x !== 'string' || !x.trim()))) throw new Error('request.required_nodes must be an array of keystone/notable names');
   r.required_nodes = r.required_nodes ?? [];
   if (r.corpus_hints != null && typeof r.corpus_hints !== 'boolean') throw new Error('request.corpus_hints must be a boolean');
+  validateOptimization(r.optimization); r.optimization ??= null;
+  validateProgression(r.progression); r.progression ??= null;
   // Transfigured variants of the requested gem compete unless the user wants the named gem only.
   if (r.transfigured != null && typeof r.transfigured !== 'boolean') throw new Error('request.transfigured must be a boolean');
   for (const key of ['league', 'skill']) {
@@ -192,6 +194,35 @@ export function validateRequest(r) {
   r.themes = r.themes ?? []; r.avoid_themes = r.avoid_themes ?? []; r.constraints = r.constraints ?? {};
   if (r.constraints.kit != null && !['strong', 'affordable'].includes(r.constraints.kit)) throw new Error('request.constraints.kit must be strong or affordable');
   return r;
+}
+
+// Optional post-generation local search. It is deliberately explicit because
+// every optimization step spends additional PoB calculations and can change
+// the acquisition package. The workflow records the result separately and
+// never treats an optimized XML as certified until it is rechecked.
+export function validateOptimization(v) {
+  if (v == null) return;
+  if (!isObj(v)) throw new Error('request.optimization must be an object or null');
+  const allowed = new Set(['enabled', 'metric', 'rounds', 'keep', 'phases', 'max_swaps', 'limit', 'min_gain', 'max_chaos']);
+  for (const k of Object.keys(v)) if (!allowed.has(k)) throw new Error('Unknown request.optimization field ' + k);
+  if (v.enabled != null && typeof v.enabled !== 'boolean') throw new Error('request.optimization.enabled must be boolean');
+  if (v.metric != null && !['balanced', 'dps', 'ehp'].includes(v.metric)) throw new Error('request.optimization.metric must be balanced, dps or ehp');
+  if (v.rounds != null && (!Number.isInteger(v.rounds) || v.rounds < 1 || v.rounds > 3)) throw new Error('request.optimization.rounds must be an integer 1..3');
+  if (v.keep != null && (!Number.isFinite(v.keep) || v.keep < 0.8 || v.keep > 1)) throw new Error('request.optimization.keep must be between 0.8 and 1');
+  if (v.phases != null && (!Array.isArray(v.phases) || !v.phases.length || v.phases.some(p => !['tree', 'supports', 'items'].includes(p)))) throw new Error('request.optimization.phases must contain tree, supports or items');
+  for (const k of ['max_swaps', 'limit']) if (v[k] != null && (!Number.isInteger(v[k]) || v[k] < 1 || v[k] > 40)) throw new Error(`request.optimization.${k} must be an integer 1..40`);
+  if (v.min_gain != null && (!Number.isFinite(v.min_gain) || v.min_gain < 0)) throw new Error('request.optimization.min_gain must be non-negative');
+  if (v.max_chaos != null && (!Number.isFinite(v.max_chaos) || v.max_chaos < 0)) throw new Error('request.optimization.max_chaos must be non-negative');
+}
+
+export function validateProgression(v) {
+  if (v == null) return;
+  if (!isObj(v)) throw new Error('request.progression must be an object or null');
+  for (const k of Object.keys(v)) if (!['enabled', 'mode', 'stages', 'scenario'].includes(k)) throw new Error('Unknown request.progression field ' + k);
+  if (v.enabled != null && typeof v.enabled !== 'boolean') throw new Error('request.progression.enabled must be boolean');
+  if (v.mode != null && !['plan', 'full'].includes(v.mode)) throw new Error('request.progression.mode must be plan or full');
+  if (v.stages != null && typeof v.stages !== 'string') throw new Error('request.progression.stages must be a file path or null');
+  if (v.scenario != null && !['imported', 'sustained', 'burst', 'unbuffed'].includes(v.scenario)) throw new Error('request.progression.scenario is unsupported');
 }
 // request.rare_replacement (roadmap 3, rare-replacement.mjs): { max_calcs, budget, apply_budget, craft_price }.
 // Unavailable rares are always replaced through the PoB gate; these fields only bound or extend the budget proposals.

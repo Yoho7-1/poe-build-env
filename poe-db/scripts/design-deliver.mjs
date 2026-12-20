@@ -21,7 +21,7 @@ function mainGroup(build) {
 }
 const itemName = text => { const lines = String(text ?? '').split(/\r?\n/).map(s => s.trim()).filter(Boolean); const i = lines.findIndex(l => /^Rarity:/i.test(l)); return i >= 0 ? [lines[i + 1], lines[i + 2]].filter(x => x && !/:/.test(x)).join(', ') : lines[0] ?? ''; };
 
-export function deliver({ xml = null, out, request = null, mapTier = 16, code = true, craft = false, log = () => {} }) {
+export function deliver({ xml = null, out, request = null, mapTier = 16, code = true, craft = false, progression = false, progressionStages = null, progressionPlan = false, log = () => {} }) {
   if (!out) throw Error('design deliver needs --out <new dir>');
   const dir = path.resolve(out);
   if (fs.existsSync(dir) && fs.readdirSync(dir).length) throw Error('Output directory is not empty: ' + dir);
@@ -69,6 +69,21 @@ export function deliver({ xml = null, out, request = null, mapTier = 16, code = 
     result.steps.legality = { status: m.feasibility?.status ?? 'unknown', items: items.filter(i => i.status !== 'pass').map(i => ({ slot: i.slot, status: i.status, reasons: (i.reasons ?? []).map(r => typeof r === 'string' ? r : r?.code ?? JSON.stringify(r)).slice(0, 4) })) };
   } catch (e) { result.steps.price = { status: 'error', error: String(e.message).slice(0, 300) }; }
   log('price: ' + result.steps.price.status);
+  // Progression is an explicit delivery step. Plan mode only derives stages
+  // and encounter definitions. Full mode runs the pinned PoB for every stage.
+  if (progression || request?.progression?.enabled) {
+    try {
+      const { analyzeProgression, markdownProgression } = requireModule('./analysis-progression.mjs');
+      const mode = progressionPlan || request?.progression?.mode === 'plan' ? 'plan' : 'full';
+      const stageFile = progressionStages ?? request?.progression?.stages ?? null;
+      const supplied = stageFile ? path.resolve(stageFile) : null;
+      const pr = analyzeProgression({ file: buildXml, scenario: request?.progression?.scenario ?? 'sustained', stages: supplied ? readJson(supplied) : null, plan: mode === 'plan' });
+      const json = path.join(dir, 'progression.json'), md = path.join(dir, 'progression.md');
+      atomicJson(json, pr); fs.writeFileSync(md, markdownProgression(pr), 'utf8');
+      result.files.progression = rel(json); result.files.progression_markdown = rel(md);
+      result.steps.progression = { status: mode === 'plan' ? 'planned' : 'pass', mode, stages: pr.stages?.length ?? 0, regressions: pr.summary?.regressions ?? null, disclaimer: pr.disclaimer ?? null };
+    } catch (e) { result.steps.progression = { status: 'error', error: String(e.message).slice(0, 300) }; }
+  } else result.steps.progression = { status: 'omitted', reason: 'not_requested' };
   // 5. Guide skeleton (RU), generated only from the facts above.
   const main = mainGroup(build);
   result.main_skill = main ? { slot: main.slot, gems: main.gems.filter(g => g.enabled).map(g => `${g.name} ${g.level}/${g.quality}`) } : null;
@@ -100,6 +115,9 @@ export function guideRu(r, facts, build) {
   for (const x of grouped.slice(0, 12)) lines.push(`- ${x.name}${x.n > 1 ? ' ×' + x.n : ''}: ${fmt(x.chaos)} c${x.n > 1 ? ' каждый' : ''} (${x.cost_class})`);
   if ((p.unknown ?? []).length) lines.push('', 'Без цены (купить/скрафтить по ценам рынка): ' + p.unknown.slice(0, 12).map(u => u.name || u.id).join('; '));
   lines.push('');
+  if (r.steps.progression?.status === 'pass' || r.steps.progression?.status === 'planned') {
+    lines.push('## Прогрессия', '', 'Сохранена в `' + (r.files.progression ?? 'progression.json') + '` и `' + (r.files.progression_markdown ?? 'progression.md') + '`. Режим: ' + r.steps.progression.mode + '. Числа PoB остаются условным расчётом, а plan режим описывает этапы без расчёта движком.', '');
+  }
   if ((l.items ?? []).length) {
     lines.push('## Предметы под замену в 3.30', '', 'Проверка легальности предметов 3.30: `fail` — так предмет не существует (заменить близким аналогом); `unknown` — не удалось доказать.', '');
     for (const i of l.items) lines.push(`- ${i.slot}: ${i.status} — ${i.reasons.join(', ')}`);
@@ -119,14 +137,14 @@ export function deliveryRequest(options) {
 }
 
 export function deliverCommand(args) {
-  const { options } = flags(args, ['xml', 'out', 'request', 'budget', 'map-tier'], ['no-code', 'craft']);
+  const { options } = flags(args, ['xml', 'out', 'request', 'budget', 'map-tier', 'progression-stages'], ['no-code', 'craft', 'progression', 'progression-plan']);
   if (!options.xml) throw Error('design deliver --xml <prototype.xml> --out <new dir>');
   const request = deliveryRequest(options);
-  const r = deliver({ xml: options.xml, out: options.out, request, mapTier: Number(options['map-tier'] ?? request?.map_tier ?? 16), code: !options['no-code'], craft: !!options.craft, log: m => process.stderr.write(m + '\n') });
+  const r = deliver({ xml: options.xml, out: options.out, request, mapTier: Number(options['map-tier'] ?? request?.map_tier ?? 16), code: !options['no-code'], craft: !!options.craft, progression: !!options.progression, progressionStages: options['progression-stages'] ?? null, progressionPlan: !!options['progression-plan'], log: m => process.stderr.write(m + '\n') });
   return { status: Object.values(r.steps).some(s => s.status === 'error') ? 'partial' : 'ready', files: r.files, build: r.build, encounters: r.steps.encounters, price: { low_chaos: r.steps.price?.low_chaos, low_divine: r.steps.price?.low_divine, confirmed_chaos: r.steps.price?.confirmed_chaos, unknown: r.steps.price?.unknown?.length, status: r.steps.price?.status },
     legality: { status: r.steps.legality?.status, items: r.steps.legality?.items?.length }, gaps: r.steps.coverage?.summary, next: r.next };
 }
 export const deliverHelp = {
-  'design deliver --xml <prototype.xml> --out <new dir> [--budget 20div|3000c] [--request req.json] [--map-tier 16] [--no-code] [--craft]':
-    'Handoff package of a generated prototype (or any local XML): build.xml, verified PoB share code, standard map boss/rare encounters, coverage gaps, dated price ledger (lower bound; --craft adds craft upper bounds, slow), 3.30 item legality, guide-RU.md skeleton; nothing in the build is changed'
+  'design deliver --xml <prototype.xml> --out <new dir> [--budget 20div|3000c] [--request req.json] [--map-tier 16] [--no-code] [--craft] [--progression] [--progression-plan] [--progression-stages stages.json]':
+    'Handoff package of a generated prototype (or any local XML): build.xml, verified PoB share code, standard map boss/rare encounters, optional campaign/maps progression report, coverage gaps, dated price ledger (lower bound; --craft adds craft upper bounds, slow), 3.30 item legality, guide-RU.md skeleton; nothing in the build is changed'
 };

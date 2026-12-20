@@ -11,6 +11,7 @@ import {quoteRequests,quoteDraft,marketReferences,craftPricedRequests,craftBudge
 import {craftPricingOptions} from './rare-craft-price.mjs';
 import {quoteKit,kitManifest} from './price-ledger.mjs';
 import {priceTieBreak,confirmedPositions,TIE_BREAK_DEFAULTS} from './rare-replacement.mjs';
+import {optimizeBuild} from './design-optimize.mjs';
 
 // A prototype is a separate handoff, never an affordable selection. Exact saved
 // state and caller hard filters are mandatory; only named monetary rejections
@@ -124,6 +125,18 @@ function workflowUnlocked({request,out,generationCalcs=600,refinementCalcs=24,ru
   catch(e){report.final_support_evidence={policy:'shadow',status:'unknown',reason:e.message,budget:{limit:0,used:0}};}
   atomicJson(path.join(dir,'final-support-evidence.json'),report.final_support_evidence);
   report.prototype='prototype.xml';report.prototype_gate=candidate.prototype_gate;report.metrics=candidate.metrics;report.price_tie_break=candidate.price_tie_break??null;
+  // Optional bounded post-generation search. The optimized XML is kept as a
+  // separate candidate until it has gone through the same replay, feasibility,
+  // acquisition and robustness gates as the selected prototype.
+  report.optimization={status:'omitted',reason:'not_requested'};
+  if(request.optimization?.enabled){
+   const odir=path.join(dir,'optimization');fs.mkdirSync(odir,{recursive:true});
+   const optXml=path.join(odir,'optimized.xml');
+   try{
+    const o=optimizeBuild({file:path.join(dir,'prototype.xml'),out:optXml,scenario:'sustained',metric:request.optimization.metric??'balanced',rounds:request.optimization.rounds??1,keep:request.optimization.keep??0.97,phases:request.optimization.phases??['tree','supports','items'],maxSwaps:request.optimization.max_swaps??2,limit:request.optimization.limit??12,minGain:request.optimization.min_gain??0.5,maxChaos:request.optimization.max_chaos??null});
+    report.optimization={status:o.result_valid?'done':'failed',report:o,xml:o.result_valid?'optimization/optimized.xml':null,state_file:o.result_state??null,recommendation:o.result_valid&&o.applied>0?'requires_full_workflow_gates':'no_applied_steps'};
+   }catch(e){report.optimization={status:'failed',error:{name:e.name,message:e.message}};}
+  }
   // Wave 4 (M): the generator prices kits without craft simulation (craft:false, ~30 s per rare); the delivered
   // prototype alone gets the full ledger with craft upper bounds and the local market context.
   try{report.budget=quoteKit(kitManifest(path.join(dir,'prototype.xml'),{requiredWeaponSets:request.acquisition?.required_weapon_sets??[]}),localPrices,{request,budgetChaos:request.budget?.currency==='chaos'?request.budget.amount??null:null});report.budget.source='delivered_prototype_full_ledger';}

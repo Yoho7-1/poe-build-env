@@ -30,6 +30,24 @@ test('request validation rejects wrong class/ascendancy pairs and unknown themes
   assert.equal(B.validateRequest({ ...base, classes: [{ ascendancy: 'Warden' }] }).classes[0].ascendancy, 'Raider');
 });
 
+test('request validation accepts bounded post-generation optimization and rejects unsafe options', () => {
+  const base = { schema: B.REQUEST_SCHEMA, classes: [], themes: [], level: 90, map_tier: 16 };
+  const r = B.validateRequest({ ...base, optimization: { enabled: true, metric: 'balanced', rounds: 2, keep: 0.97, phases: ['tree', 'supports'], max_swaps: 2, limit: 12, min_gain: 0.5 } });
+  assert.equal(r.optimization.enabled, true);
+  assert.deepEqual(r.optimization.phases, ['tree', 'supports']);
+  assert.throws(() => B.validateRequest({ ...base, optimization: { phases: ['unknown'] } }), /phases/);
+  assert.throws(() => B.validateRequest({ ...base, optimization: { rounds: 4 } }), /rounds/);
+  assert.throws(() => B.validateRequest({ ...base, optimization: { unbounded: true } }), /Unknown request.optimization field/);
+});
+
+test('request validation accepts explicit progression mode and rejects implicit engine options', () => {
+  const base = { schema: B.REQUEST_SCHEMA, classes: [], themes: [], level: 90, map_tier: 16 };
+  const r = B.validateRequest({ ...base, progression: { enabled: true, mode: 'plan', scenario: 'sustained', stages: 'research/stages.json' } });
+  assert.equal(r.progression.mode, 'plan');
+  assert.throws(() => B.validateRequest({ ...base, progression: { mode: 'fast' } }), /mode/);
+  assert.throws(() => B.validateRequest({ ...base, progression: { scenario: 'unknown' } }), /scenario/);
+});
+
 test('main-skill filter keeps attacks without Damage type and damaging auras, drops utility and vaal', () => {
   assert.ok(B.isMainSkillCandidate(gem({ types: ['Attack', 'Melee', 'Area'] })).ok);
   assert.ok(B.isMainSkillCandidate(gem({ types: ['Aura', 'Damage', 'Area'] })).ok);

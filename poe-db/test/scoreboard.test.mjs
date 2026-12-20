@@ -9,6 +9,16 @@ const report = (metrics, extra = {}) => ({ request: task.request, prototype: 'pr
   robustness: { status: 'done', overall: 'pass' }, calculations: { total_used: 50 }, ...extra });
 const good = { boss_dps: 1e5, rare_dps: 2e5, ehp: 3e4, weakest_max_hit: 6000, life: 5000, mana_sustain: 2 };
 
+test('replay, eligibility, robustness and certification are reported separately',()=>{
+  const row=scoreTask(task,report(good,{prototype_gate:{eligible:false,payment_warnings:['unpaid']},robustness:{overall:'not_checked'}}),'.',{gems});
+  const summary=summarizeScoreboard([row]);
+  assert.equal(summary.readiness.replay_valid,1);
+  assert.equal(summary.readiness.eligible,0);
+  assert.equal(summary.readiness.robustness.not_checked,1);
+  assert.deepEqual(summary.readiness.payment_warnings,[task.id]);
+  assert.equal(summary.certified,0);
+});
+
 test('an unpriced conditional trap XML never passes its explicit budget',()=>{
  const t=SCOREBOARD_TASKS.find(t=>t.id==='saboteur-explosive-trap');
  const r={...report(good),request:t.request,build:{ascendancy:'Saboteur',main_gems:[{name:'Explosive Trap'}]},budget:{status:'unconfirmed'}};

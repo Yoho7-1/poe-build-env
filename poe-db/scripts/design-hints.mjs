@@ -10,6 +10,8 @@ import { corpusDirectory } from './corpus.mjs';
 import { flags } from './workspace.mjs';
 import { normalizeAscendancy } from './design-blueprint.mjs';
 import { loadYardstick, skillYardstick } from './corpus-yardstick.mjs';
+import { cardQuality } from './corpus-quality.mjs';
+import { gemUniqueTarget } from './analysis-candidates.mjs';
 
 export const HINTS_SCHEMA = 'poe-design-hints/1';
 const round = (v, d = 2) => (Number.isFinite(v) ? Math.round(v * 10 ** d) / 10 ** d : null);
@@ -29,7 +31,9 @@ export function loadHintCards({ cards = cardDirectory(), minLevel = 85 } = {}) {
       utility: [...new Set((c.skills.active ?? []).filter(a => !a.item_granted && a.name !== c.skills.main.name).map(a => a.name))],
       supports: (c.skills.main.supports ?? []).map(baseGemName), keystones: c.tree?.keystones ?? [], ascendancy_notables: c.tree?.ascendancy_notables ?? [],
       uniques: (c.items?.equipped ?? []).filter(e => e.rarity === 'UNIQUE').map(e => ({ slot: e.slot, name: String(e.name).split(',')[0].trim() })),
-      dps: c.damage?.effective_dps ?? null, ehp: c.defense?.ehp ?? null, pool: c.defense?.pool ?? null });
+      dps: c.damage?.effective_dps ?? null, ehp: c.defense?.ehp ?? null, pool: c.defense?.pool ?? null,
+      facts: { identity: { origin: { origin_patch: c.identity?.origin?.origin_patch ?? null } }, defense: { resists: c.defense?.resists }, foundation: { attributes: c.foundation?.attributes, mana: c.foundation?.mana },
+        resources: { mana_sustain_per_second: c.resources?.mana_sustain_per_second }, items: { equipped: (c.items?.equipped ?? []).filter(e => /Flask/.test(e.slot)) } } });
   }
   cardCache = { dir: cards, minLevel, rows };
   return rows;
@@ -44,20 +48,40 @@ export function tagSimilarity(a, b) {
   return inter / (x.size + y.size - inter);
 }
 
+// Every build gets its quality (corpus-quality.mjs): it scales the weight of a hint and decides who is a strength reference.
+export const withQuality = (rows, table = {}) => rows.map(r => r.facts && !r.quality ? { ...r, quality: cardQuality(r.facts, table[r.pob] ?? null) } : r);
+const qualityWeight = r => r.quality?.weight ?? 1;
+
 // Weighted matches: same skill (weight 1) first; below `enough` builds, the nearest builds by tags (weight = similarity,
 // at least minSimilarity) fill up to `enough`. An ascendancy narrows the set only when `minAscendancy` builds of this
 // very skill remain: three merely similar builds are not evidence about the skill.
 export function matchCards(rows, { skill, tags = [], ascendancy = null, enough = 12, minSimilarity = 0.34, minAscendancy = 3 }) {
   const same = rows.filter(r => lc(baseGemName(r.skill)) === lc(baseGemName(skill)));
-  let out = same.map(r => ({ ...r, weight: 1, basis: 'same_skill' }));
+  let out = same.map(r => ({ ...r, weight: qualityWeight(r), basis: 'same_skill' }));
   if (out.length < enough && tags.length) {
     const near = rows.filter(r => !same.includes(r)).map(r => ({ ...r, weight: round(tagSimilarity(tags, r.tags), 3), basis: 'similar_tags' }))
-      .filter(r => r.weight >= minSimilarity).sort((a, b) => b.weight - a.weight || a.id.localeCompare(b.id));
+      .filter(r => r.weight >= minSimilarity).map(r => ({ ...r, weight: round(r.weight * qualityWeight(r), 3) })).sort((a, b) => b.weight - a.weight || a.id.localeCompare(b.id));
     out = [...out, ...near.slice(0, enough - out.length)];
   }
   if (ascendancy) { const own = out.filter(r => r.ascendancy === ascendancy && r.basis === 'same_skill'); if (own.length >= minAscendancy) return { rows: own, scope: 'ascendancy' }; }
   return { rows: out, scope: 'skill' };
 }
+
+// Strength reference of a skill: its own builds, its gem family, and every build at least as similar as the one that fills the set to 20
+// (dropping a random fifth of the corpus moves the median less than with 12). Ties are all taken: cutting them by card id made the reference jump with the corpus. Broken builds are left out.
+export function referenceRows(rows, { skill, tags = [], enough = 20, minSimilarity = 0.34, baseOf = gemBase }) {
+  const name = lc(baseGemName(skill)), base = lc(baseOf(baseGemName(skill)) ?? name), out = [], near = [];
+  for (const r of rows.filter(r => r.quality?.reference !== false)) {
+    const n = baseGemName(r.skill);
+    if (lc(n) === name) out.push({ ...r, basis: 'same_skill' }); else if (lc(baseOf(n) ?? n) === base) out.push({ ...r, basis: 'same_family' });
+    else { const weight = tagSimilarity(tags, r.tags); if (weight >= minSimilarity) near.push({ ...r, weight, basis: 'similar_tags' }); }
+  }
+  near.sort((a, b) => b.weight - a.weight);
+  const missing = enough - out.length, cut = missing > 0 ? near[Math.min(missing, near.length) - 1]?.weight ?? Infinity : Infinity;
+  return [...out, ...near.filter(r => r.weight >= cut)];
+}
+const baseCache = new Map();
+function gemBase(name) { if (!baseCache.has(name)) { let b = null; try { b = gemUniqueTarget(name); } catch { b = null; } baseCache.set(name, b); } return baseCache.get(name); }
 
 // share = weighted share of all matched builds, own = how many builds of the skill itself have it.
 function tally(rows, pick) {
@@ -83,11 +107,12 @@ export function treeNotables(rows, t, { xmlDir = path.join(corpusDirectory(), 'x
 // cannot say which of its notables to take.
 export function ascendancyRows(rows, { skill, tags, ascendancy, enough = 12, minSimilarity = 0.34 }) {
   return rows.filter(r => r.ascendancy === ascendancy).map(r => { const same = lc(baseGemName(r.skill)) === lc(baseGemName(skill)); return { ...r, weight: same ? 1 : round(tagSimilarity(tags, r.tags), 3), basis: same ? 'same_skill' : 'similar_tags' }; })
-    .filter(r => r.weight >= minSimilarity).sort((a, b) => b.weight - a.weight || a.id.localeCompare(b.id)).slice(0, enough);
+    .filter(r => r.weight >= minSimilarity).map(r => ({ ...r, weight: round(r.weight * qualityWeight(r), 3) })).sort((a, b) => b.weight - a.weight || a.id.localeCompare(b.id)).slice(0, enough);
 }
 
 export function designHints({ skill, tags = [], ascendancy = null, t = null, rows = loadHintCards(), top = 12, yardstick = loadYardstick() } = {}) {
   if (!skill) throw Error('design hints needs the main skill');
+  rows = withQuality(rows, yardstick?.rows);
   const m = matchCards(rows, { skill, tags, ascendancy });
   const r = m.rows, same = r.filter(x => x.basis === 'same_skill').length;
   const tree = t ? treeNotables(r, t) : null;
@@ -98,7 +123,7 @@ export function designHints({ skill, tags = [], ascendancy = null, t = null, row
   }
   for (const k of Object.keys(uniquesBySlot)) uniquesBySlot[k] = uniquesBySlot[k].slice(0, 4);
   return { schema: HINTS_SCHEMA, skill, ascendancy, scope: m.scope, builds: r.length, same_skill: same, similar: r.length - same,
-    note: 'share = weighted share of matched builds (the skill itself weighs 1, similar skills by tag similarity); own = builds of the skill itself. Hints for candidates and probe order; PoB decides every choice.',
+    note: 'share = weighted share of matched builds (the skill itself weighs 1, similar skills by tag similarity, both scaled by build quality and patch); own = builds of the skill itself. Hints for candidates and probe order; PoB decides every choice.',
     ascendancies: tally(r, x => [x.ascendancy].filter(Boolean)).slice(0, 6),
     supports: tally(r, x => x.supports).slice(0, top), keystones: tally(r, x => x.keystones).slice(0, 8),
     ascendancy_notables: tally(ascendancy ? ascendancyRows(rows, { skill, tags, ascendancy }) : r, x => x.ascendancy_notables).slice(0, 8),
@@ -106,7 +131,8 @@ export function designHints({ skill, tags = [], ascendancy = null, t = null, row
     utility: tally(r, x => x.utility ?? []).slice(0, 40),
     uniques: uniquesBySlot, defence_pool: tally(r, x => [x.pool].filter(Boolean)).slice(0, 3),
     // Strength reference over every ascendancy: the skill's own builds, else the nearest by tags (weak_reference).
-    yardstick: yardstick ? skillYardstick(matchCards(rows, { skill, tags }).rows, yardstick.rows) : null };
+    yardstick: yardstick ? { ...skillYardstick(referenceRows(rows, { skill, tags }), yardstick.rows),
+      left_out: rows.filter(r => r.quality?.reference === false && lc(baseGemName(r.skill)) === lc(baseGemName(skill))).length } : null };
 }
 
 export function hintsCommand(args) {

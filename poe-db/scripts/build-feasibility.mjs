@@ -53,10 +53,15 @@ export function deliveryGate({state,ledger=null,request=null,failures=[],partial
  const mechanicalChecks=state?.validation?.mechanics?.checks;
  const mechanicalUnknown=Array.isArray(mechanicalChecks)?mechanicalChecks.filter(c=>!['not_applicable','pass','fail'].includes(c.status)).map(c=>'mechanics:'+c.id):['mechanics:unjudgeable'];
  unknown.push(...mechanicalUnknown);
+ // PoB can sustain the main skill while listing other enabled skills it
+ // cannot pay for. A pre-cast or triggered skill needs individual evidence.
+ const paymentWarnings=(state?.validation?.engine_warnings??[]).filter(w=>/not (?:have )?enough (?:Mana|Life|Energy Shield) to use/i.test(w));
+ if(paymentWarnings.length)unknown.push('resources:skill_payment');
  if(Array.isArray(mechanicalChecks))failed.push(...mechanicalChecks.filter(c=>c.status==='fail').map(c=>'mechanics:'+c.id));
  const monetary=Number.isFinite(request?.budget?.amount);
  const admissible=!partial&&state?.validation?.valid===true&&!failed.length&&!failures.length;
  const affordable=admissible&&ledger?.status==='within_budget';
  const acquisitionPriced=!!ledger&&['priced','within_budget'].includes(ledger.status);
- return {schema:'poe-delivery-gate/1',admissible,eligible:admissible&&(!monetary||affordable),certified:admissible&&!unknown.length&&acquisitionPriced&&(!monetary||affordable),within_budget:affordable,unknown_checks:unknown,failed_checks:failed,partial};
+ return {schema:'poe-delivery-gate/1',admissible,eligible:admissible&&(!monetary||affordable),certified:admissible&&!unknown.length&&acquisitionPriced&&(!monetary||affordable),within_budget:affordable,unknown_checks:unknown,failed_checks:failed,partial,
+  ...(paymentWarnings.length?{payment_warnings:paymentWarnings}:{})};
 }

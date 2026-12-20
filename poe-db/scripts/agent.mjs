@@ -19,7 +19,7 @@ const mod = {
   item: lazy('./item-builder.mjs'), appraise: lazy('./item-appraise.mjs'), legality: lazy('./item-legality-report.mjs'), craftPrice: lazy('./rare-craft-price.mjs'), acquire: lazy('./design-acquisition.mjs'), robustness: lazy('./design-robustness.mjs'), compare: lazy('./search-compare.mjs'), searchBench: lazy('./bench-design-search.mjs'), observe: lazy('./observations.mjs'), lab: lazy('./lab.mjs'),
   bench: lazy('./lab-bench.mjs'), card: lazy('./build-card.mjs'), corpus: lazy('./corpus.mjs'), learn: lazy('./corpus-learn.mjs'),
   discover: lazy('./corpus-discover.mjs'), novelty: lazy('./novelty.mjs'), norms: lazy('./corpus-norms.mjs'), design: lazy('./design-generate.mjs'),
-  taxonomy: lazy('./mechanic-taxonomy.mjs'), principles: lazy('./corpus-principles.mjs'), scoreboard: lazy('./scoreboard.mjs'), deliver: lazy('./design-deliver.mjs'), hints: lazy('./design-hints.mjs'), yardstick: lazy('./corpus-yardstick.mjs')
+  taxonomy: lazy('./mechanic-taxonomy.mjs'), principles: lazy('./corpus-principles.mjs'), scoreboard: lazy('./scoreboard.mjs'), deliver: lazy('./design-deliver.mjs'), hints: lazy('./design-hints.mjs'), yardstick: lazy('./corpus-yardstick.mjs'), quality: lazy('./corpus-quality.mjs')
 };
 export const lazyModules = mod;
 
@@ -96,6 +96,7 @@ function agentUnlocked(args) {
   if(command==='corpus'&&rest[0]==='norms') return mod.norms().normsCommand(rest);
   if(command==='corpus'&&rest[0]==='principles') return mod.principles().principlesCommand(rest);
   if(command==='corpus'&&rest[0]==='yardstick') return mod.yardstick().yardstickCommand(rest.slice(1));
+  if(command==='corpus'&&rest[0]==='quality') return mod.quality().qualityCommand(rest.slice(1));
   if(command==='corpus') return mod.corpus().corpusCommand(rest);
   if(command==='lab'&&rest[0]==='bench') return mod.bench().benchCommand(rest.slice(1));
   if(command==='lab') return mod.lab().labCommand(rest);
@@ -248,6 +249,7 @@ function agentUnlocked(args) {
     ...mod.card().cardHelp,
     ...mod.corpus().corpusHelp,
     ...mod.yardstick().yardstickHelp,
+    ...mod.quality().qualityHelp,
     ...mod.learn().learnHelp,
     ...mod.discover().discoverHelp,
     ...mod.novelty().noveltyHelp,

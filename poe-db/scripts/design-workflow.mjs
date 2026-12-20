@@ -5,6 +5,7 @@ import {readBuild} from './analysis-candidates.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {deliveryGate} from './build-feasibility.mjs';
+import {balancedScore} from './design-metrics.mjs';
 import {atomicJson,projectRoot,readJson} from './workspace.mjs';
 import {quoteRequests,quoteDraft,marketReferences,craftPricedRequests,craftBudgetReport} from './price-finalize.mjs';
 import {craftPricingOptions} from './rare-craft-price.mjs';
@@ -27,20 +28,36 @@ export function prototypeHandoff(rows,request){
    const failures=(row.failures??[]).filter(f=>!monetary.has(f.code));
    const gate=deliveryGate({state,request,ledger:row.ledger??row.budget?.complete_kit,failures});
    if(!gate.admissible)continue;
-   pool.push({...row,prototype_gate:gate,certified:false});
+   // Older generation reports retained only the rounded components. Prefer
+   // the score calculated before rounding whenever it is available.
+   const m=row.metrics??{};
+   const metrics={...m,balanced:m.balanced??balancedScore(m.boss_dps,m.ehp)};
+   pool.push({...row,metrics,state_key:state.key,prototype_gate:gate,certified:false});
   }catch{continue;}
  }
  const priority=request.preferences?.priority??'balanced';
- const cost=r=>r.ledger?.status==='within_budget'||r.ledger?.status==='priced'?r.ledger.exact_chaos?.high:null;
+ if(!pool.length)return null;
+ // An unconfirmed kit can be shown if it is the only option. It must not
+ // displace one already verified within the requested budget.
+ const eligible=pool.filter(r=>r.prototype_gate.eligible);
+ const candidates=eligible.length?eligible:pool;
+ const cost=r=>{
+  const ledger=r.ledger??r.budget?.complete_kit;
+  return ['within_budget','priced'].includes(ledger?.status)?ledger.exact_chaos?.high:null;
+ };
  const value=r=>priority==='cost'?cost(r):r.metrics?.[priority];
- pool.sort((a,b)=>{const x=value(a),y=value(b);return x==null?y==null?0:1:y==null?-1:(priority==='cost'?1:-1)*(x-y);});
+ candidates.sort((a,b)=>{
+  const x=value(a),y=value(b);
+  const order=Number.isFinite(x)?Number.isFinite(y)?(priority==='cost'?1:-1)*(x-y):-1:Number.isFinite(y)?1:0;
+  return order||String(a.state_key).localeCompare(String(b.state_key))||String(a.id).localeCompare(String(b.id));
+ });
  // Wave 4 (O): among handoffs within the threshold of the strongest, prefer more confirmed price positions.
  const tie=request.price_tie_break??{};
- if(priority!=='cost'&&tie.enabled!==false&&pool.length>1){
-  const tb=priceTieBreak(pool,{metric:priority,threshold:tie.threshold??TIE_BREAK_DEFAULTS.threshold,valueOf:r=>r.metrics?.[priority]??null,ehpOf:r=>r.metrics?.ehp??null,confirmedOf:r=>confirmedPositions(r.ledger??r.budget?.complete_kit)?.confirmed??null});
+ if(priority!=='cost'&&tie.enabled!==false&&candidates.length>1){
+  const tb=priceTieBreak(candidates,{metric:priority,threshold:tie.threshold??TIE_BREAK_DEFAULTS.threshold,valueOf:r=>r.metrics?.[priority]??null,ehpOf:r=>r.metrics?.ehp??null,confirmedOf:r=>confirmedPositions(r.ledger??r.budget?.complete_kit)?.confirmed??null});
   return {...tb.order[0],price_tie_break:tb.record};
  }
- return pool[0]??null;
+ return candidates[0];
 }
 
 export function robustnessMatches(r,xml,state){
@@ -65,7 +82,17 @@ function workflowUnlocked({request,out,generationCalcs=600,refinementCalcs=24,ru
    if(fs.existsSync(durable)){try{const r=readJson(durable);if(Array.isArray(r.prototypes)){entry.report=path.relative(projectRoot,durable);entry.recovered=true;entry.calculations=r.calculations??null;save();return {...r,status:'partial'};}}catch{}}
    save();return null;}
  };
+ // IDs such as local-0 repeat across stages. Bind the stage verdict to its
+ // exact validated state, even if a later refinement loses the comparison.
+ const certifiedStates=new Set();
+ const remember=r=>{
+  if(r?.status!=='done'||!r.certified||r.selected==null)return;
+  const p=r.prototypes.find(row=>row.id===r.selected);
+  const key=p?.state_key??p?.export_verification?.key;
+  if(key)certifiedStates.add(key);
+ };
  let result=stage(request.local_base_xml?'refinement':'generation',request,request.local_base_xml?refinementCalcs:generationCalcs);
+ remember(result);
  let candidate=prototypeHandoff(result?.prototypes,request);
  if(candidate&&!request.local_base_xml&&result?.status==='done'){
   const alternatives=[],groups=new Map();
@@ -79,6 +106,7 @@ function workflowUnlocked({request,out,generationCalcs=600,refinementCalcs=24,ru
    const next={...request,local_base_xml:alternatives[i].xml};
    atomicJson(path.join(dir,`refinement-request-${i}.json`),next);
    result=stage('refinement-'+i,next,Math.floor(refinementCalcs/count));
+   remember(result);
    report.refinement_allocation.evaluated++;
    retained.push(...(result?.prototypes??[]));candidate=prototypeHandoff(retained,request)??candidate;
    if(!result||result.status!=='done'){report.refinement_allocation.omitted.push(...alternatives.slice(i+1,count).map(r=>({xml:r.xml,reason:'earlier refinement incomplete'})));break;}
@@ -110,7 +138,15 @@ function workflowUnlocked({request,out,generationCalcs=600,refinementCalcs=24,ru
   report.craft_budget=craftBudgetReport(qr,report.budget,{request,budgetChaos:request.budget?.currency==='chaos'?request.budget.amount??null:null});
   report.craft_estimates=qr.craft_pricing?craftEstimateCounts(qr):{status:'omitted',reason:'craft_pricing_not_requested'};atomicJson(path.join(dir,'quote-requests.json'),qr);atomicJson(path.join(dir,'quote-draft.json'),quoteDraft(qr,{league:request.league??null,platform:request.platform??null}));
   report.status=report.stages.some(s=>s.status==='failed'||s.status==='partial')?'partial':'unconfirmed';
-  if(result?.status==='done'&&result?.certified===true&&result?.selected===candidate.id&&report.robustness?.status==='done'&&report.robustness?.overall==='pass'&&robustnessMatches(report.robustness,fs.readFileSync(path.join(dir,'prototype.xml')),state)){report.selected='selected.xml';fs.copyFileSync(path.join(dir,'prototype.xml'),path.join(dir,'selected.xml'));report.certified=true;report.status='certified';}
+  const finalGate=deliveryGate({state,ledger:report.budget,request,partial:report.status==='partial'});
+  report.delivery_gate=finalGate;
+  if(certifiedStates.has(state.key)&&finalGate.certified&&!report.budget?.full_ledger_error&&
+     report.robustness?.status==='done'&&report.robustness.overall==='pass'&&
+     robustnessMatches(report.robustness,fs.readFileSync(path.join(dir,'prototype.xml')),state)){
+   report.selected='selected.xml';
+   fs.copyFileSync(path.join(dir,'prototype.xml'),path.join(dir,'selected.xml'));
+   report.certified=true;report.status='certified';
+  }
   const build=readBuild(path.join(dir,'prototype.xml'));const main=build.groups.find(g=>g.index===build.main_socket_group);
   report.build={ascendancy:build.ascendancy,level:build.level,main_gems:main?.gems.filter(g=>g.enabled).map(g=>({name:g.name,level:g.level,quality:g.quality}))??[]};
   fs.writeFileSync(path.join(dir,'guide-RU.md'),prototypeGuide(report,state),'utf8');

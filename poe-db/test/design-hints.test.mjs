@@ -109,7 +109,7 @@ test('scoreboard: ratio to the yardstick is informational, a missing prototype s
   const rows = withYardstick([{ ...base, metrics: { boss_dps: 1e6, ehp: 1e5 }, build: { main_gems: [{ name: 'Arc' }] } }, { ...base, task: 'u', status: 'no_prototype', metrics: {}, build: null }],
     { gems, hintsOf: () => ({ yardstick: { median_balanced: 632456, weak_reference: false, builds: 3, basis: 'same_skill' } }) });
   assert.equal(rows[0].yardstick.ratio, 0.5); assert.equal(rows[1].yardstick, null);
-  assert.deepEqual(summarizeScoreboard(rows).yardstick, { median_ratio: 0.5, below_quarter: [], weak_reference: [], rated: 1 });
+  assert.deepEqual(summarizeScoreboard(rows).yardstick, { median_ratio: 0.5, median_ratio_strong: null, below_quarter: [], weak_reference: [], rated: 1 });
 });
 
 test('unique layer: a Foulborn hint probes the ordinary unique once, the amulet of one gem is never a confirmed price', async () => {

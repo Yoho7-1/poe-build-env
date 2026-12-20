@@ -97,6 +97,8 @@ export function scoreTask(task, report, dir, { gems = loadGems(), policy = DEFAU
   const valid = !!report?.prototype && report?.coverage?.replay?.valid === true;
   return { task: task.id, tier: task.tier, kind: task.kind, status: valid ? 'passed' : report?.prototype ? 'replay_unconfirmed' : 'no_prototype',
     workflow_status: report?.status ?? null, certified: report?.certified === true, error, budget_estimate: budgetEstimate(report), craft_estimates: craftEstimates(report), price_classes: priceClasses(report, quotes),
+    readiness: { eligible: report?.delivery_gate?.eligible ?? gate?.eligible ?? null,
+      robustness: report?.robustness?.overall ?? null, payment_warnings: gate?.payment_warnings ?? [] },
     metrics: Object.fromEntries(['boss_dps', 'rare_dps', 'ehp', 'weakest_max_hit', 'life', 'mana_sustain'].map(k => [k, Number.isFinite(m[k]) ? m[k] : null])),
     constraints: { request_fit: fit }, criteria: list,
     unknowns: { mechanics: gate?.unknown_checks?.length ?? null, failed_checks: gate?.failed_checks?.length ?? null, price_requests: quotes?.requests?.length ?? null, feasibility_actions: quotes?.feasibility_actions?.length ?? null },
@@ -111,7 +113,7 @@ export function withYardstick(rows, { gems, hintsOf = designHints } = {}) {
   return rows.map(r => {
     const names = (r.build?.main_gems ?? []).map(g => g.name), gem = names.map(n => [...gems.values()].find(g => g.name === n && !g.is_support)).find(Boolean);
     let y = null; if (gem) try { y = hintsOf({ skill: gem.name, tags: gem.tags ?? [] }).yardstick; } catch { y = null; }
-    return { ...r, yardstick: y ? { ratio: strengthVs(r.metrics, y), basis: y.basis, builds: y.builds, weak_reference: y.weak_reference, median_balanced: y.median_balanced, median_boss_dps: y.median_boss_dps, median_ehp: y.median_ehp } : null };
+    return { ...r, yardstick: y ? { ratio: strengthVs(r.metrics, y), basis: y.basis, builds: y.builds, weak_reference: y.weak_reference, median_balanced: y.median_balanced, ratio_strong: strengthVs(r.metrics, { median_balanced: y.strong_balanced }), median_boss_dps: y.median_boss_dps, median_ehp: y.median_ehp } : null };
   });
 }
 
@@ -122,8 +124,12 @@ export function summarizeScoreboard(rows) {
     failed_criteria: rows.flatMap(r => r.criteria.filter(c => c.status === 'fail').map(c => `${r.task}:${c.name}`)),
     unknown_criteria: rows.flatMap(r => r.criteria.filter(c => c.status === 'unknown').map(c => `${r.task}:${c.name}`)),
     certified: count(r => r.certified), errors: rows.filter(r => r.error).map(r => `${r.task}: ${r.error}`),
+    readiness: { replay_valid: count(r => r.status === 'passed'), eligible: count(r => r.readiness?.eligible === true),
+      eligibility_unknown: count(r => r.readiness?.eligible == null),
+      robustness: Object.fromEntries(['pass','fail','not_checked','unknown'].map(k => [k,count(r => (r.readiness?.robustness ?? 'unknown') === k)])),
+      payment_warnings: rows.filter(r => r.readiness?.payment_warnings?.length).map(r => r.task) },
     median: Object.fromEntries(['boss_dps', 'ehp', 'weakest_max_hit', 'mana_sustain'].map(k => [k, med(rows.map(r => r.metrics[k]))])),
-    ...(r => r.length ? { yardstick: { median_ratio: med(r.map(x => x.yardstick.ratio)), below_quarter: r.filter(x => x.yardstick.ratio < 0.25).map(x => x.task), weak_reference: r.filter(x => x.yardstick.weak_reference).map(x => x.task), rated: r.length } } : {})(rows.filter(x => Number.isFinite(x.yardstick?.ratio))),
+    ...(r => r.length ? { yardstick: { median_ratio: med(r.map(x => x.yardstick.ratio)), median_ratio_strong: med(r.map(x => x.yardstick.ratio_strong)), below_quarter: r.filter(x => x.yardstick.ratio < 0.25).map(x => x.task), weak_reference: r.filter(x => x.yardstick.weak_reference).map(x => x.task), rated: r.length } } : {})(rows.filter(x => Number.isFinite(x.yardstick?.ratio))),
     unknowns_total: Object.fromEntries(['mechanics', 'price_requests', 'feasibility_actions'].map(k => [k, rows.every(r => Number.isFinite(r.unknowns[k])) ? rows.reduce((s, r) => s + r.unknowns[k], 0) : null])),
     calculations_used: rows.every(r => Number.isFinite(r.calculations.used)) ? rows.reduce((s, r) => s + r.calculations.used, 0) : null,
     wall_minutes: Math.round(rows.reduce((s, r) => s + (r.wall_ms ?? 0), 0) / 600) / 100,

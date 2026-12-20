@@ -7,7 +7,7 @@
 | Файл | Назначение |
 |---|---|
 | [NEXT-SESSION.md](NEXT-SESSION.md) | Точка входа: старт, состояние, правила, где лежат private evidence |
-| [SYSTEM-ROADMAP.md](SYSTEM-ROADMAP.md) | Действующий план (редакция 7, 16.12.2026): критерии рабочего варианта К1–К8, замеры, этапы 0–7, риски, правила |
+| [SYSTEM-ROADMAP.md](SYSTEM-ROADMAP.md) | Действующий план (редакция 8) — производительность, выбор победителя, сценарии, поиск и приёмка |
 | [SYSTEM-PROGRESS.md](SYSTEM-PROGRESS.md) | Журнал пакетов и прогонов (новые записи сверху) |
 | [LOCAL-PRICES.md](LOCAL-PRICES.md) | Форматы локальных цен, планов, quote-requests, acquisition |
 | [STABLE-TRAINING-20261125.md](STABLE-TRAINING-20261125.md), [TRAINING-ROADMAP.md](TRAINING-ROADMAP.md) | Учебный UI, очередь и цикл обучения модели |

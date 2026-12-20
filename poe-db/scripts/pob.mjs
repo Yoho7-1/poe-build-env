@@ -91,7 +91,9 @@ export function pobConfigVars() {
   return (knownConfig = new Set([...text.matchAll(/\bvar\s*=\s*"([^"]+)"/g)].map(m => m[1])));
 }
 export function inspectBuild(input) {
-  const { root } = decodeBuild(input);
+  return inspectRoot(decodeBuild(input).root);
+}
+function inspectRoot(root) {
   const specs = asArray(root.Tree?.Spec);
   const skillSets=asArray(root.Skills?.SkillSet);
   const activeSkillSet=skillSets.find(set=>String(set.id)===String(root.Skills?.activeSkillSet))??skillSets[0];
@@ -208,8 +210,22 @@ export function isCalculationCached({ input, scenario = 'imported', changes = {}
 
 // persistent: run on a pooled long-lived PoB host (pob-pool.mjs; default unless POB_PERSISTENT=0) or in one PoB
 // process per calculation. Both paths give the same result and share the calculation contract and cache.
-export function runPob({ input = null, scenario = 'imported', changes = {}, saveXml = null, full = false, timeout = 120000, migrate = false, newBuild = null, noCache = false, persistent = persistentEnabled() } = {}) {
-  const control = currentCalculationControl();
+export function runPob(options = {}) {
+  return evaluatePob(options, currentCalculationControl());
+}
+
+// A batch has one immutable input. The caller has already reserved every distinct
+// change. This lookup never starts a calculation, writes an XML or bypasses validation.
+export function readCachedBatch(input, scenario, changesList, full) {
+  const { xml, root } = decodeBuild(input);
+  const shared = { xml, audit: inspectRoot(root), installed: verifyEngine() };
+  return changesList.map(changes => {
+    try { return evaluatePob({ scenario, changes, full }, null, shared); }
+    catch { return null; } // The ordinary worker reports invalid changes and unreadable entries.
+  });
+}
+
+function evaluatePob({ input = null, scenario = 'imported', changes = {}, saveXml = null, full = false, timeout = 120000, migrate = false, newBuild = null, noCache = false, persistent = persistentEnabled() }, control, shared = null) {
   control?.reserve([changes]);
   if (control) timeout = control.timeout(timeout);
   if (process.platform !== 'win32') throw new Error('This pinned runtime adapter currently supports Windows x64 only');
@@ -256,18 +272,20 @@ export function runPob({ input = null, scenario = 'imported', changes = {}, save
   validateVariants(changes);
   validateEditChanges(changes);
   if (newBuild && input != null) throw new Error('newBuild cannot be combined with an input build');
-  const xml = input == null ? null : decodeBuild(input).xml;
-  const audit = xml ? inspectBuild(xml) : null;
+  const decoded = shared || input == null ? null : decodeBuild(input);
+  const xml = shared?.xml ?? decoded?.xml ?? null;
+  const audit = shared?.audit ?? (decoded ? inspectRoot(decoded.root) : null);
   if(migrate&&(!audit||!['3_28','3_29','3_30'].includes(audit.tree_version)||audit.tree_specs.some(s=>!['3_28','3_29','3_30'].includes(s.version))))throw new Error('Explicit migration supports standard 3_28/3_29/3_30 trees only');
   if (!migrate&&audit&&audit.tree_version!=='3_30') throw new Error('Calculation requires the standard 3_30 tree; archive older/Ruthless/unknown builds separately');
-  const lock = readJson(path.join(dbRoot, 'environment.lock.json'));
-  const installed=verifyEngine();
+  const installed=shared?.installed ?? verifyEngine();
   const contract=calculationContract(installed.source_fingerprint);
   const cacheId = cacheIdOf({ xml, newBuild, scenario, changes, migrate, contract });
   const cache = path.join(dbRoot,'cache/calculations',cacheId);
   const present = !noCache && fs.existsSync(`${cache}.json`) && fs.existsSync(`${cache}.xml`);
   function display(cached, wasCached) {
-    const answer = structuredClone(cached);
+    // A JSON cache read already owns a fresh object. Fresh calculations can
+    // still reference the caller's changes and must be detached.
+    const answer = wasCached ? cached : structuredClone(cached);
     answer.engine_warnings = sortedWarnings(answer.engine_warnings);
     if (!full) answer.output = Object.fromEntries(selectedStats.filter(key => answer.output[key] !== undefined).map(key => [key,answer.output[key]]));
     if(!full&&answer.minion_output)answer.minion_output=Object.fromEntries(selectedStats.filter(key=>answer.minion_output[key]!==undefined).map(key=>[key,answer.minion_output[key]]));
@@ -282,6 +300,8 @@ export function runPob({ input = null, scenario = 'imported', changes = {}, save
     return answer;
   }
   if(present) { control?.boundary(); return display(readJson(`${cache}.json`),true); }
+  if (shared) return null;
+  const lock = readJson(path.join(dbRoot, 'environment.lock.json'));
   const directory = path.join(dbRoot, 'vendor/pob/src');
   const jobName = `.agent-${randomUUID()}`, job = path.join(directory, jobName);
   fs.mkdirSync(job);

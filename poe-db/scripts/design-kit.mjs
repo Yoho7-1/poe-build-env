@@ -7,10 +7,22 @@ import { nodeValue } from './design-blueprint.mjs';
 import { firstWeight } from '../experiments/craft-lab/engine.mjs';
 
 export const KIT_TIER = 3;
+// All kit probes use one pinned catalog and identical ilvl/tier bounds. Keep
+// source pools private. Choices, rolls, constraints and repairs remain per kit.
+const kitSources = new WeakMap();
+function sourceFor(cat, base) {
+  if (!kitSources.has(cat)) kitSources.set(cat, new Map());
+  const entries = kitSources.get(cat);
+  if (!entries.has(base)) entries.set(base, {});
+  return entries.get(base);
+}
+function kitTypes(cat, base) {
+  return sourceFor(cat, base).types ??= itemPool({ base, item_level: 84, tiers: 20, limit: 500 }, cat).types;
+}
 export function ordinaryJewelTexts(axes,family){
  const cat=itemCatalog(),out=[];
  for(const name of ['Cobalt Jewel','Crimson Jewel','Viridian Jewel']){
-  const base=resolveBase(cat,name),types=itemPool({base,item_level:84,tiers:20,limit:500},cat).types;
+  const base=resolveBase(cat,name),types=kitTypes(cat,base);
   const sides={prefix:0,suffix:0},groups=new Set(),mods=[];
   for(const t of types.map(t=>({...t,value:eldritchValue(t.tiers[Math.min(2,t.tiers.length-1)]?.text??'',axes,family)})).filter(t=>t.value>0).sort((a,b)=>b.value-a.value||a.type.localeCompare(b.type))){
    if((sides[t.side]??2)>=2||t.groups.some(g=>groups.has(g)))continue;
@@ -94,7 +106,7 @@ export function fillMods(types, mods, fill, tier = KIT_TIER, limit = KIT_MAX_MOD
 export function fillCandidates(args) {
   const cat = itemCatalog(), ctx = kitContext(args), out = new Map(), level = levelOf(args.level);
   for (const [, name, intents] of kitPlan(args)) {
-    const types = itemPool({ base: resolveBase(cat, name), item_level: 84, tiers: 20, limit: 500 }, cat).types.filter(t => !level.banned?.test(t.type)), { mods } = pickMods(types, intents, ctx, level.tier, level.planned);
+    const types = kitTypes(cat, resolveBase(cat, name)).filter(t => !level.banned?.test(t.type)), { mods } = pickMods(types, intents, ctx, level.tier, level.planned);
     for (const t of types) if (!out.has(t.type) && fillMods(types, mods, [t.type], level.tier, level.limit).length > mods.length) out.set(t.type, { type: t.type, side: t.side, text: t.tiers[Math.min(level.tier, t.tiers.length) - 1].text });
   }
   return [...out.values()];
@@ -231,10 +243,11 @@ export function itemKit({ attr, family, damageTypes, form, needAttrs = [], manaR
   const replace_items = [], bases = [], need = first.map(x => ({ ...x })), crafts = bench.map(x => ({ ...x })), lv = levelOf(level);
   for (const [slot, name, intents, sockets] of kitPlan({ attr, family, form, needAttrs, manaRegen, manaLeech })) {
     const base = resolveBase(cat, name);
-    let types = itemPool({ base, item_level: 84, tiers: 20, limit: 500 }, cat).types.filter(t => !lv.banned?.test(t.type));
+    let types = kitTypes(cat, base).filter(t => !lv.banned?.test(t.type));
     let mods, missing, r, implicits, craft = BENCH_SLOTS.has(slot) ? crafts.map(b => b.count > 0 ? benchMod(cat, cat.bases.get(base).item_class, b.type) : null).find(Boolean) ?? null : null;
-    const eld = axes?.length && ELDRITCH_SLOTS.includes(slot) ? pickEldritch(eldritchPool(cat, base), text => eldritchValue(text, axes, family)) : null;
-    if (eld && eldritch?.[slot]) { const want = eldritchPool(cat, base).find(e => e.type === eldritch[slot]); if (want) eld[want.side] = want; }
+    const pool = axes?.length && ELDRITCH_SLOTS.includes(slot) ? (sourceFor(cat, base).implicits ??= eldritchPool(cat, base)) : null;
+    const eld = pool ? pickEldritch(pool, text => eldritchValue(text, axes, family)) : null;
+    if (eld && eldritch?.[slot]) { const want = pool.find(e => e.type === eldritch[slot]); if (want) eld[want.side] = { ...want }; }
     if (eld) implicits = Object.values(eld).map(e => e.id);
     // A type the builder cannot export (violation names the mod) is removed from the pool and the intent re-picked.
     for (let attempt = 0; attempt < 8; attempt++) {

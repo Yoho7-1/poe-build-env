@@ -40,9 +40,12 @@ export function neutralChanges(card) {
 }
 
 const median = v => { const s = v.filter(Number.isFinite).sort((a, b) => a - b); if (!s.length) return null; const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+const upperQuartile = v => { const s = v.filter(Number.isFinite).sort((a, b) => a - b), i = (s.length - 1) * 0.75, h = Math.floor(i); return s.length ? s[h] + (i - h) * ((s[h + 1] ?? s[h]) - s[h]) : null; };
 export const MIN_OWN = 3;
 // Pure: reference strength of a skill. rows = matched hint rows [{pob, basis}], table = yardstick rows by PoB hash.
-// Own builds of the skill when there are at least MIN_OWN, otherwise own and similar ones together, named as such.
+// Own builds of the skill when there are at least MIN_OWN, then with those of its gem family (base gem and transfigured
+// variants), otherwise own and similar ones together, named as such. strong_balanced = upper quartile: a good build, not
+// the typical one (informational).
 export function skillYardstick(rows, table = {}) {
   // Zero DPS means PoB could not calculate the skill without its conditions (Discharge without charges): unknown, not
   // weak. Loadouts of one build with the same numbers count once.
@@ -50,10 +53,11 @@ export function skillYardstick(rows, table = {}) {
     const key = `${r.boss_dps}|${r.ehp}`;
     return Number.isFinite(r.balanced) && r.boss_dps > 0 && !seen.has(key) && seen.add(key);
   });
-  const own = known.filter(r => r.basis === 'same_skill'), basis = own.length >= MIN_OWN ? 'same_skill' : 'similar_tags';
-  const used = basis === 'same_skill' ? own : known;
-  return { basis, builds: used.length, own: own.length, weak_reference: used.length < MIN_OWN || basis !== 'same_skill',
-    median_boss_dps: round(median(used.map(r => r.boss_dps))), median_ehp: round(median(used.map(r => r.ehp))), median_balanced: round(median(used.map(r => r.balanced))),
+  const own = known.filter(r => r.basis === 'same_skill'), family = known.filter(r => r.basis !== 'similar_tags');
+  const basis = own.length >= MIN_OWN ? 'same_skill' : family.length >= MIN_OWN ? 'skill_family' : 'similar_tags';
+  const used = basis === 'same_skill' ? own : basis === 'skill_family' ? family : known;
+  return { basis, builds: used.length, own: own.length, family: family.length, weak_reference: used.length < MIN_OWN || basis !== 'same_skill',
+    median_boss_dps: round(median(used.map(r => r.boss_dps))), median_ehp: round(median(used.map(r => r.ehp))), median_balanced: round(median(used.map(r => r.balanced))), strong_balanced: round(upperQuartile(used.map(r => r.balanced))),
     configuration: 'PoB new-build defaults on both sides; author conditions reset' };
 }
 export function strengthVs(metrics, yardstick) {

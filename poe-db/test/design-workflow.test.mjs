@@ -7,6 +7,39 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {workflow,prototypeHandoff,robustnessMatches} from '../scripts/design-workflow.mjs';
 import {REQUIRED_DELIVERY_CHECKS} from '../scripts/build-feasibility.mjs';
+import {deliveryGate} from '../scripts/build-feasibility.mjs';
+
+const passedState={validation:{valid:true,mechanics:{checks:[]}},checks:Object.fromEntries(REQUIRED_DELIVERY_CHECKS.map(k=>[k,{status:'pass'}]))};
+test('winner is independent of generation order, including old metrics, costs and budget eligibility',t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'poe-winner-'));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ function row(id,metrics,cost){
+  const xml=path.join(dir,id+'.xml'),state_file=xml+'.json';
+  fs.writeFileSync(xml,id);
+  fs.writeFileSync(state_file,JSON.stringify({...passedState,xml:id,key:id}));
+  return {id,xml,state_file,state_key:id,export_valid:true,metrics,budget:{complete_kit:{status:'within_budget',exact_chaos:{high:cost}}}};
+ }
+ const a=row('a',{boss_dps:10,ehp:100,weakest_max_hit:40},5);
+ const b=row('b',{boss_dps:100,ehp:50,weakest_max_hit:10},10);
+ for(const pair of [[a,b],[b,a]]){
+  assert.equal(prototypeHandoff(pair,{}).id,'b');
+  for(const [priority,id] of Object.entries({balanced:'b',boss_dps:'b',weakest_max_hit:'a',ehp:'a',cost:'a'}))
+   assert.equal(prototypeHandoff(pair,{preferences:{priority}}).id,id);
+  assert.equal(prototypeHandoff(pair.map(p=>({...p,metrics:{...p.metrics,balanced:66}})),{}).id,'a');
+ }
+ assert.equal(prototypeHandoff([{...b,ledger:{status:'unconfirmed'}},a],{budget:{amount:10}}).id,'a');
+ assert.equal(prototypeHandoff([{...b,metrics:{boss_dps:999}},a],{}).id,'a');
+});
+
+test('unpaid utility is conditional even with a priced kit and sufficient main-skill mana',()=>{
+ const ledger={status:'priced'},warning='You do not have enough Mana to use: Immortal Call, Enfeeble';
+ assert.equal(deliveryGate({state:passedState,ledger}).certified,true);
+ const gate=deliveryGate({state:{...passedState,validation:{...passedState.validation,engine_warnings:[warning]}},ledger});
+ assert.equal(gate.admissible,true);
+ assert.equal(gate.certified,false);
+ assert.deepEqual(gate.payment_warnings,[warning]);
+ assert.deepEqual(gate.unknown_checks,['resources:skill_payment']);
+});
 test('workflow records failed stages without reading missing report',()=>{const out=fs.mkdtempSync(path.join(os.tmpdir(),'poe-flow-'));try{const r=workflow({request:{},out,run:()=>{throw Object.assign(Error('initialization failed'),{code:3221225794});}});assert.equal(r.status,'failed');assert.equal(r.stages[0].error.code,3221225794);assert.equal(r.prototype,null);}finally{fs.rmSync(out,{recursive:true,force:true});}});
 test('prototype handoff rejects hard failures and edited XML, retains unknown budget',()=>{const out=fs.mkdtempSync(path.join(os.tmpdir(),'poe-flow-'));try{const xml=path.join(out,'base.xml'),state=xml+'.json';fs.writeFileSync(xml,'control');fs.writeFileSync(state,JSON.stringify({xml:'control',key:'bound',validation:{valid:true},checks:Object.fromEntries(REQUIRED_DELIVERY_CHECKS.map(k=>[k,{status:k==='items'?'unknown':'pass'}]))}));const row={xml,state_file:state,state_key:'bound',export_valid:true,metrics:{boss_dps:10},ledger:{status:'unconfirmed'},failures:[]};const r=prototypeHandoff([row],{budget:{amount:5}});assert(r);assert.equal(r.prototype_gate.eligible,false);assert.equal(r.certified,false);assert.deepEqual(r.prototype_gate.unknown_checks,['items','mechanics:unjudgeable']);assert.equal(prototypeHandoff([{...row,failures:[{code:'minimum_boss_dps'}]}],{}),null);fs.writeFileSync(xml,'changed');assert.equal(prototypeHandoff([row],{}),null);}finally{fs.rmSync(out,{recursive:true,force:true});}});
 

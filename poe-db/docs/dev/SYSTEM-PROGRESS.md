@@ -13,6 +13,10 @@
 
 - `node poe-db/scripts/agent.mjs mechanic build` regenerated the tracked mechanics source manifest and summary after the pinned `reference-store.mjs` hash drifted. `node poe-db/scripts/agent.mjs doctor --deep` now passes all checks. This is a data snapshot refresh only and does not change the mechanics catalog.
 
+## 20.12.2026 — four-task acceptance smoke
+
+- Offline `scoreboard run` on `jugg-ground-slam`, `necro-srs`, `occultist-essence-drain` and `saboteur-explosive-trap` completed in 2.03 minutes with 2,453 PoB calculations. Replay validity was 4/4, request-fit was 3 pass and 1 unknown on the budget, robustness was not checked, and certification was 0/4. Median yardstick ratio was 0.674. The artifact is `research/lab/acceptance-20261220-smoke/scoreboard.json`. This is a smoke measurement, not a full 10-task acceptance or proof of best-in-world strength.
+
 ## Редакция 8 — аудит перед ускорением
 
 Последнее сохранённое табло board-s10a использовало ту же модель, лимиты и задачи, что board-s9k, но другой корпус и код. Из 10 replay прошли 10, request_fit 9, certified 0. Семь robustness без критериев. На девяти совпадающих камнях медианы К3 по фиксированным знаменателям s9k составили 0.490 → 0.880, по s10a — 0.522 → 0.946. У 6 из 10 в s10a слабая группа сравнения. В Cyclone есть предупреждение о стоимости четырёх utility.

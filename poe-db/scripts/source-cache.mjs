@@ -5,7 +5,10 @@ import https from 'node:https';
 import {isIP} from 'node:net';
 import {dbRoot,atomicJson,readJson} from './workspace.mjs';
 
-export const hosts=new Set(['poe.ninja','pobb.in','api.pob.codes','pastebin.com','www.poebuilds.cc','www.reddit.com','mobalytics.gg','www.poe-vault.com','beta.craftofexile.com']);
+export const hosts=new Set(['poe.ninja','pobb.in','api.pob.codes','pastebin.com','www.poebuilds.cc','www.reddit.com','mobalytics.gg','www.poe-vault.com','beta.craftofexile.com','www.pathofexile.com','www.poewiki.net']);
+// Mechanics history (item legality): official patch notes/announcements threads and PoE Wiki pages only.
+const pathAllowed=u=>u.hostname==='www.pathofexile.com'?/^\/forum\/view-(thread\/\d+|forum\/(patch-notes|announcements))\/?$/.test(u.pathname)
+  :u.hostname==='www.poewiki.net'?/^\/(wiki\/[^/]+|index\.php)$/.test(u.pathname):true;
 // Local network fix (not a bypass of the source's own rules): some networks drop a host's published CDN addresses
 // (pobb.in on Cloudflare 188.114.96/97.x). An edge of the same CDN serves the same site by TLS SNI, so the request,
 // host name, certificate check and rate limits are unchanged. Opt-in only: env POE_SOURCE_RESOLVE="pobb.in=104.21.0.1"
@@ -36,6 +39,7 @@ function fetchVia(url,ip,headers){
 export async function cachedSource(url,{offline=false,minimumAgeMs=900000,maxBytes=20*1024*1024}={}) {
   const parsed=new URL(url);
   if(parsed.protocol!=='https:'||!hosts.has(parsed.hostname))throw new Error('Source host/protocol is not approved for this collector');
+  if(!pathAllowed(parsed))throw new Error('Only patch notes/announcements threads (pathofexile.com) and wiki pages (poewiki.net) are used from this host');
   if(parsed.hostname==='poe.ninja'&&!parsed.pathname.startsWith('/poe1/api/economy/')&&parsed.pathname!=='/docs/api')throw new Error('Only documented public economy endpoints are used; builds/profiles APIs are excluded');
   const key=createHash('sha256').update(url).digest('hex'),directory=path.join(dbRoot,'cache/research');
   fs.mkdirSync(directory,{recursive:true});

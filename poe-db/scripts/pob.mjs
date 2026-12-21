@@ -8,6 +8,7 @@ import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { dbRoot, readJson, atomicJson, hashFile } from './workspace.mjs';
 import { validateEditChanges } from './pob-changes.mjs';
 import { runPersistent, persistentEnabled } from './pob-pool.mjs';
+import { currentCalculationControl } from './calculation-control.mjs';
 
 // Windows PowerShell 5.1 and PowerShell 7+ are both supported; pwsh is preferred when present.
 let resolvedHost;
@@ -81,8 +82,18 @@ export function decodeBuild(input) {
   if (!root || !root.Build) throw new Error('Missing PathOfBuilding/Build');
   return { xml: text, root };
 }
+// Configuration inputs PoB 2.68 knows (pinned ConfigOptions.lua). Inputs saved by other PoB versions may carry keys
+// this version ignores on load; writing such a key through changes.config fails in the worker.
+let knownConfig = null;
+export function pobConfigVars() {
+  if (knownConfig) return knownConfig;
+  const text = fs.readFileSync(path.join(dbRoot, 'vendor/pob/src/Modules/ConfigOptions.lua'), 'utf8');
+  return (knownConfig = new Set([...text.matchAll(/\bvar\s*=\s*"([^"]+)"/g)].map(m => m[1])));
+}
 export function inspectBuild(input) {
-  const { root } = decodeBuild(input);
+  return inspectRoot(decodeBuild(input).root);
+}
+function inspectRoot(root) {
   const specs = asArray(root.Tree?.Spec);
   const skillSets=asArray(root.Skills?.SkillSet);
   const activeSkillSet=skillSets.find(set=>String(set.id)===String(root.Skills?.activeSkillSet))??skillSets[0];
@@ -115,9 +126,17 @@ export const scenarios = {
   unbuffed: { label: 'Reduced temporary buffs audit', config: { conditionKilledRecently: false, multiplierKilledRecently: 0, buffOnslaught: false, usePowerCharges: false, useFrenzyCharges: false, useEnduranceCharges: false },
     note: 'A partial stress scenario, not a guarantee that all temporary buffs are removed.' }
 };
-const selectedStats = ['FullDPS','CombinedDPS','CombinedAvg','TotalDPS','TotalDot','TotalDotDPS','IgniteDPS','TotalIgniteDPS','PoisonDPS','TotalPoisonDPS','BleedDPS','DecayDPS','AverageDamage','Speed','HitChance','CritChance','Life','LifeUnreserved','EnergyShield','Mana','ManaUnreserved',
-  'ManaCost','ManaPerSecondCost','ManaRegen','ManaRegenRecovery','ManaLeechGainRate','LifeRegen','LifeRegenRecovery','LifeLeechGainRate','Armour','Evasion','EffectiveMovementSpeedMod','FireResist','ColdResist','LightningResist','ChaosResist',
-  'BlockChance','SpellBlockChance','SpellSuppressionChance','PhysicalMaximumHitTaken','FireMaximumHitTaken','ColdMaximumHitTaken','LightningMaximumHitTaken','ChaosMaximumHitTaken','TotalEHP'];
+// Every output field resourceModel/pobUseRate (analysis-core.mjs) reads must be here: the generator runs without full
+// output, and a missing TotemPlacementSpeed/MineLayingSpeed/Repeats made its mana repair see a surplus that the full
+// replay turned into a deficit (S1: hiero +42.4 vs -47.7/s, progress/s1-mana-after-repair.md). Test: pob-output-fields.
+export const selectedStats = ['FullDPS','CombinedDPS','CombinedAvg','TotalDPS','TotalDot','TotalDotDPS','IgniteDPS','TotalIgniteDPS','PoisonDPS','TotalPoisonDPS','BleedDPS','DecayDPS','AverageDamage','Speed','HitChance','CritChance','Life','LifeUnreserved','EnergyShield','Mana','ManaUnreserved',
+  'ManaCost','ManaCostPayablePool','LifeCost','ESCost','ManaPerSecondCost','ManaRegen','ManaRegenRecovery','ManaLeechGainRate','LifeRegen','LifeRegenRecovery','LifeLeechGainRate','Armour','Evasion','EffectiveMovementSpeedMod','FireResist','ColdResist','LightningResist','ChaosResist',
+  'BlockChance','SpellBlockChance','SpellSuppressionChance','PhysicalMaximumHitTaken','FireMaximumHitTaken','ColdMaximumHitTaken','LightningMaximumHitTaken','ChaosMaximumHitTaken','TotalEHP',
+  'TotemPlacementSpeed','TrapThrowingSpeed','MineLayingSpeed','Repeats','ManaOnHitRate','MaxManaLeechRate','ManaRecoup','ManaOnKill',
+  'LifePerSecondCost','LifeOnHitRate','MaxLifeLeechRate','LifeRecoup','LifeOnKill','ESPerSecondCost','EnergyShieldRegenRecovery',
+  'EnergyShieldLeechGainRate','EnergyShieldOnHitRate','MaxEnergyShieldLeechRate','EnergyShieldRecoup','EnergyShieldOnKill',
+  // evidenceChecks (design-state.mjs): self/build degeneration (RF, Blood Rage) is only visible in these fields.
+  'TotalBuildDegen','NetLifeRegen','NetManaRegen','NetEnergyShieldRegen'];
 
 // variants / node_power: PoB comparison calculations (misc calculator) in one process; see pob-worker.lua.
 const nodeRefOk = r => r && typeof r === 'object' && Number.isInteger(r.node) && r.node > 0 && Object.keys(r).every(k => ['node','with_dependents'].includes(k)) && (r.with_dependents == null || typeof r.with_dependents === 'boolean');
@@ -145,18 +164,81 @@ export function validateVariants(changes) {
   if (changes.variant_keys != null && !changes.variants && !changes.node_power) throw new Error('variant_keys only with variants or node_power');
 }
 
+// Calculation contract: part of the cache key (cache/calculations/<id>) and the comparability stamp of every result
+// (calculation_contract_sha256; compareResults and analysis batches require equal values). It is the pinned PoB
+// source fingerprint plus an explicit adapter contract version, not hashes of the adapter files: an edit of the
+// adapter that does not change results keeps the cache.
+// RULE: bump ADAPTER_CONTRACT.version (and set pinned to null) in the same change whenever a result for the same
+// input, scenario and changes can differ: Lua output or semantics (pob-worker.lua, pob-runtime.lua, pob-edit.lua),
+// scenario definitions, change handling that alters what is calculated, fields or values written to the cached
+// result. Changes applied on read in display() (e.g. sorting engine_warnings) need no bump. When unsure, bump: a
+// reset costs time, a stale cache costs truth. Each result also records adapter_files_sha256 (hash of the adapter
+// files, the former contract) so results computed by different code under one version stay traceable.
+// Version 1 pinned the former file-hash contract value (adapter files as of 2026-12-09, commit fd25dfb).
+// Version 2: replace_items keeps item-granted skill groups in place and mainSocketGroup on the same group.
+export const ADAPTER_CONTRACT = Object.freeze({ version: 2, pinned: null });
+export function calculationContract(sourceFingerprint) {
+  const pin = ADAPTER_CONTRACT.pinned;
+  if (pin && pin.source_fingerprint === sourceFingerprint) return pin.contract_sha256;
+  return createHash('sha256').update(JSON.stringify({ source: sourceFingerprint, adapter_contract_version: ADAPTER_CONTRACT.version })).digest('hex');
+}
+const adapterFile = name => hashFile(path.join(dbRoot, 'scripts', name));
+// Former contract formula: every adapter file. Provenance only; it no longer keys the cache.
+export function adapterFilesSha256(sourceFingerprint) {
+  return createHash('sha256').update(JSON.stringify({ source: sourceFingerprint,
+    worker: adapterFile('pob-worker.lua'), host: adapterFile('pob-host.ps1'), host_server: adapterFile('pob-host-server.ps1'), pool: adapterFile('pob-pool.mjs'),
+    adapter: adapterFile('pob.mjs'), runtime: adapterFile('pob-runtime.lua'), edit: adapterFile('pob-edit.lua'), changes: adapterFile('pob-changes.mjs') })).digest('hex');
+}
+// Persistent hosts run the code they staged at start: they are keyed by the files they execute, so any edit of
+// these files starts fresh hosts (old ones retire when idle) without touching the cache.
+export function hostKey(sourceFingerprint) {
+  return createHash('sha256').update(JSON.stringify({ source: sourceFingerprint, worker: adapterFile('pob-worker.lua'), runtime: adapterFile('pob-runtime.lua'),
+    edit: adapterFile('pob-edit.lua'), host_server: adapterFile('pob-host-server.ps1') })).digest('hex');
+}
+// PoB fills its warning list partly from pairs() over string-keyed tables, whose order depends on the Lua hash seed
+// of the process (different hosts gave different orders for the same calculation). Lines are reported sorted.
+export const sortedWarnings = w => Array.isArray(w) ? [...w].sort() : w;
+const cacheIdOf = ({ xml, newBuild, scenario, changes, migrate, contract }) =>
+  createHash('sha256').update(JSON.stringify({ input:xml, newBuild, scenario, definition:scenarios[scenario], changes, migrate,contract })).digest('hex');
+// True when runPob({input, scenario, changes}) would be a cache hit; nothing is calculated or reserved.
+export function isCalculationCached({ input, scenario = 'imported', changes = {}, migrate = false }) {
+  const xml = decodeBuild(input).xml;
+  const id = cacheIdOf({ xml, newBuild: null, scenario, changes, migrate, contract: calculationContract(verifyEngine().source_fingerprint) });
+  const cache = path.join(dbRoot, 'cache/calculations', id);
+  return fs.existsSync(`${cache}.json`) && fs.existsSync(`${cache}.xml`);
+}
+
 // persistent: run on a pooled long-lived PoB host (pob-pool.mjs; default unless POB_PERSISTENT=0) or in one PoB
 // process per calculation. Both paths give the same result and share the calculation contract and cache.
-export function runPob({ input = null, scenario = 'imported', changes = {}, saveXml = null, full = false, timeout = 120000, migrate = false, newBuild = null, noCache = false, persistent = persistentEnabled() } = {}) {
+export function runPob(options = {}) {
+  return evaluatePob(options, currentCalculationControl());
+}
+
+// A batch has one immutable input. The caller has already reserved every distinct
+// change. This lookup never starts a calculation, writes an XML or bypasses validation.
+export function readCachedBatch(input, scenario, changesList, full) {
+  const { xml, root } = decodeBuild(input);
+  const shared = { xml, audit: inspectRoot(root), installed: verifyEngine() };
+  return changesList.map(changes => {
+    try { return evaluatePob({ scenario, changes, full }, null, shared); }
+    catch { return null; } // The ordinary worker reports invalid changes and unreadable entries.
+  });
+}
+
+function evaluatePob({ input = null, scenario = 'imported', changes = {}, saveXml = null, full = false, timeout = 120000, migrate = false, newBuild = null, noCache = false, persistent = persistentEnabled() }, control, shared = null) {
+  control?.reserve([changes]);
+  if (control) timeout = control.timeout(timeout);
   if (process.platform !== 'win32') throw new Error('This pinned runtime adapter currently supports Windows x64 only');
   if (!scenarios[scenario]) throw new Error(`Unknown scenario: ${scenario}`);
-  const allowed = ['config','custom_mods','enemy_mods','add_support','replace_items','gem_levels','selection','sets','tree','jewels','skills','remove_nodes','variants','node_power','variant_keys'];
+  const allowed = ['config','custom_mods','enemy_mods','add_support','replace_items','gem_levels','selection','sets','tree','jewels','skills','remove_nodes','variants','node_power','variant_keys','flask_report'];
   if(!changes||typeof changes!=='object'||Array.isArray(changes))throw new Error('Changes must be a JSON object');
   for (const key of Object.keys(changes)) if (!allowed.includes(key)) throw new Error(`Unsupported change: ${key}`);
   if(changes.selection!=null) {
     if(typeof changes.selection!=='object'||Array.isArray(changes.selection))throw new Error('selection must be an object');
     for(const [key,value]of Object.entries(changes.selection))if(!['tree_spec','item_set','skill_set','character_level','main_socket_group'].includes(key)||!Number.isInteger(value)||value<1||key==='character_level'&&value>100)throw new Error(`Invalid selection.${key}`);
   }
+  // flask_report: opt-in read-only report of every flask slot from PoB's own item tooltip (uptime from charge generation).
+  if(changes.flask_report!=null&&typeof changes.flask_report!=='boolean')throw new Error('flask_report must be boolean');
   for(const key of ['custom_mods','add_support'])if(changes[key]!=null&&typeof changes[key]!=='string')throw new Error(`${key} must be a string`);
   if(changes.config!=null&&(typeof changes.config!=='object'||Array.isArray(changes.config)))throw new Error('config must be an object');
   for(const [key,value]of Object.entries(changes.config??{}))if(!['number','boolean','string'].includes(typeof value)||(typeof value==='number'&&!Number.isFinite(value)))throw new Error(`Invalid configuration value: ${key}`);
@@ -190,22 +272,21 @@ export function runPob({ input = null, scenario = 'imported', changes = {}, save
   validateVariants(changes);
   validateEditChanges(changes);
   if (newBuild && input != null) throw new Error('newBuild cannot be combined with an input build');
-  const xml = input == null ? null : decodeBuild(input).xml;
-  const audit = xml ? inspectBuild(xml) : null;
+  const decoded = shared || input == null ? null : decodeBuild(input);
+  const xml = shared?.xml ?? decoded?.xml ?? null;
+  const audit = shared?.audit ?? (decoded ? inspectRoot(decoded.root) : null);
   if(migrate&&(!audit||!['3_28','3_29','3_30'].includes(audit.tree_version)||audit.tree_specs.some(s=>!['3_28','3_29','3_30'].includes(s.version))))throw new Error('Explicit migration supports standard 3_28/3_29/3_30 trees only');
   if (!migrate&&audit&&audit.tree_version!=='3_30') throw new Error('Calculation requires the standard 3_30 tree; archive older/Ruthless/unknown builds separately');
-  const lock = readJson(path.join(dbRoot, 'environment.lock.json'));
-  const installed=verifyEngine();
-  const contract=createHash('sha256').update(JSON.stringify({source:installed.source_fingerprint,
-    worker:hashFile(path.join(dbRoot,'scripts/pob-worker.lua')),host:hashFile(path.join(dbRoot,'scripts/pob-host.ps1')),
-    host_server:hashFile(path.join(dbRoot,'scripts/pob-host-server.ps1')),pool:hashFile(path.join(dbRoot,'scripts/pob-pool.mjs')),
-    adapter:hashFile(path.join(dbRoot,'scripts/pob.mjs')),runtime:hashFile(path.join(dbRoot,'scripts/pob-runtime.lua')),edit:hashFile(path.join(dbRoot,'scripts/pob-edit.lua')),
-    changes:hashFile(path.join(dbRoot,'scripts/pob-changes.mjs'))})).digest('hex');
-  const cacheId = createHash('sha256').update(JSON.stringify({ input:xml, newBuild, scenario, definition:scenarios[scenario], changes, migrate,contract })).digest('hex');
+  const installed=shared?.installed ?? verifyEngine();
+  const contract=calculationContract(installed.source_fingerprint);
+  const cacheId = cacheIdOf({ xml, newBuild, scenario, changes, migrate, contract });
   const cache = path.join(dbRoot,'cache/calculations',cacheId);
   const present = !noCache && fs.existsSync(`${cache}.json`) && fs.existsSync(`${cache}.xml`);
   function display(cached, wasCached) {
-    const answer = structuredClone(cached);
+    // A JSON cache read already owns a fresh object. Fresh calculations can
+    // still reference the caller's changes and must be detached.
+    const answer = wasCached ? cached : structuredClone(cached);
+    answer.engine_warnings = sortedWarnings(answer.engine_warnings);
     if (!full) answer.output = Object.fromEntries(selectedStats.filter(key => answer.output[key] !== undefined).map(key => [key,answer.output[key]]));
     if(!full&&answer.minion_output)answer.minion_output=Object.fromEntries(selectedStats.filter(key=>answer.minion_output[key]!==undefined).map(key=>[key,answer.minion_output[key]]));
     if(!full&&answer.migration)answer.migration={...answer.migration,detail:'Full node deltas are available with --full and in the cached result.',trees:answer.migration.trees.map(t=>({index:t.index,title:t.title,before_version:t.before_version,after_version:t.after_version,removed_nodes:t.removed.length,added_nodes:t.added.length,changed_nodes:t.changed.length}))};
@@ -218,7 +299,9 @@ export function runPob({ input = null, scenario = 'imported', changes = {}, save
     }
     return answer;
   }
-  if(present) return display(readJson(`${cache}.json`),true);
+  if(present) { control?.boundary(); return display(readJson(`${cache}.json`),true); }
+  if (shared) return null;
+  const lock = readJson(path.join(dbRoot, 'environment.lock.json'));
   const directory = path.join(dbRoot, 'vendor/pob/src');
   const jobName = `.agent-${randomUUID()}`, job = path.join(directory, jobName);
   fs.mkdirSync(job);
@@ -236,7 +319,7 @@ export function runPob({ input = null, scenario = 'imported', changes = {}, save
     const singleShot = () => spawnSync(host.file, hostArgs(path.join(dbRoot,'vendor/pob/runtime'),path.join(job,'launch.lua')),
       { cwd: directory, encoding: 'utf8', timeout, maxBuffer: 16 * 1024 * 1024, windowsHide: true, env: { ...process.env, CI: 'true' } });
     const child = persistent
-      ? runPersistent({ contract, powershell: host.file, workerFile: path.join(dbRoot,'scripts/pob-worker.lua'), requestPath: `${jobName}/request.json`, timeout, legacy: singleShot })
+      ? runPersistent({ contract: hostKey(installed.source_fingerprint), powershell: host.file, workerFile: path.join(dbRoot,'scripts/pob-worker.lua'), requestPath: `${jobName}/request.json`, timeout, legacy: singleShot })
       : singleShot();
     if (child.error || child.status !== 0 || !fs.existsSync(path.join(job,'result.json'))) {
       const combined = `${child.stderr ?? ''}\n${child.stdout ?? ''}`;
@@ -249,17 +332,19 @@ export function runPob({ input = null, scenario = 'imported', changes = {}, save
     const outputXml = fs.readFileSync(path.join(job,'result.xml'),'utf8');
     const output = result.output;
     answer = { game: 'poe1', patch: '3.30', engine: { name: 'Path of Building Community', version: lock.versions.pob, commit: lock.versions.pob_commit,...installed },calculation_contract_sha256:contract,
+      adapter_contract_version:ADAPTER_CONTRACT.version,adapter_files_sha256:adapterFilesSha256(installed.source_fingerprint),
       input_sha256: createHash('sha256').update(xml ?? (newBuild ? `new-build:${JSON.stringify(newBuild)}` : 'synthetic-fireball-control-v1')).digest('hex'),
       new_build: newBuild ?? undefined,
       adapter_sha256: hashFile(path.join(dbRoot,'scripts/pob-worker.lua')), scenario, scenario_definition: scenarios[scenario], changes,
       calculation_id: cacheId, computed_at: new Date().toISOString(), output, config: result.config, groups: result.groups, level: result.level,
-      unparsed_item_modifiers: result.unparsed_item_modifiers, unparsed_custom_mods: result.unparsed_custom_mods,
+      unparsed_item_modifiers: result.unparsed_item_modifiers, inactive_unparsed_item_modifiers: result.inactive_unparsed_item_modifiers, unparsed_custom_mods: result.unparsed_custom_mods,
       tree_version:result.tree_version,migration:result.migration,minion_output:result.minion_output,
       selection:result.selection,
       equipped_items:result.equipped_items,
+      ...(changes.flask_report?{flask_report:result.flask_report??null,flask_report_error:result.flask_report_error}:{}),
       applied_supports: result.applied_supports, explode_mods: result.explode_mods, skill_disabled_reason:result.skill_disabled_reason, removed_nodes: result.removed_nodes, variants: result.variants, main_skill: result.main_skill,
       conversion: result.conversion, active_skills: result.active_skills, card_export_error: result.card_export_error,
-      allocated_points:result.allocated_points,budget:result.budget,engine_warnings:result.engine_warnings,
+      allocated_points:result.allocated_points,budget:result.budget,engine_warnings:sortedWarnings(result.engine_warnings),
       class:result.class,ascendancy:result.ascendancy,edit_report:result.edit_report,
       tree_specs:result.tree_specs,item_sets:result.item_sets,skill_sets:result.skill_sets,
       interpretation:'CombinedDPS describes the selected main skill; for average-damage skills (e.g. Essence Drain) PoB leaves TotalDotDPS out of it, analyze uses hit + TotalDotDPS then. FullDPS requires configured skill groups and can be zero when not selected. Bloodline points are a subset of ascendancy_total. Costs and recovery require matching resource and scenario.',
@@ -275,6 +360,7 @@ export function runPob({ input = null, scenario = 'imported', changes = {}, save
     if (path.dirname(job) !== directory || !path.basename(job).startsWith('.agent-')) throw new Error('Invalid temporary job directory');
     fs.rmSync(job, { recursive: true, force: true });
   }
+  control?.boundary();
   return display(answer,false);
 }
 

@@ -3,20 +3,31 @@ name: poe-build-audit
 description: "Audit a local PoB build for PoE 1 3.30: verify scope, requirements, applied supports, configuration assumptions, resources and defense; use before trusting a guide or proposed build."
 ---
 
-Start with `node poe-db/scripts/agent.mjs pob inspect <local-file>`. URLs are not downloaded implicitly. Keep historical/Ruthless inputs separate from standard 3.30 calculations. Saved PlayerStat numbers are cached claims until recalculated.
+Follow [the audit procedure](../../../poe-db/docs/BUILDING.md). Options: `agent.mjs <group> <op> --help`.
 
-For old standard trees use explicit `pob migrate <old.xml> --save-xml <new.xml> --out <migration.json>`. Preserve the original, inspect node deltas and all tree counts, then audit the selected tree/item/skill sets. Never use a quarantined reference or describe a local migration as an author-validated current build. Keep minion statistics separate from player statistics and verify entity counts before totaling damage.
+## Import and scope
 
-Follow [the audit procedure](../../../poe-db/docs/BUILDING.md). Run `pob run` for the imported configuration and explicitly chosen stress scenario. Read the actual overrides: `sustained` and `unbuffed` change only their listed flags and do not remove every temporary effect.
+- `pob inspect <local-file>`; URLs are not downloaded implicitly. Saved `PlayerStat` numbers are claims until recalculated.
+- Old standard trees: `pob migrate <old.xml> --save-xml <new.xml> --out <migration.json>`; keep the original, check node deltas and every tree count. Never use a `quarantined` reference or call a local migration the author's current build. Ruthless/historical inputs stay separate.
+- Minion stats are not player stats; verify entity counts before totalling damage.
 
-Inspect engine warnings, unparsed item modifiers, applied supports, allocated points and resource cost/recovery. For each important condition record source, expected magnitude, uptime and evidence in the chosen encounter. Compare max hit by type, recovery, DoT exposure and series of hits; TotalEHP is scenario-dependent.
+## Recalculate and read
 
-For survival and damage against real content run `agent.mjs analyze report <xml> --md <file.md>` (map rares/bosses T16/T17, generic and every PoB boss skill preset, per-map-mod sweep), then `analyze encounter <xml> --enemy <type> --map-tier N --mods a,b` for the user's actual maps or bosses. Read `method` of every map mod: `translated`/`partial` are model translations, `not_modelled` mods and `build_checks` with `manual`/`risk` are not calculated and must be reported as open. The generic PoB monster hit is physical only; elemental mods show through max hit. Boss life is unknown unless the user gives `--enemy-life`.
+- `pob run` with the imported config and an explicit stress scenario; `sustained`/`unbuffed` change only their listed flags.
+- Read `engine_warnings`, unparsed item modifiers, applied supports, allocated points, resource cost vs recovery. A number can exist despite unmet requirements.
+- For each important condition: source, magnitude, uptime, evidence. Compare max hit by type, recovery, DoT, series of hits; TotalEHP depends on the scenario.
 
-To separate core architecture from replaceable choices run `agent.mjs analyze ablate <xml> --md <file.md>` (each main-group support, other skill group, item modifiers stripped to a plain base, keystone/notable/mastery removed one at a time; tiers core/major/minor/negligible/removal_improves). Do not call a component necessary because a strong build has it: cite its ablation tier. Single removals are not additive; check a package change with one combined run. negligible means only that the measured metrics did not move. Passive nodes are judged alone through PoB node comparison (remove_nodes); read with_dependents for the cost of the whole branch behind a bridge node. Check combat-condition sensitivity in the config rows and non-additive pairs with `analyze interactions <xml> --from <ablation.json>` (synergy/overlap). Summarize the build with `build card <xml> --ablation <json> --save`. Store the result with `lab import ablation <json> --build <id>` and audit conclusions as ledger hypotheses/evidence.
+## Content and stress
 
-Check completeness and basics, not only numbers: `agent.mjs analyze coverage <xml>` lists unused power layers (unspent points, masteries without effect, empty jewel/abyss/gem sockets and slots, flasks, anoint, eldritch implicits, open affixes without craft, quality, gems below 20/20, curse, free mana, movement/guard skill, Pantheon) with the command that values each; `corpus norms --check <xml>` compares mana/life sustain, attribute headroom, masteries, cluster jewels, automatic flasks and keystones with corpus builds of the same ascendancy and skill family (warnings, not failures: guides are not the optimum).
+- `analyze report <xml> --md f.md` (map rares/bosses, PoB boss presets, map-mod sweep); `analyze encounter <xml> --enemy <type> --map-tier N --mods a,b` for the user's content. Map-mod `method` `translated`/`partial` is a model; `not_modelled` and `manual`/`risk` checks are open items. Boss life is unknown without `--enemy-life`.
+- With a request file: `design robustness --xml <xml> --request <request.json> --budget-calcs N`; report `summary.overall`, `criteria` (`failed_in`, `unknown_in`), `missing_mandatory`, `export_valid`, then stress failures and `map_mods_to_avoid` as risks. `unknown` never passes.
 
-A numerical result can exist despite unmet gem requirements. Treat the control fixtures as synthetic and read their warnings. When a mechanism is unsupported, report the missing calculation and retain the hypothesis until separately tested.
+## What carries the build
 
-Separate findings into a concrete failure, an unverified assumption, and a supported result. Reference relevant cards and calculation IDs. Save only the compact findings and evidence in build state.
+- `analyze ablate <xml> --md f.md`: tiers core/major/minor/negligible/removal_improves. Cite the tier, not "strong builds have it". Single removals are not additive — test packages in one run; `negligible` means only that measured metrics did not move.
+- `analyze interactions <xml> --from <ablation.json>` for synergy/overlap; `build card <xml> --ablation <json> --save`; `lab import ablation <json> --build <id>`.
+- Completeness: `analyze coverage <xml>`; basics vs corpus: `corpus norms --check <xml>` (warnings, not failures).
+
+## Report
+
+Separate a concrete failure, an unverified assumption and a supported result. Cite mechanic cards and calculation IDs. Unsupported mechanisms are reported as missing calculations, the hypothesis stays open. Save only compact findings and evidence in build state.

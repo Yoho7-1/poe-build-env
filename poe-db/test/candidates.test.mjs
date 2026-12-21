@@ -83,7 +83,8 @@ test('support generation for the Fireball fixture is type-filtered and file-vali
   assert.equal(gen.target.mode, 'add');
   assert.ok(gen.active_skill.types.includes('Spell'));
   const names = gen.candidates.map(c => c.generated.support);
-  for (const n of ['Spell Echo', 'Controlled Destruction', 'Awakened Spell Echo']) assert.ok(names.includes(n), n);
+  for (const n of ['Spell Echo', 'Controlled Destruction']) assert.ok(names.includes(n), n);
+  assert.ok(!names.includes('Awakened Spell Echo'), 'Awakened supports are excluded by default since 3.28');
   for (const n of ['Melee Physical Damage', 'Multistrike', 'Minion Damage']) assert.ok(!names.includes(n), n);
   assert.ok(gen.excluded.some(e => e.name === 'Melee Physical Damage' && e.reason === 'required_type_missing'));
   validateCandidateFile({ candidates: gen.candidates });
@@ -132,4 +133,20 @@ test('engine: generated supports apply and generated unique text parses', { skip
   assert.equal(uni.ranking.length, 1);
   assert.equal(uni.ranking[0].verification.status, 'parsed');
   assert.match(uni.ranking[0].verification.equipped, /^Crown of Eyes/);
+});
+
+test('gem unique: PoB generated text for one gem, current version, base gem of a transfigured one', async () => {
+  const { gemUniqueRaw, gemUniqueTarget, uniqueItemText, pobUniques, GEM_UNIQUE } = await import('../scripts/analysis-candidates.mjs');
+  const lua = (await import('node:fs')).readFileSync(new URL('../vendor/pob/src/Data/Uniques/Special/Generated.lua', import.meta.url), 'utf8');
+  const raw = gemUniqueRaw(lua, 'Fireball');
+  assert.match(raw, /^Replica Dragonfang's Flight\nOnyx Amulet\n/);
+  assert.match(raw, /^\+3 to Level of all Fireball Gems$/m);
+  assert.match(raw, /\+\(5-10\)% to all Elemental Resistances/);
+  assert.doesNotMatch(raw, /10-15|\{version|^Version|^Variant/m);
+  assert.match(uniqueItemText(raw), /^Rarity: UNIQUE\n/);
+  assert.equal(gemUniqueRaw('', 'Fireball'), null);
+  assert.equal(pobUniques().has(GEM_UNIQUE), false); // a static text in a later PoB would replace this builder
+  assert.equal(gemUniqueTarget('Holy Flame Totem of Ire'), 'Holy Flame Totem');
+  assert.equal(gemUniqueTarget('Herald of Ash'), 'Herald of Ash');
+  assert.equal(gemUniqueTarget('No Such Gem'), null);
 });

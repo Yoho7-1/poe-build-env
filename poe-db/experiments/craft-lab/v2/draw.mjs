@@ -11,6 +11,21 @@ export function tierInfo(catalog, item, mod, tags = itemTags(catalog, item), ite
   const index = rows.findIndex(row => row.id === mod.id);
   return { tiers: rows, tier: index < 0 ? null : index + 1, count: rows.length };
 }
+// Tier of an essence-only mod measured on the natural ladder of its type (rule tier.essence_equivalent): the best
+// natural tier whose every stat minimum is not above the essence mod's minimum of the same stat. Null for other mods,
+// for stat sets that differ, and for negative ranges (direction unknown).
+export function essenceEquivalentTier(catalog, item, mod, tags = itemTags(catalog, item)) {
+  if (!mod?.is_essence_only || !mod.stats?.length) return null;
+  const { tiers } = tierInfo(catalog, item, mod, tags, 100);
+  const own = new Map(mod.stats.map(s => [s.id, s]));
+  for (let i = 0; i < tiers.length; i++) {
+    const stats = tiers[i].stats ?? [];
+    if (stats.length && stats.length === own.size && stats.every(s => own.has(s.id) && s.min >= 0 && own.get(s.id).min >= s.min)) return i + 1;
+  }
+  return null;
+}
+// Tier used by target conditions: natural ladder position, else the essence equivalent.
+export const conditionTier = (catalog, item, mod, tags = itemTags(catalog, item)) => tierInfo(catalog, item, mod, tags, 100).tier ?? essenceEquivalentTier(catalog, item, mod, tags);
 // Memory Strand / Foulborn cut (rules strands.cut, strands.foulborn). Returns null for no cut.
 export function cutDenominator(item, foulborn = false) {
   const s = item.memory_strands;
@@ -25,15 +40,53 @@ export function influenceModOf(catalog, item, mod, tags = itemTags(catalog, item
   return influencesOf(catalog, item).find(influence => entry?.tag === influenceTag(catalog, base, influence)) ?? null;
 }
 
+// The part of an affix pool that does not depend on the modifiers already on the item: eligible rows with their weights
+// for one base, tag set, level and cut. A simulation asks for the same few contexts thousands of times.
+const contextPools = new WeakMap();
+function contextRows(catalog, item, { base, tags, domain, itemLevel, D, ignoreLevel }) {
+  if (!contextPools.has(catalog)) contextPools.set(catalog, new Map());
+  const memo = contextPools.get(catalog), key = [base.id, domain, itemLevel, D, ignoreLevel, ...[...tags].sort()].join('|');
+  let rows = memo.get(key); if (rows) return rows;
+  rows = []; const seen = new Set(), tierCache = new Map();
+  for (const mod of catalog.candidates.get(domain + ':affix') ?? []) {
+    if (!mod || seen.has(mod.id)) continue; seen.add(mod.id);
+    if (!isAffix(mod) || mod.is_essence_only || /Royale/.test(mod.id) || (!ignoreLevel && mod.required_level > itemLevel)) continue;
+    let weight = firstWeight(mod.spawn_weights, tags, 0) * firstWeight(mod.generation_weights, tags, 100) / 100;
+    if (weight > 0 && D !== null) {
+      const type = mod.type + '|' + mod.generation_type;
+      if (!tierCache.has(type)) tierCache.set(type, tierInfo(catalog, item, mod, tags, itemLevel));
+      const info = tierCache.get(type), K = keptTiers(info.count, D), index = info.tiers.findIndex(row => row.id === mod.id);
+      if (index >= 0) { if (index >= K) continue; weight *= info.count / K; }
+    }
+    if (weight > 0) rows.push({ mod, row: Object.freeze({ id: mod.id, weight, side: mod.generation_type, groups: mod.groups, required_level: mod.required_level, text: mod.text ?? null }) });
+  }
+  if (memo.size > 2000) memo.clear();
+  memo.set(key, rows); return rows;
+}
 export function pool(catalog, item, options = {}) {
   const base = baseOf(catalog, item.base_id), tags = options.tags ?? itemTags(catalog, item), max = capacity(catalog, item), n = count(catalog, item), restrictions = meta(catalog, item);
   const existing = options.implicit ? item.implicits : item.mods;
   const ids = new Set(existing.map(roll => roll.id)), groups = new Set((options.implicit ? existing.filter(roll => options.block_implicit_groups) : existing).flatMap(roll => definition(catalog, roll).groups));
   const domain = options.domain ?? base.domain, itemLevel = options.item_level ?? item.item_level;
   const added = (options.added_mods ?? []).map(id => catalog.mods.get(id)).filter(Boolean);
-  const source = [...(catalog.candidates.get(domain + ':' + (options.implicit ? options.generation_type : 'affix')) ?? []), ...added];
   const D = options.cut === 'strands' ? cutDenominator(item) : options.cut === 'foulborn' ? cutDenominator(item, true) : null;
+  if (!options.implicit && !added.length) {
+    const full = !options.ignore_capacity && item.mods.length >= max.total, excludedIds = options.excluded_ids ?? [], excludedGroups = options.excluded_groups ?? [], rows = [];
+    if (!full) for (const { mod, row } of contextRows(catalog, item, { base, tags, domain, itemLevel, D, ignoreLevel: !!options.ignore_level })) {
+      if (ids.has(mod.id) || excludedIds.includes(mod.id) || mod.groups.some(group => groups.has(group) || excludedGroups.includes(group))) continue;
+      if (!options.ignore_capacity && n[mod.generation_type] >= max[mod.generation_type]) continue;
+      if (options.side && mod.generation_type !== options.side) continue;
+      if (options.tag && !mod.implicit_tags.includes(options.tag)) continue;
+      if (options.influence && influenceModOf(catalog, item, mod, tags) !== options.influence) continue;
+      if (options.influenced_only && !influenceModOf(catalog, item, mod, tags)) continue;
+      if (options.respect_tags !== false && ((restrictions.attack && mod.implicit_tags.includes('attack')) || (restrictions.caster && mod.implicit_tags.includes('caster')))) continue;
+      if (!options.weight) { rows.push(row); continue; }
+      const weight = row.weight * options.weight(mod); if (weight > 0) rows.push({ ...row, weight });
+    }
+    return { rows, total_weight: rows.reduce((sum, row) => sum + row.weight, 0), tags: [...tags].sort(), cut_denominator: D };
+  }
   const tierCache = new Map(), seen = new Set(), result = [];
+  const source = [...(catalog.candidates.get(domain + ':' + (options.implicit ? options.generation_type : 'affix')) ?? []), ...added];
   for (const mod of source) {
     if (!mod || seen.has(mod.id)) continue; seen.add(mod.id);
     const isAdded = added.includes(mod);

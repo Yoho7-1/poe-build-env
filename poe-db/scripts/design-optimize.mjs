@@ -21,7 +21,9 @@ import { readBuild, analyzeAutoUpgrades, generateCandidates, slotClasses, normal
 import { expandCandidates } from './analysis-upgrades.mjs';
 import { loadTree } from './tree-graph.mjs';
 import { createRecord, loadLedger, defaultLedger } from './lab.mjs';
-import { optimizeVariants, priceVariant, selectInBudget, withPriceContext } from './design-variants.mjs';
+import { optimizeVariants, priceVariant, withPriceContext } from './design-variants.mjs';
+import { calculatedState, verifyStateExport } from './design-state.mjs';
+import { atomicJson } from './workspace.mjs';
 
 const round = (v, d = 1) => v == null || !Number.isFinite(v) ? null : Math.round(v * 10 ** d) / 10 ** d;
 export function valuesOf(o = {}, minion = null) {
@@ -132,13 +134,15 @@ function applyStep(st, o, { phase, label, changes, extra = {} }) {
   if (fs.existsSync(next)) fs.rmSync(next);
   let run;
   try { run = runPob({ input: fs.readFileSync(st.current), scenario: o.scenario, changes, saveXml: next }); }
-  catch (e) { return { phase, result: 'apply_failed', label, error: e.message.slice(0, 300) }; }
+  catch (e) { if(e.stopped)throw e; return { phase, result: 'apply_failed', label, error: e.message.slice(0, 300) }; }
   const v = valuesOf(run.output, run.minion_output);
   const why = acceptApplied({ v, base: st.base, start: st.start, run, baseRun: st.baseRun, metric: o.metric, keep: o.keep });
+  const snapshot=calculatedState({xml:fs.readFileSync(next,'utf8'),run,scenario:o.scenario,parent:st.snapshot,accepted:why.length===0});
+  why.push(...snapshot.validation.failures);
   if (why.length) { fs.rmSync(next, { force: true }); return { phase, result: 'rejected_after_apply', label, reasons: why, gain_pct: round(objective(v, st.base, o.metric), 2) }; }
   const step = { phase, result: 'applied', label, gain_pct: round(objective(v, st.base, o.metric), 2), dps_pct: round(pct(v.dps, st.base.dps)), ehp_pct: round(pct(v.ehp, st.base.ehp)),
     maxhit_pct: round(pct(v.maxhit, st.base.maxhit)), mana: round(v.mana), xml: rel(next), calculation_id: run.calculation_id, ...extra, changes };
-  st.n++; st.current = next; st.base = v; st.baseRun = run;
+  st.n++; st.current = next; st.base = v; st.baseRun = run; st.snapshot=snapshot;
   return step;
 }
 
@@ -222,14 +226,16 @@ function upgradeStep(st, o, kind, slot = null) {
     const triggers = new Set([...pobGems().values()].filter(g => g.tags?.support && g.tags?.trigger).map(g => g.name));
     if (!build.groups[group - 1]?.gems.some(g => g.enabled && triggers.has(g.name))) blockedSupports = triggers;
   }
-  const pick = chooseUpgrade(res.ranking, { base: st.base, start: st.start, metric: o.metric, keep: o.keep, minGain: o.minGain, maxChaos: o.maxChaos, requirePrice: kind === 'uniques', changesById, blockedSupports });
+  const pick = chooseUpgrade(res.ranking, { base: st.base, start: st.start, metric: o.metric, keep: o.keep, minGain: o.minGain, maxChaos: o.maxChaos == null ? null : o.maxChaos-o.spentChaos, requirePrice: kind === 'uniques' || o.maxChaos != null, changesById, blockedSupports });
   if (!pick.best) return { phase, kind, slot, result: 'no_improving_feasible_upgrade', evaluated: pick.evaluated, top_blocked: pick.top_blocked };
   const r = pick.best.row;
   // WP11 variant model: what the step buys (the candidate's price spec), priced once at the end of the run.
   const spec = gen.candidates.find(c => c.id === r.id)?.price ?? null;
   const component = spec ? { kind: 'any', name: spec.name, variant: spec.variant ?? null } : kind === 'anoints' ? { kind: 'anoint', name: r.label, unpriced: 'oil combinations are not in the allowed poe.ninja categories' } : { kind: 'unpriced', name: r.label, unpriced: 'no price variant matched in the dated snapshot' };
-  return applyStep(st, o, { phase, label: r.label, changes: pick.best.changes,
+  const applied = applyStep(st, o, { phase, label: r.label, changes: pick.best.changes,
     extra: { kind, component, ...(slot ? { slot } : {}), candidate: r.id, predicted_gain_pct: round(pick.best.gain, 2), price_chaos: round(r.price?.chaos ?? null), verification: r.verification?.status, evaluated: pick.evaluated } });
+  if(applied.result==='applied' && o.maxChaos!=null)o.spentChaos += r.price?.chaos ?? 0;
+  return applied;
 }
 
 function itemSteps(st, o) {
@@ -246,16 +252,16 @@ function itemSteps(st, o) {
 // ---------- driver ----------
 export const phaseNames = ['tree', 'supports', 'items'];
 export function optimizeBuild({ file, scenario = 'sustained', metric = 'balanced', rounds = 3, keep = 0.97, radius = 4, maxSwaps = 3, phases = phaseNames, group = null, slots = null,
-  maxChaos = null, limit = 40, excludeAwakened = false, minGain = 0.5, concurrency = defaultConcurrency, out = null, record = false, ledger = defaultLedger() }) {
+  maxChaos = null, limit = 40, excludeAwakened = true, minGain = 0.5, concurrency = defaultConcurrency, out = null, record = false, ledger = defaultLedger() }) {
   for (const p of phases) if (!phaseNames.includes(p)) throw new Error(`Unknown phase ${p}; use ${phaseNames.join(',')}`);
-  const o = { scenario, metric, keep, radius, maxSwaps, group, slots, maxChaos, limit, excludeAwakened, minGain, concurrency };
+  const o = { scenario, metric, keep, radius, maxSwaps, group, slots, maxChaos, spentChaos:0, limit, excludeAwakened, minGain, concurrency };
   const started = Date.now();
   const input = path.resolve(file);
   const workDir = path.dirname(path.resolve(out ?? input));
   fs.mkdirSync(workDir, { recursive: true });
   const first = runPob({ input: fs.readFileSync(input), scenario });
   const start = valuesOf(first.output, first.minion_output);
-  const st = { current: input, start, base: start, baseRun: first, workDir, stem: path.basename(out ?? input, '.xml'), n: 0 };
+  const st = { current: input, start, base: start, baseRun: first, snapshot:calculatedState({xml:fs.readFileSync(input,'utf8'),run:first,scenario}), workDir, stem: path.basename(out ?? input, '.xml'), n: 0 };
   const steps = [];
   for (let c = 1; c <= rounds; c++) {
     const before = st.n;
@@ -266,14 +272,19 @@ export function optimizeBuild({ file, scenario = 'sustained', metric = 'balanced
     if (st.n === before) break; // a whole cycle without an applied step: local optimum for these moves
   }
   if (out && st.current !== input) fs.copyFileSync(st.current, path.resolve(out));
+  const exported=verifyStateExport({state:st.snapshot,expectedRun:st.baseRun,scenario,xml:fs.readFileSync(out&&st.current!==input?path.resolve(out):st.current,'utf8')});
+  st.baseRun=exported.run;st.base=valuesOf(exported.run.output,exported.run.minion_output);
+  const stateFile=path.join(workDir,`${st.stem}.state.json`);
+  atomicJson(stateFile,exported.state);
   const applied = steps.filter(s => s.result === 'applied');
   const report = { game: 'poe1', patch: '3.30', analysis: 'joint_optimize', metric, keep, phases, file: path.basename(file),
     result_xml: rel(out && st.current !== input ? path.resolve(out) : st.current),
+    result_valid:exported.valid,result_state:rel(stateFile),export_verification:{valid:exported.valid,differences:exported.differences,key:exported.state.key},
     start: { dps: round(start.dps, 0), ehp: round(start.ehp, 0), maxhit: round(start.maxhit, 0), mana: round(start.mana) },
     end: { dps: round(st.base.dps, 0), ehp: round(st.base.ehp, 0), maxhit: round(st.base.maxhit, 0), mana: round(st.base.mana) },
     change: { dps_pct: round(pct(st.base.dps, start.dps)), ehp_pct: round(pct(st.base.ehp, start.ehp)), maxhit_pct: round(pct(st.base.maxhit, start.maxhit)) },
-    applied: applied.length, steps,
-    variant_model: withPriceContext(ctx => { const vs = optimizeVariants(steps).map(v => priceVariant(v, ctx)); return { variants: vs.map(v => ({ id: v.id, label: v.label, resource: v.resource.key, gain: v.gain, cost_class: v.price.cost_class, exact_chaos: v.price.exact_chaos, estimated_chaos: v.price.estimated_chaos, unknown: v.price.unknown.length ? v.price.unknown : undefined })), selection: selectInBudget(vs, { budget: maxChaos != null ? { amount: maxChaos, currency: 'chaos' } : null, ctx }) }; }),
+    applied: applied.length, steps, monetary_budget: {limit_chaos:maxChaos,spent_chaos:o.spentChaos,scope:'Gross purchase costs of all applied steps, no resale credit'},
+    variant_model: withPriceContext(ctx => { const vs = optimizeVariants(steps).map(v => priceVariant(v, ctx)); return { variants: vs.map(v => ({ id: v.id, label: v.label, resource: v.resource.key, gain: v.gain, cost_class: v.price.cost_class, exact_chaos: v.price.exact_chaos, estimated_chaos: v.price.estimated_chaos, unknown: v.price.unknown.length ? v.price.unknown : undefined })), selection: {mode:maxChaos==null?'unpriced_applied_sequence':'budget_applied_sequence',budget_applied:maxChaos!=null,chosen:vs.map(v=>({id:v.id,label:v.label,resource:v.resource.key})),spent_chaos:maxChaos==null?null:o.spentChaos,limit_chaos:maxChaos,metrics_scope:'The full applied sequence was checked by PoB step by step; costs are gross purchases, not an independently reselected package',needs_price:maxChaos==null?vs.filter(v=>v.price.cost_class==='unknown').map(v=>v.id):[]} }; }),
     timing_s: round((Date.now() - started) / 1000),
     assumptions: [`Tree: up to ${maxSwaps} disjoint swaps per step (removal with its dependents for a reachable notable/keystone with its PoB path), checked together as one PoB variant; otherwise the best single swap.`,
       'Supports and items: candidates and ranking from analyze upgrades --auto (supports of the main group, trigger-tagged supports only if the group already has one, exceptional/awakened gems only with --max-chaos, uniques per slot only with --max-chaos and an observed price, amulet anoint); one candidate per step.',
@@ -313,21 +324,27 @@ export function replayOptimization(id, { out = null, ledger = defaultLedger() } 
     current = next;
   });
   if (out) fs.copyFileSync(current, path.resolve(out));
-  const v = run ? valuesOf(run.output, run.minion_output) : null;
+  const scenario=rec.data.options.scenario;
+  run ??= runPob({input:fs.readFileSync(current),scenario});
+  const exported=verifyStateExport({state:calculatedState({xml:fs.readFileSync(current,'utf8'),run,scenario}),expectedRun:run,scenario});
+  run=exported.run;
+  fs.writeFileSync((out?path.resolve(out):current)+'.state.json',JSON.stringify(exported.state,null,2));
+  const v = valuesOf(run.output, run.minion_output);
   const end = v && { dps: round(v.dps, 0), ehp: round(v.ehp, 0), maxhit: round(v.maxhit, 0), mana: round(v.mana) };
   return { analysis: 'joint_optimize_replay', record: id, steps: rec.data.steps.length, result_xml: rel(out ? path.resolve(out) : current), end, recorded_end: rec.data.end,
-    matches: end ? ['dps', 'ehp', 'maxhit'].every(k => Math.abs((end[k] ?? 0) - (rec.data.end[k] ?? 0)) <= Math.max(1, Math.abs(rec.data.end[k] ?? 0) * 0.001)) : null };
+    result_valid:exported.valid, export_verification:{valid:exported.valid,key:exported.state.key,differences:exported.differences},
+    matches: exported.valid && end ? ['dps', 'ehp', 'maxhit'].every(k => Number.isFinite(end[k]) && Number.isFinite(rec.data.end[k]) && Math.abs(end[k] - rec.data.end[k]) <= Math.max(1, Math.abs(rec.data.end[k]) * 0.001)) : false };
 }
 
 const listOpt = v => v == null ? null : String(v).split(',').map(s => s.trim()).filter(Boolean);
 export function optimizeCommand(args) {
-  const { positional, options } = flags(args, ['metric', 'rounds', 'keep', 'radius', 'out', 'scenario', 'concurrency', 'phases', 'max-swaps', 'group', 'slots', 'max-chaos', 'limit', 'min-gain', 'replay'], ['record', 'exclude-awakened']);
+  const { positional, options } = flags(args, ['metric', 'rounds', 'keep', 'radius', 'out', 'scenario', 'concurrency', 'phases', 'max-swaps', 'group', 'slots', 'max-chaos', 'limit', 'min-gain', 'replay'], ['record', 'include-awakened']);
   if (options.replay) return replayOptimization(options.replay, { out: options.out ?? null });
   if (positional[0] !== 'optimize' || !positional[1]) throw new Error(`Use ${Object.keys(optimizeHelp)[0]}`);
   const num = (k, d) => options[k] == null ? d : Number(options[k]);
   return optimizeBuild({ file: path.resolve(positional[1]), metric: options.metric ?? 'balanced', rounds: num('rounds', 3), keep: num('keep', 0.97), radius: num('radius', 4), maxSwaps: num('max-swaps', 3),
     phases: listOpt(options.phases) ?? phaseNames, group: num('group', null), slots: listOpt(options.slots), maxChaos: num('max-chaos', null), limit: num('limit', 40), minGain: num('min-gain', 0.5),
-    excludeAwakened: !!options['exclude-awakened'], scenario: options.scenario ?? 'sustained', concurrency: num('concurrency', defaultConcurrency), out: options.out ?? null, record: !!options.record });
+    excludeAwakened: !options['include-awakened'], scenario: options.scenario ?? 'sustained', concurrency: num('concurrency', defaultConcurrency), out: options.out ?? null, record: !!options.record });
 }
 export const optimizeHelp = {
   'design optimize <xml> [--phases tree,supports,items] [--rounds 3] [--metric balanced|dps|ehp] [--keep 0.97] [--radius 4] [--max-swaps 3] [--group N] [--max-chaos N] [--slots a,b] [--limit 40] [--exclude-awakened] [--out new.xml] [--record]':

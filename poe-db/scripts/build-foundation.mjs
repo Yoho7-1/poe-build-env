@@ -4,6 +4,7 @@
 // ManaRegenRecovery, Str/ReqStr, ...) and the PoB XML (mastery effects, item text); nothing is recomputed here.
 // foundationOf is pure: build (readBuild), output and equipped items (a PoB result), the loaded tree, keystones.
 import { flaskButtons } from './build-card.mjs';
+import { resourceModel } from './analysis-core.mjs';
 
 export const FOUNDATION_SCHEMA = 'foundation/1';
 const num = v => typeof v === 'number' && Number.isFinite(v) ? v : null;
@@ -25,8 +26,8 @@ export function manaProfile(o, { keystones = [], scope = 'player' } = {}) {
   else if (cost <= 0 && esCost > 0) primary = 'es_cost';
   else if (cost <= 0) primary = 'no_cost';
   else primary = Object.entries(rates).sort((a, b) => b[1] - a[1])[0][1] > 0 ? Object.entries(rates).sort((a, b) => b[1] - a[1])[0][0] : 'none';
-  const sustain = rates.regen + rates.leech - cost;
-  return { applies: scope !== 'minion' && cost > 0, primary, sources, cost_per_s: r1(cost), leech_per_s: r1(rates.leech), regen_per_s: r1(rates.regen), on_hit_per_s: r1(rates.on_hit),
+  const model = resourceModel(o), sustain = model.mana.net ?? (rates.regen + rates.leech + rates.on_hit - cost);
+  return { applies: scope !== 'minion' && cost > 0, primary, sources, cost_per_s: r1(model.mana.cost_per_s ?? cost), use_rate: model.use_rate, basis: model.basis, sustain_continuous_per_s: r1(model.mana.net_continuous), leech_per_s: r1(rates.leech), regen_per_s: r1(rates.regen), on_hit_per_s: r1(rates.on_hit),
     life_cost_per_s: r1(lifeCost), sustain_per_s: r1(sustain), leech_share: cost > 0 ? r1(rates.leech / cost) : null, regen_share: cost > 0 ? r1(rates.regen / cost) : null,
     unreserved: num(o.ManaUnreserved), reserved_pct: r1(o.ManaReservedPercent) };
 }

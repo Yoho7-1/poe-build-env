@@ -192,6 +192,10 @@ export function buildItem(input, cat = catalog()) {
     implicitRolls.push({ id: mod.id, kind: 'implicit', fractured: false, values: chosen.values, value_source: chosen.source });
   }
   item.implicits = implicitRolls.map(({ value_source, ...roll }) => roll);
+  const eldritch=implicitRolls.map(r=>cat.mods.get(r.id)).filter(m=>['searing_exarch_implicit','eater_of_worlds_implicit'].includes(m.generation_type));
+  for(const side of ['searing_exarch_implicit','eater_of_worlds_implicit'])if(eldritch.filter(m=>m.generation_type===side).length>1)violations.push({code:'duplicate_eldritch_side',detail:side});
+  if(eldritch.length&&item.influences.length)violations.push({code:'eldritch_influence_conflict',detail:'Eldritch implicits cannot coexist with Influence'});
+  if(eldritch.length&&!['Helmet','Body Armour','Gloves','Boots'].includes(base.item_class))violations.push({code:'eldritch_item_class',detail:base.item_class});
   ctx.tags = itemTags(cat, item);
 
   // Explicit natural and crafted mods.
@@ -280,6 +284,7 @@ export function buildItem(input, cat = catalog()) {
     item: { base: base.name, base_id: base.id, item_class: base.item_class, item_level: item.item_level, rarity: item.rarity, quality, influences: item.influences,
       capacity: max, used: n, crafted_limit: restrictions.crafted_limit,
       implicits: implicitRolls.map((roll, index) => ({ id: roll.id, values: roll.values, value_source: roll.value_source, lines: implicitText[index].lines })), mods: described },
+    acquisition:{status:violations.length?'fail':warnings.some(w=>['non_base_implicit','quality_above_20','essence_only','bench_unlock_assumed','non_equipment_domain'].includes(w.code))?'unknown':'pass',basis:'pool validation; special implicit source and acquisition costs require independent evidence'},
     violations, warnings,
     text: legal || allow ? text : null,
     changes: (legal || allow) && slot ? { replace_items: [{ slot, text }] } : null,

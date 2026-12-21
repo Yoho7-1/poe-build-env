@@ -40,6 +40,10 @@ node --test poe-db/experiments/craft-lab/v2/test/v2.test.mjs
 
 `preview --file s.json --action "Chaos Orb"` работает только на предмете под Hinekora's Lock: превью совпадает с результатом следующего применения этой валюты.
 
+## Маршруты (routes.mjs)
+
+`craftRoutes(catalog, scenario, {bench, harvest_tags, augments, fossil_pairs, assume})` строит политики craftsim для цели `min_tier` по типам: Harvest reforge с тегом, Harvest augment как финиш (Chaos, пока не выполнены остальные цели, затем add/remove нужного тега), Harvest swap сопротивления как финиш (только при `assume.harvest_swap_cost`), пары фоссилов в Potent Chaotic Resonator (фоссил, обнуляющий тег цели, исключается; пара оставляется, только если её доля целевых весов выше, чем у каждого фоссила по отдельности) и bench-финиш (`benchFinish`): цель дополняется crafted-модами, при двух крафтах сначала ставится multimod (суффикс), свободные слоты проверяет симуляция. Отсутствующее в 3.30 (remove/add Harvest, reforge с сохранением стороны) и неприменимое возвращается в `omitted` с причиной. Ранжирование — эвристика (`route.*`, conf model), а не шанс успеха; результат даёт только симуляция.
+
 ## Сценарий и цели
 
 Поля сценария: `item` (base, item_level, rarity, mods [id или {id, values, fractured, kind}], implicits?, influences, sockets {colours, links}, quality, quality_type, memory_strands, corrupted, cluster), `inventory` {id: item}, `seed`, `budget` (`null` означает без лимита; валюта, не указанная в заданном бюджете, получает лимит 0), `target`, `unlocked_recipes` (`null`, список или `"all_assumed"`), `start_cost`.

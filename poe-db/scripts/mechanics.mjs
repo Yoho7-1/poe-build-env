@@ -7,7 +7,7 @@ import { cards, sourceFiles } from '../mechanics/catalog.mjs';
 import { gaps, externalReferences } from '../mechanics/gaps.mjs';
 import { validatePrototype, specFromInspect } from './mechanic-validate.mjs';
 import { inspectBuild, runPob } from './pob.mjs';
-import { loadTree, readXmlSpec } from './tree-graph.mjs';
+import { loadTree, readXmlSpec, treeSpecFields } from './tree-graph.mjs';
 
 export function buildMechanics() {
   const lock = readJson(path.join(dbRoot,'environment.lock.json'));
@@ -100,14 +100,7 @@ export function mechanicValidate(file, { run = false, scenario = 'sustained', ru
     const result = run ? runPob({ input, scenario, full: true }) : null;
     spec = specFromInspect(inspectBuild(input), result);
     // Keystones and ascendancy notables of the active tree spec (pinned GGG tree), when the XML is plain 3.30.
-    try {
-      const xml = readXmlSpec(abs), t = loadTree();
-      if (!xml.treeVersion || xml.treeVersion === '3_30') {
-        const nodes = xml.nodes.map(id => t.nodes.get(id)).filter(Boolean);
-        spec.keystones = nodes.filter(n => n.type === 'keystone').map(n => n.name);
-        spec.ascendancy_nodes = nodes.filter(n => n.ascendancy && n.type === 'notable').map(n => n.name);
-      }
-    } catch { /* share code or non-3.30 tree: keystone rules stay unknown */ }
+    Object.assign(spec, treeSpecFields(input.toString('utf8')) ?? {}); // share code or non-3.30 tree: keystone rules stay unknown
     basis = run ? `pob inspect + active tree spec + pob run (${scenario})` : 'pob inspect + active tree spec (add --run for explode sources, curse limit, recovery and ascendancy points from PoB)';
   }
   const report = { game: 'poe1', patch: '3.30', file: path.basename(abs), basis, spec, ...validatePrototype(spec, { only: rules }) };

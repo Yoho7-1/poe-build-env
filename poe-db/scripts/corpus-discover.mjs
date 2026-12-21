@@ -41,24 +41,51 @@ export function linkLine(card) {
 }
 
 export const POE1_CLASSES = ['duelist', 'marauder', 'ranger', 'scion', 'shadow', 'templar', 'witch'];
+// Site's own cross-class filter pages (/poe1/<tag>?league=): the same feed API, other slices of the catalog, so builds the class
+// feeds do not reach (the class feeds stop early). 'miscellaneous' is the class page without a character class.
+export const POE1_TAGS = ['melee', 'projectile', 'spell', 'minion', 'totem', 'trap', 'mine', 'mageblood', 'headhunter', 'miscellaneous'];
+// Transient network errors (ECONNRESET, TLS drops) are retried with backoff; the 3.29/3.28 search once returned 0 cards because of them.
+export async function withRetry(fn, { tries = 4, baseMs = 2000 } = {}) {
+  let last;
+  for (let i = 0; i < tries; i++) {
+    try { return await fn(); } catch (e) { last = e; if (/HTTP 4\d\d/.test(String(e.message)) && !/429/.test(e.message)) break; if (i < tries - 1 && baseMs) await new Promise(r => setTimeout(r, baseMs * 2 ** i)); }
+  }
+  throw last;
+}
 // views: 'latest' and/or 'popular' (both are the site's own feed views); classes: class page slugs (the overall feed
 // is shorter than the sum of class pages). Each (view, page) feed is paged until a page has no wanted cards.
-export async function discoverPoebuilds({ league = 'covens', version = '3.30', maxPages = 20, out = null, delayMs = 1500, fetchSource = null, minimumAgeMs = 3600000, views = ['latest'], classes = [], untagged = false } = {}) {
+export async function discoverPoebuilds({ league = 'covens', version = '3.30', maxPages = 20, out = null, delayMs = 1500, fetchSource = null, minimumAgeMs = 3600000, views = ['latest'], classes = [], tags = [], retryMs = 2000, untagged = false, stopped=()=>false } = {}) {
   const fetcher = fetchSource ?? (await import('./source-cache.mjs')).cachedSource;
   const cards = new Map();
   let pages = 0;
+  let apiUnavailable=false;
   const feeds = [];
-  for (const view of views) for (const cls of classes.length ? classes : [null]) {
+  for (const view of views) for (const cls of [...(classes.length || tags.length ? classes : [null]), ...tags]) {
     let after = null, n = 0, stop = 'max_pages', found_new = 0;
-    while (n < maxPages) {
+    while (n < maxPages && !stopped()) {
       if (pages && delayMs) await new Promise(r => setTimeout(r, Math.max(1500, delayMs)));
       const q = new URLSearchParams({ view, path: `/poe1${cls ? `/${cls}` : ''}?league=${league}` });
       if (after) q.set('after', after);
-      const data = await fetcher(`${site}/api/builds?${q}`, { minimumAgeMs });
+      let data;
+      try {
+        if(apiUnavailable)throw new Error('feed API unavailable');
+        data=await withRetry(() => fetcher(`${site}/api/builds?${q}`, { minimumAgeMs }), { baseMs: retryMs });
+      }
+      catch(e){
+        apiUnavailable=true;
+        try{
+          const listing=await withRetry(() => fetcher(`${site}/poe1${cls?'/'+cls:''}?league=${encodeURIComponent(league)}`,{minimumAgeMs}), { baseMs: retryMs });
+          for(const c of parseFeedHtml(Buffer.from(listing.bytes).toString('utf8'),{version,untagged}))if(!cards.has(c.id)){cards.set(c.id,c);found_new++;}
+          pages++;n++;stop='public_listing_fallback';
+        }catch(fallbackError){stop='fetch_error: '+e.message+'; listing: '+fallbackError.message;}
+        break;
+      }
       const page = JSON.parse(Buffer.from(data.bytes).toString('utf8'));
       pages++; n++;
       const found = parseFeedHtml(page.html, { version, untagged });
       for (const c of found) if (!cards.has(c.id)) { cards.set(c.id, c); found_new++; }
+      const checkpoint=out??defaultDiscoverDirectory(version);fs.mkdirSync(checkpoint,{recursive:true});
+      fs.writeFileSync(path.join(checkpoint,'progress.json'),JSON.stringify({version,league,pages,cards:[...cards.values()]}));
       if (!found.length) { stop = 'no_cards_of_version'; break; }
       if (!page.hasMore || !page.lastId) { stop = 'feed_end'; break; }
       after = page.lastId;
@@ -79,18 +106,20 @@ export async function discoverPoebuilds({ league = 'covens', version = '3.30', m
 }
 
 export function discoverCommand(args) {
-  const { positional, options } = flags(args, ['league', 'version', 'max-pages', 'out', 'delay-ms', 'view', 'classes'], ['untagged']);
+  const { positional, options } = flags(args, ['league', 'version', 'max-pages', 'out', 'delay-ms', 'view', 'classes', 'tags'], ['untagged']);
   const [, sourceName] = positional;
-  if (sourceName !== 'poebuilds') throw new Error('Use corpus discover poebuilds [--league covens] [--version 3.30] [--max-pages 20] [--view latest,popular] [--classes all|witch,...] [--untagged] [--out dir] [--delay-ms 1500]');
+  if (sourceName !== 'poebuilds') throw new Error('Use corpus discover poebuilds [--league covens] [--version 3.30] [--max-pages 20] [--view latest,popular] [--classes all|witch,...] [--tags all|spell,...] [--untagged] [--out dir] [--delay-ms 1500]');
   const maxPages = Number(options['max-pages'] ?? 20);
   if (!Number.isInteger(maxPages) || maxPages < 1) throw new Error('--max-pages must be a positive integer');
   const views = String(options.view ?? 'latest').split(',').map(s => s.trim()).filter(Boolean);
   if (views.some(v => !['latest', 'popular'].includes(v))) throw new Error('--view must be latest, popular or both (comma-separated)');
   const classes = !options.classes ? [] : options.classes === 'all' ? POE1_CLASSES : options.classes.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
   if (classes.some(c => !POE1_CLASSES.includes(c))) throw new Error(`--classes must be all or of ${POE1_CLASSES.join(',')}`);
-  return discoverPoebuilds({ league: options.league ?? 'covens', version: options.version ?? '3.30', maxPages, out: options.out ? path.resolve(options.out) : null, delayMs: Number(options['delay-ms'] ?? 1500), views, classes, untagged: !!options.untagged });
+  const tags = !options.tags ? [] : options.tags === 'all' ? POE1_TAGS : options.tags.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+  if (tags.some(t => !POE1_TAGS.includes(t))) throw new Error(`--tags must be all or of ${POE1_TAGS.join(',')}`);
+  return discoverPoebuilds({ tags, league: options.league ?? 'covens', version: options.version ?? '3.30', maxPages, out: options.out ? path.resolve(options.out) : null, delayMs: Number(options['delay-ms'] ?? 1500), views, classes, untagged: !!options.untagged });
 }
 export const discoverHelp = {
   'corpus discover poebuilds [--league covens] [--version 3.30] [--max-pages 20] [--view latest,popular] [--classes all|witch,...] [--untagged] [--out dir] [--delay-ms 1500]':
-    'List PoB paste links of current-patch guides from the poebuilds.cc feed API (cached, >= 1.5 s between pages, each feed stops on a page without cards of the version); --view and --classes walk the site\'s own popular view and class pages (more builds than the overall feed), --untagged keeps league-filtered cards without a version tag (version_unverified; the importer checks the tree); writes index.json and links.txt for corpus add-list (default research/lab/sources/poebuilds-330); poe.ninja links skipped and counted'
+    'List PoB paste links of current-patch guides from the poebuilds.cc feed API (cached, >= 1.5 s between pages, each feed stops on a page without cards of the version); --view and --classes walk the site\'s own popular view and class pages (more builds than the overall feed), --tags walks the site cross-class filter feeds (melee, spell, minion, mageblood, miscellaneous...; other slices of the catalog), network errors are retried, --untagged keeps league-filtered cards without a version tag (version_unverified; the importer checks the tree); writes index.json and links.txt for corpus add-list (default research/lab/sources/poebuilds-330); poe.ninja links skipped and counted'
 };

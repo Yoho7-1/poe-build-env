@@ -7,13 +7,41 @@ import { nodeValue } from './design-blueprint.mjs';
 import { firstWeight } from '../experiments/craft-lab/engine.mjs';
 
 export const KIT_TIER = 3;
+// All kit probes use one pinned catalog and identical ilvl/tier bounds. Keep
+// source pools private. Choices, rolls, constraints and repairs remain per kit.
+const kitSources = new WeakMap();
+function sourceFor(cat, base) {
+  if (!kitSources.has(cat)) kitSources.set(cat, new Map());
+  const entries = kitSources.get(cat);
+  if (!entries.has(base)) entries.set(base, {});
+  return entries.get(base);
+}
+function kitTypes(cat, base) {
+  return sourceFor(cat, base).types ??= itemPool({ base, item_level: 84, tiers: 20, limit: 500 }, cat).types;
+}
+export function ordinaryJewelTexts(axes,family){
+ const cat=itemCatalog(),out=[];
+ for(const name of ['Cobalt Jewel','Crimson Jewel','Viridian Jewel']){
+  const base=resolveBase(cat,name),types=kitTypes(cat,base);
+  const sides={prefix:0,suffix:0},groups=new Set(),mods=[];
+  for(const t of types.map(t=>({...t,value:eldritchValue(t.tiers[Math.min(2,t.tiers.length-1)]?.text??'',axes,family)})).filter(t=>t.value>0).sort((a,b)=>b.value-a.value||a.type.localeCompare(b.type))){
+   if((sides[t.side]??2)>=2||t.groups.some(g=>groups.has(g)))continue;
+   const id=t.tiers[Math.min(2,t.tiers.length-1)].id;
+   const trial=buildItem({base,item_level:84,rarity:'rare',roll:'mid',mods:[...mods,id]},cat);
+   if(!trial.legal)continue;
+   mods.push(id);sides[t.side]++;t.groups.forEach(g=>groups.add(g));
+  }
+  if(mods.length){const item=buildItem({base,item_level:84,rarity:'rare',roll:'mid',mods},cat);if(item.legal&&!item.hypothetical)out.push({base:name,text:item.text});}
+ }
+ return out;
+}
 export const ARMOUR = {
   int: { Helmet: 'Hubris Circlet', 'Body Armour': 'Vaal Regalia', Gloves: 'Sorcerer Gloves', Boots: 'Sorcerer Boots' },
   str: { Helmet: 'Eternal Burgonet', 'Body Armour': 'Glorious Plate', Gloves: 'Titan Gauntlets', Boots: 'Titan Greaves' },
   dex: { Helmet: 'Lion Pelt', 'Body Armour': "Assassin's Garb", Gloves: 'Slink Gloves', Boots: 'Slink Boots' }
 };
 export const WEAPON_BASES = {
-  Bow: 'Thicket Bow', 'Two Hand Mace': 'Coronal Maul', Staff: 'Eclipse Staff', 'Two Hand Axe': 'Vaal Axe', 'Two Hand Sword': 'Exquisite Blade',
+  Bow: 'Thicket Bow', 'Two Hand Mace': 'Coronal Maul', Staff: 'Eclipse Staff', 'Two Hand Axe': 'Despot Axe', 'Two Hand Sword': 'Exquisite Blade',
   'One Hand Sword': 'Vaal Blade', 'One Hand Axe': 'Runic Hatchet', 'One Hand Mace': 'Behemoth Mace', Claw: 'Imperial Claw', Dagger: 'Ambusher', Wand: 'Imbued Wand', Sceptre: 'Void Sceptre'
 };
 const ATTR_TYPE = { str: 'Strength', dex: 'Dexterity', int: 'Intelligence' };
@@ -31,15 +59,16 @@ export const INTENTS = {
   minion_damage: [/^MinionDamageOnWeapon$/], minion_gem: [/^GlobalIncreaseMinionSpellSkillGemLevel$/], minion_speed: [/^MinionAttackSpeedAndCastSpeed$/], minion_crit: [/^MinionCriticalStrikeMultiplier$/], minion_life: [/^MinionLife$/],
   phys_pct: [/^LocalPhysicalDamagePercent$/, /^LocalIncreasedPhysicalDamagePercentAndAccuracyRating$/], phys_added: [/^LocalPhysicalDamage(TwoHand(ed)?)?$/],
   type_added: c => c.T === 'Physical' ? [] : [exact('Local' + c.T + 'Damage(TwoHand(ed)?)?')],
-  attack_speed: [/^LocalIncreasedAttackSpeed$/], attack_crit: [/^LocalCriticalStrikeChance$/], mana_regen: [/^ManaRegeneration$/],
+  attack_speed: [/^LocalIncreasedAttackSpeed$/], attack_crit: [/^LocalCriticalStrikeChance$/], mana_regen: [/^ManaRegeneration$/], life_regen: [/^LifeRegeneration$/],
   // Mana leech (WP11 mana repair when the corpus norm group sustains mana by leech): local leech on the weapon, global on jewellery.
   mana_leech_local: [/^ManaLeechLocalPermyriad$/, /^ManaLeechLocal$/], mana_leech: [/^ManaLeechPermyriad$/]
 };
 
 // Pure: choose one mod per intent from pool types [{type, side, groups, tiers:[{id,text}]}].
-export function pickMods(types, intents, ctx, tier = KIT_TIER) {
+export function pickMods(types, intents, ctx, tier = KIT_TIER, limit = 6) {
   const used = { prefix: 0, suffix: 0 }, groups = new Set(), mods = [], missing = [];
   for (const intent of intents) {
+    if (mods.length >= limit) break;
     const def = INTENTS[intent];
     if (!def) throw new Error(`Unknown kit intent ${intent}`);
     const pats = typeof def === 'function' ? def(ctx) : def;
@@ -53,6 +82,36 @@ export function pickMods(types, intents, ctx, tier = KIT_TIER) {
   }
   return { mods, missing };
 }
+
+// Two kit levels. strong: the default without a budget. affordable: a stated budget (or request.constraints.kit) asks for
+// commoner rares - lower tier, at most four affixes, no gem-level affix. Neither is a price: the ledger prices the result.
+export const KIT_LEVELS = { strong: { tier: KIT_TIER, limit: 5, planned: 6, banned: null }, affordable: { tier: 5, limit: 4, planned: 4, banned: /SkillGemLevel$/ } };
+export const kitLevelOf = request => request?.constraints?.kit ?? (Number.isFinite(request?.budget?.amount) ? 'affordable' : 'strong');
+const levelOf = name => { const l = KIT_LEVELS[name ?? 'strong']; if (!l) throw new Error(`Unknown kit level ${name}: strong|affordable`); return l; };
+// A generated rare stops at five explicit affixes: six wanted ones of this tier are not a realistic default item.
+export const KIT_MAX_MODS = 5;
+// Pure: add affix types in the given order to the open sides of an item.
+export function fillMods(types, mods, fill, tier = KIT_TIER, limit = KIT_MAX_MODS) {
+  const out = [...mods], groups = new Set(types.filter(t => mods.some(m => m.type === t.type)).flatMap(t => t.groups));
+  for (const name of fill) {
+    if (out.length >= limit) break;
+    const t = types.find(x => x.type === name);
+    if (!t || out.filter(m => m.side === t.side).length >= 3 || t.groups.some(g => groups.has(g))) continue;
+    const chosen = t.tiers[Math.min(tier, t.tiers.length) - 1];
+    out.push({ intent: 'fill', type: t.type, id: chosen.id, side: t.side, text: chosen.text }); t.groups.forEach(g => groups.add(g));
+  }
+  return out;
+}
+// Affix types that fit an open side of at least one kit item: [{type, side, text}].
+export function fillCandidates(args) {
+  const cat = itemCatalog(), ctx = kitContext(args), out = new Map(), level = levelOf(args.level);
+  for (const [, name, intents] of kitPlan(args)) {
+    const types = kitTypes(cat, resolveBase(cat, name)).filter(t => !level.banned?.test(t.type)), { mods } = pickMods(types, intents, ctx, level.tier, level.planned);
+    for (const t of types) if (!out.has(t.type) && fillMods(types, mods, [t.type], level.tier, level.limit).length > mods.length) out.set(t.type, { type: t.type, side: t.side, text: t.tiers[Math.min(level.tier, t.tiers.length) - 1].text });
+  }
+  return [...out.values()];
+}
+const kitContext = ({ attr, damageTypes }) => ({ T: damageTypes[0] ?? 'Physical', attr: ATTR_TYPE[attr] ?? 'Intelligence' });
 
 function resolveBase(cat, name) {
   if (cat.bases.has(name)) return name;
@@ -71,7 +130,7 @@ export function kitPlan({ attr, family, form, needAttrs = [], manaRegen = false,
   const dot = form === 'damage_over_time';
   const spec = [
     ['Helmet', form === 'minion' ? 'Bone Helmet' : armour.Helmet, ['life', 'res_fire', 'res_cold', ...na, ...(form === 'minion' ? ['minion_gem'] : [])]],
-    ['Body Armour', armour['Body Armour'], ['life', 'res_fire', 'res_lightning', ...na], 'B-B-B-B-B-B'],
+    ['Body Armour', armour['Body Armour'], ['life', 'res_fire', 'res_lightning', ...na], 'W-W-W-W-W-W'],
     ['Gloves', armour.Gloves, ['life', 'res_cold', 'res_lightning', ...na]],
     ['Boots', armour.Boots, ['life', 'movement', 'res_fire', 'res_cold', ...na]],
     ['Belt', 'Leather Belt', ['life', 'res_cold', 'res_lightning']],
@@ -111,8 +170,12 @@ export function flaskPlan({ attr, family, form }) {
   return [['Flask 1', 'Divine Life Flask', false], ['Flask 2', 'Quicksilver Flask', true], ['Flask 3', defence, true], ['Flask 4', offence, true], ['Flask 5', fifth, true]];
 }
 export const AUTO_FLASK_ENCHANT = 'Used when Charges reach full';
+// Endgame practice: the reactive life flask carries the Bleeding / Corrupted Blood immunity suffix. Top tier legal on
+// Divine Life Flask at ilvl 84: FlaskBleedCorruptingBloodImmunity4_ "of Assuaging" (required level 80), max roll 17 s.
+export const LIFE_FLASK_SUFFIX_LINES = ['Grants Immunity to Bleeding for 17 seconds if used while Bleeding', 'Grants Immunity to Corrupted Blood for 17 seconds if used while affected by Corrupted Blood'];
 export function flaskText(base, auto) {
-  return ['Rarity: MAGIC', base, 'Quality: 20', ...(auto ? ['Implicits: 1', `{crafted}${AUTO_FLASK_ENCHANT}`] : ['Implicits: 0'])].join('\n');
+  const mods = !auto && /Life Flask$/.test(base) ? LIFE_FLASK_SUFFIX_LINES : [];
+  return ['Rarity: MAGIC', base, 'Quality: 20', ...(auto ? ['Implicits: 1', `{crafted}${AUTO_FLASK_ENCHANT}`] : ['Implicits: 0']), ...mods].join('\n');
 }
 
 // WP5b item 5: eldritch implicits. Pool = RePoE mods with generation_type searing_exarch_implicit /
@@ -162,23 +225,41 @@ export function eldritchValue(text, axes, family) {
 
 const kitCache = new Map();
 // axes: generator scaling axes [{axis, pattern, weight}] (eldritch implicit choice); without axes no eldritch implicits.
-export function itemKit({ attr, family, damageTypes, form, needAttrs = [], manaRegen = false, manaLeech = false, axes = null }) {
-  const key = JSON.stringify({ attr, family, damageTypes, form, needAttrs, manaRegen, manaLeech, axes: axes?.map(a => [a.axis, a.weight]) ?? null });
+// Weapons and armour are always brought to 20% quality: whetstones and scraps are nearly free.
+export const QUALITY_SLOTS = new Set(['Weapon 1', 'Weapon 2', 'Helmet', 'Body Armour', 'Gloves', 'Boots']);
+const BENCH_SLOTS = new Set(['Ring 1', 'Ring 2', 'Amulet']);
+// Strongest bench recipe of an affix type for the item class.
+function benchMod(cat, itemClass, type) {
+  return [...cat.recipes.values()].filter(r => r.actions?.add_explicit_mod && r.item_classes.includes(itemClass)).map(r => cat.mods.get(r.actions.add_explicit_mod)).filter(m => m?.type === type)
+    .sort((a, b) => b.required_level - a.required_level || a.id.localeCompare(b.id))[0] ?? null;
+}
+export function itemKit({ attr, family, damageTypes, form, needAttrs = [], manaRegen = false, manaLeech = false, axes = null, fill = [], first = [], bench = [], eldritch = null, level = 'strong' }) {
+  // bench: [{type, count}] one crafted affix on `count` pieces of jewellery; eldritch: {slot: type} a wanted implicit.
+  // first: [{type, count}] affixes a later choice needs (attributes of a utility gem) on `count` items, before the fill.
+  const key = JSON.stringify({ fill, first, bench, eldritch, level, attr, family, damageTypes, form, needAttrs, manaRegen, manaLeech, axes: axes?.map(a => [a.axis, a.weight]) ?? null });
   if (kitCache.has(key)) return kitCache.get(key);
   const cat = itemCatalog(), notes = [];
-  const ctx = { T: damageTypes[0] ?? 'Physical', attr: ATTR_TYPE[attr] ?? 'Intelligence' };
-  const replace_items = [], bases = [];
+  const ctx = kitContext({ attr, damageTypes });
+  const replace_items = [], bases = [], need = first.map(x => ({ ...x })), crafts = bench.map(x => ({ ...x })), lv = levelOf(level);
   for (const [slot, name, intents, sockets] of kitPlan({ attr, family, form, needAttrs, manaRegen, manaLeech })) {
     const base = resolveBase(cat, name);
-    let types = itemPool({ base, item_level: 84, tiers: 20, limit: 500 }, cat).types;
-    let mods, missing, r, implicits;
-    const eld = axes?.length && ELDRITCH_SLOTS.includes(slot) ? pickEldritch(eldritchPool(cat, base), text => eldritchValue(text, axes, family)) : null;
+    let types = kitTypes(cat, base).filter(t => !lv.banned?.test(t.type));
+    let mods, missing, r, implicits, craft = BENCH_SLOTS.has(slot) ? crafts.map(b => b.count > 0 ? benchMod(cat, cat.bases.get(base).item_class, b.type) : null).find(Boolean) ?? null : null;
+    const pool = axes?.length && ELDRITCH_SLOTS.includes(slot) ? (sourceFor(cat, base).implicits ??= eldritchPool(cat, base)) : null;
+    const eld = pool ? pickEldritch(pool, text => eldritchValue(text, axes, family)) : null;
+    if (eld && eldritch?.[slot]) { const want = pool.find(e => e.type === eldritch[slot]); if (want) eld[want.side] = { ...want }; }
     if (eld) implicits = Object.values(eld).map(e => e.id);
     // A type the builder cannot export (violation names the mod) is removed from the pool and the intent re-picked.
     for (let attempt = 0; attempt < 8; attempt++) {
-      ({ mods, missing } = pickMods(types, intents, ctx));
-      r = buildItem({ base, item_level: 84, rarity: 'rare', roll: 'mid', mods: mods.map(m => m.id), sockets, ...(implicits ? { implicits } : {}) }, cat);
+      ({ mods, missing } = pickMods(types, intents, ctx, lv.tier, lv.planned));
+      for (const n of need) if (n.count > 0) mods = fillMods(types, mods, [n.type], lv.tier, lv.limit);
+      if (craft && (mods.length >= lv.limit || mods.filter(m => m.side === craft.generation_type).length >= 3)) craft = null;
+      // The crafted affix takes one of the open places of the item.
+      const room = lv.limit - (craft ? 1 : 0), held = craft ? [{ intent: 'bench', type: craft.type, side: craft.generation_type }] : [];
+      if (fill.length) mods = fillMods(types, [...held, ...mods], fill, lv.tier, room + held.length).filter(m => m.intent !== 'bench');
+      r = buildItem({ base, item_level: 84, rarity: 'rare', roll: 'mid', quality: QUALITY_SLOTS.has(slot) ? 20 : 0, mods: mods.map(m => m.id), ...(craft ? { crafted: [craft.id] } : {}), sockets, ...(implicits ? { implicits } : {}) }, cat);
       if (r.legal) break;
+      if (craft && r.violations.some(v => v.mod === craft.id)) { craft = null; continue; }
       const bad = new Set(r.violations.map(v => mods.find(m => m.id === v.mod)?.type).filter(Boolean));
       if (!bad.size) break;
       notes.push(`${slot} ${name}: skipped ${[...bad].join(', ')} (${r.violations.map(v => v.code).join(', ')})`);
@@ -186,6 +267,8 @@ export function itemKit({ attr, family, damageTypes, form, needAttrs = [], manaR
     }
     if (missing.length) notes.push(`${slot} ${name}: no legal ${missing.join(', ')}`);
     if (!r.legal) throw new Error(`Kit item ${name} illegal: ${r.violations.map(v => `${v.code} ${v.detail ?? ''}`).join('; ').slice(0, 300)}`);
+    for (const n of need) if (n.count > 0 && mods.some(m => m.type === n.type && m.intent === 'fill')) n.count--;
+    if (craft) crafts.find(b => b.type === craft.type).count--;
     replace_items.push({ slot, text: r.text });
     bases.push(`${slot}: ${name} (${mods.map(m => m.type).join(', ')})${eld ? ` + eldritch ${Object.values(eld).map(e => e.type).join(' / ')}` : ''}`);
   }

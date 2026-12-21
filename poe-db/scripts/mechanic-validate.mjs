@@ -1,7 +1,7 @@
 // WP9: executable preconditions/conflicts from mechanic cards, for build prototypes (WP5 generator) and saved builds.
 // Offline: works on a small prototype spec, or on `pob inspect` output (+ optional `pob run` result). The rules are
-// pure functions of the spec; only `skill_source_required` reads the pinned skill snapshot (read-only, memoized,
-// injectable as `spec.source_catalog`).
+// pure functions of the spec plus the pinned skill snapshot (read-only, memoized; injectable as `spec.source_catalog`,
+// `spec.curse_kinds`, `spec.charge_source_gems`): curses, corpse skills, entity sources and charge sources come from it.
 //
 // Prototype spec (all fields optional; a missing field makes dependent rules return "unknown", never "pass"):
 // { ascendancy: 'Occultist', ascendancy_nodes: ['Profane Bloom', ...], keystones: ['Mind Over Matter', ...],
@@ -17,20 +17,19 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { classifySkill } from './build-card.mjs';
+import { DEFAULT_USE_RATE } from './analysis-core.mjs';
 
-// Curse gems of 3.30 (hexes and marks). Marks are curses but cannot be supported by Blasphemy (hex-only aura curse).
-export const hexes = ['Frostbite', 'Flammability', 'Conductivity', 'Vulnerability', 'Despair', 'Elemental Weakness', 'Enfeeble', 'Temporal Chains', 'Punishment'];
-export const marks = ["Assassin's Mark", "Poacher's Mark", "Warlord's Mark", "Sniper's Mark"];
-const curseAppliers = ['Blasphemy', 'Hextouch', 'Curse On Hit', 'Bane', 'Impending Doom'];
-const corpseSkills = ['Detonate Dead', 'Volatile Dead', 'Corpse Pact', 'Cremation', 'Unearth', 'Desecrate', 'Dark Pact', 'Bodyswap'];
-const corpseMakers = ['Desecrate', 'Unearth', 'Cremation'];
-// Gems/supports that generate power charges in a common way; tree and item sources are not listed (rule says unknown).
+// Curses (hexes and marks) come from the pinned skill types (`curseKinds`, audit #12); corpse users/makers from the
+// derived entity catalog (`Corpse`, audit #16). Charge sources: stat ids of the pinned gems (`chargeSourceGems`,
+// audit #17) plus this fallback for gems whose charge gain is a base effect without such a stat (Frenzy).
+// Ancestral Warchief is no reward since 3.25 and is not listed.
 const powerChargeGems = /of Power|Assassin's Mark|Power Charge On Critical|Charged Traps|Kinetic Instability|Inspiration/i;
 const frenzyChargeGems = /Frenzy|Poacher's Mark|Blood Rage|Chain Hook/i;
-const enduranceChargeGems = /Enduring Cry|Endurance Charge on Melee Stun|Warlord's Mark|Ancestral Warchief|Infernal Cry|Seismic Cry/i;
+const enduranceChargeGems = /Enduring Cry|Endurance Charge on Melee Stun|Warlord's Mark|Infernal Cry|Seismic Cry/i;
+const CHARGE_GAIN = /(?:^|_)(?:add|gain|grant|granted)(?:_|$)/;
 
 const baseName = n => String(n ?? '').replace(/ of (Power|Ruin|Siphoning|Ire|Conflux|Fission|Expulsion|Instability|Dirt|Penetration|Storms|Transference|Weaponry)$/i, '').trim();
-const isCurse = n => hexes.includes(baseName(n)) || marks.includes(baseName(n));
+const kindOf = (map, n) => map.get(String(n)) ?? map.get(baseName(n)) ?? null;
 const enabledGroups = spec => (spec.skills ?? []).filter(s => s.enabled !== false && s.enabled !== 'false');
 const lower = list => (list ?? []).map(x => String(x).toLowerCase());
 
@@ -187,6 +186,75 @@ export function sourceCatalog() {
   return catalogCache;
 }
 
+// Entities a skill needs from another skill group (it does not provide them itself); null without the snapshot.
+export function externalSourceNeeds(key, { catalog = sourceCatalog() } = {}) {
+  if (!catalog) return null;
+  const own = catalog.providesOf(key);
+  return catalog.requirementsOf(key).filter(r => !own.has(r.entity));
+}
+
+// Attributes each gem requires, from the snapshot's static.stat_requirements (0 = none, null = a level-dependent
+// amount). Keyed by gem id and name; null without the snapshot.
+let attrCache;
+export function gemAttributeRequirements() {
+  if (attrCache !== undefined) return attrCache;
+  attrCache = null;
+  try {
+    const file = fileURLToPath(new URL('../data/knowledge-3.30.sqlite', import.meta.url));
+    if (!fs.existsSync(file)) return attrCache;
+    const db = new DatabaseSync(file, { readOnly: true }), out = new Map();
+    try {
+      for (const row of db.prepare("SELECT id, name, payload_json FROM records WHERE category='gems'").all()) {
+        const p = JSON.parse(row.payload_json), req = p.static?.stat_requirements;
+        if (!req) continue;
+        const attrs = ['str', 'dex', 'int'].filter(a => req[a] !== 0 && req[a] !== undefined);
+        for (const key of [row.id, row.name, p.display_name].filter(Boolean)) out.set(key, attrs);
+      }
+    } finally { db.close(); }
+    attrCache = out;
+  } catch { attrCache = null; }
+  return attrCache;
+}
+
+// Gem rows of the knowledge snapshot, read once; null without it.
+let gemRowsCache;
+function gemRows() {
+  if (gemRowsCache !== undefined) return gemRowsCache;
+  gemRowsCache = null;
+  try {
+    const file = fileURLToPath(new URL('../data/knowledge-3.30.sqlite', import.meta.url));
+    if (!fs.existsSync(file)) return gemRowsCache;
+    const db = new DatabaseSync(file, { readOnly: true });
+    try { gemRowsCache = db.prepare("SELECT id, name, payload_json FROM records WHERE category='gems'").all().map(r => ({ id: r.id, name: r.name, payload: JSON.parse(r.payload_json) })); } finally { db.close(); }
+  } catch { gemRowsCache = null; }
+  return gemRowsCache;
+}
+// Gem name/id -> 'hex' | 'mark' for skills of type AppliesCurse (Bane and Hexblast carry Hex without applying a curse).
+export function curseKinds(rows = gemRows()) {
+  if (!rows) return null;
+  const out = new Map();
+  for (const { id, name, payload } of rows) {
+    const t = payload.active_skill?.types ?? [];
+    if (!t.includes('AppliesCurse')) continue;
+    const kind = t.includes('Mark') ? 'mark' : t.includes('Hex') ? 'hex' : null;
+    if (kind) for (const key of [id, name]) out.set(key, kind);
+  }
+  return out;
+}
+// Charge type -> gem names whose stat ids gain/grant that charge (a stat scaling per charge is not a source).
+export function chargeSourceGems(rows = gemRows()) {
+  if (!rows) return null;
+  const out = { power: new Set(), frenzy: new Set(), endurance: new Set() };
+  for (const { name, payload } of rows) {
+    const ids = new Set(), walk = o => { if (!o || typeof o !== 'object') return; if (Array.isArray(o)) return o.forEach(walk); if (typeof o.id === 'string') ids.add(o.id); Object.values(o).forEach(walk); };
+    walk(payload);
+    for (const id of ids) for (const type of Object.keys(out)) if (CHARGE_GAIN.test(id) && new RegExp(`(?:^|_)${type}_charges?(?:_|$)`).test(id) && !new RegExp(`per_(?:\\w+_)?${type}_charge`).test(id)) out[type].add(name);
+  }
+  return out;
+}
+const curseCatalog = spec => spec.curse_kinds ?? curseKinds();
+const cursesOf = (spec, kinds) => enabledGroups(spec).flatMap(g => g.gems ?? []).filter(n => kindOf(kinds, n));
+
 export const rules = {
   // Profane Bloom: cursed enemies killed explode. No curse source = no explosions (PoB keeps the explosion group anyway).
   profane_bloom_curse(spec) {
@@ -194,7 +262,9 @@ export const rules = {
     const has = nodes.includes('profane bloom') || explode.includes('profane bloom');
     if (!has) return result('profane_bloom_curse', 'curse-limit', 'on_kill_explosions', spec.ascendancy_nodes || spec.explode_sources ? 'not_applicable' : 'unknown', 'Profane Bloom not in ascendancy_nodes/explode_sources.');
     if (!spec.skills) return result('profane_bloom_curse', 'curse-limit', 'on_kill_explosions', 'unknown', 'No skills in the prototype.');
-    const curses = enabledGroups(spec).flatMap(g => g.gems ?? []).filter(isCurse);
+    const kinds = curseCatalog(spec);
+    if (!kinds) return result('profane_bloom_curse', 'curse-limit', 'on_kill_explosions', 'unknown', 'Pinned skill data unavailable: curse gems not identifiable.');
+    const curses = cursesOf(spec, kinds);
     const fromItems = lower(spec.items).some(i => /curse enemies|hextouch|curse on hit/.test(i));
     if (curses.length) return result('profane_bloom_curse', 'curse-limit', 'on_kill_explosions', 'pass', `Curse source: ${[...new Set(curses)].join(', ')}.`);
     return result('profane_bloom_curse', 'curse-limit', 'on_kill_explosions', fromItems ? 'warn' : 'fail', fromItems ? 'No curse gem; an item may curse - verify.' : 'Profane Bloom without any curse: explosions never happen (PoB still lists the group).');
@@ -202,7 +272,9 @@ export const rules = {
   // More distinct curses than the curse limit: only `limit` apply at once.
   curse_limit(spec) {
     if (!spec.skills) return result('curse_limit', 'curse-limit', 'curse_application', 'unknown', 'No skills in the prototype.');
-    const curses = [...new Set(enabledGroups(spec).flatMap(g => g.gems ?? []).filter(isCurse).map(baseName))];
+    const kinds = curseCatalog(spec);
+    if (!kinds) return result('curse_limit', 'curse-limit', 'curse_application', 'unknown', 'Pinned skill data unavailable: curse gems not identifiable.');
+    const curses = [...new Set(cursesOf(spec, kinds).map(baseName))];
     const limit = Number.isInteger(spec.curse_limit) ? spec.curse_limit : 1;
     if (!curses.length) return result('curse_limit', 'curse-limit', 'curse_application', 'not_applicable', 'No curse gems.');
     if (curses.length <= limit) return result('curse_limit', 'curse-limit', 'curse_application', 'pass', `${curses.length} curse(s) within limit ${limit}${spec.curse_limit == null ? ' (default 1; tree/items may raise it)' : ''}.`);
@@ -213,8 +285,10 @@ export const rules = {
     if (!spec.skills) return result('blasphemy_hex', 'curse-limit', 'curse_application', 'unknown', 'No skills in the prototype.');
     const groups = enabledGroups(spec).filter(g => (g.gems ?? []).some(n => baseName(n) === 'Blasphemy'));
     if (!groups.length) return result('blasphemy_hex', 'curse-limit', 'curse_application', 'not_applicable', 'No Blasphemy.');
-    const bad = groups.filter(g => !(g.gems ?? []).some(n => hexes.includes(baseName(n))));
-    const markGroups = groups.filter(g => (g.gems ?? []).some(n => marks.includes(baseName(n))));
+    const kinds = curseCatalog(spec);
+    if (!kinds) return result('blasphemy_hex', 'curse-limit', 'curse_application', 'unknown', 'Pinned skill data unavailable: hexes not identifiable.');
+    const bad = groups.filter(g => !(g.gems ?? []).some(n => kindOf(kinds, n) === 'hex'));
+    const markGroups = groups.filter(g => (g.gems ?? []).some(n => kindOf(kinds, n) === 'mark'));
     if (bad.length) return result('blasphemy_hex', 'curse-limit', 'curse_application', 'fail', `Blasphemy without a hex in group(s): ${bad.map(g => g.label ?? '?').join(', ')}${markGroups.length ? ' (marks cannot be supported by Blasphemy)' : ''}.`);
     return result('blasphemy_hex', 'curse-limit', 'curse_application', markGroups.length ? 'warn' : 'pass', markGroups.length ? 'Mark linked to Blasphemy is not supported by it.' : 'Blasphemy links a hex.');
   },
@@ -237,10 +311,12 @@ export const rules = {
   // Corpse skills need corpses: boss fights and the first pack have none without a corpse maker.
   corpse_source(spec) {
     if (!spec.skills) return result('corpse_source', 'uptime', 'corpse_availability', 'unknown', 'No skills in the prototype.');
-    const gems = enabledGroups(spec).flatMap(g => g.gems ?? []).map(baseName);
-    const users = gems.filter(n => corpseSkills.includes(n) && !corpseMakers.includes(n));
+    const catalog = spec.source_catalog ?? sourceCatalog();
+    if (!catalog) return result('corpse_source', 'uptime', 'corpse_availability', 'unknown', 'Pinned skill data unavailable: corpse skills not identifiable.');
+    const gems = enabledGroups(spec).flatMap(g => g.gems ?? []).map(String);
+    const makers = gems.filter(n => catalog.providesOf(n).has('Corpse'));
+    const users = gems.filter(n => !makers.includes(n) && catalog.requirementsOf(n).some(r => r.entity === 'Corpse'));
     if (!users.length) return result('corpse_source', 'uptime', 'corpse_availability', 'not_applicable', 'No corpse-consuming skill.');
-    const makers = gems.filter(n => corpseMakers.includes(n));
     return makers.length ? result('corpse_source', 'uptime', 'corpse_availability', 'pass', `Corpse maker: ${makers.join(', ')}.`)
       : result('corpse_source', 'uptime', 'corpse_availability', 'warn', `${[...new Set(users)].join(', ')} without Desecrate/Unearth: no corpses at bosses or the first pack.`);
   },
@@ -280,13 +356,31 @@ export const rules = {
     return n <= 8 ? result('ascendancy_budget', 'ascendancy-budget', null, 'pass', `${n} of 8 ascendancy points${spec.ascendancy_points == null ? ' (counted as nodes; small nodes and paths may cost more)' : ''}.`)
       : result('ascendancy_budget', 'ascendancy-budget', null, 'fail', `${n} ascendancy points exceed 8 (Bloodline included in the same budget).`);
   },
+  // Sacrifice support (3.30): each use sacrifices 20% of current life; PoB adds chaos damage from full unreserved life
+  // and never deducts the life (CalcOffence sacrificeLifePercent). At use rate c and life recovery R the current life
+  // settles near R / (0.2 c): below ~95% of unreserved life the PoB damage and defence numbers are not reached.
+  sacrifice_life_cost(spec) {
+    const id = 'sacrifice_life_cost', card = 'resource-sustain';
+    const inMain = Array.isArray(spec.main_gems) ? spec.main_gems.includes('Sacrifice') : null;
+    const anywhere = enabledGroups(spec).some(g => (g.gems ?? []).includes('Sacrifice'));
+    if (!anywhere && inMain !== true) return result(id, card, null, spec.skills ? 'not_applicable' : 'unknown', spec.skills ? 'No Sacrifice support.' : 'No skills in the prototype.');
+    if (inMain !== true) return result(id, card, null, 'unknown', 'Sacrifice outside the main group: its use rate is not calculated.');
+    // Same use-rate assumption as the shared resource model: min(PoB use rate, typical rate).
+    const c = Number.isFinite(spec.main_use_rate) ? Math.min(spec.main_use_rate, DEFAULT_USE_RATE) : spec.main_use_rate, L = spec.life_unreserved, R = (spec.life_regen_per_s ?? 0) + (spec.life_leech_per_s ?? 0);
+    if (![c, L].every(Number.isFinite) || L <= 0) return result(id, card, null, 'unknown', 'Use rate or unreserved life not calculated.');
+    const settled = Math.min(1, R / (0.2 * c * L));
+    const evidence = `Sacrifice at ${c.toFixed(2)} uses/s sacrifices ~${Math.round(0.2 * c * L)} life/s at full life; life recovery ${Math.round(R)}/s; current life settles near ${Math.round(settled * 100)}% of ${Math.round(L)} (PoB assumes 100%, recoup and repeats not modelled).`;
+    // Below half of unreserved life the PoB damage and life numbers are overstated more than twofold: not deliverable.
+    return result(id, card, null, settled >= 0.95 ? 'pass' : settled >= 0.5 ? 'unknown' : 'fail', evidence);
+  },
   // Config charges at maximum need a generator (card charges/uptime).
   config_charge_sources(spec) {
     const c = spec.config ?? null;
     if (!c) return result('config_charge_sources', 'charges', 'charges_and_buffs', 'unknown', 'No config in the prototype.');
     const gems = enabledGroups(spec).flatMap(g => g.gems ?? []).concat(spec.charge_sources ?? []);
+    const fromData = spec.charge_source_gems ?? chargeSourceGems();
     const missing = [['usePowerCharges', powerChargeGems, 'power'], ['useFrenzyCharges', frenzyChargeGems, 'frenzy'], ['useEnduranceCharges', enduranceChargeGems, 'endurance']]
-      .filter(([flag, re]) => c[flag] && !gems.some(n => re.test(n))).map(([, , k]) => k);
+      .filter(([flag, re, k]) => c[flag] && !gems.some(n => re.test(n) || fromData?.[k]?.has(n))).map(([, , k]) => k);
     const used = ['usePowerCharges', 'useFrenzyCharges', 'useEnduranceCharges'].filter(f => c[f]);
     if (!used.length) return result('config_charge_sources', 'charges', 'charges_and_buffs', 'not_applicable', 'No charges enabled in config.');
     return missing.length ? result('config_charge_sources', 'charges', 'charges_and_buffs', 'warn', `Config uses ${missing.join(', ')} charges without a gem source; tree/items may provide one (pass charge_sources).`)
@@ -294,6 +388,16 @@ export const rules = {
   }
 };
 
+// Supports whose value PoB reports without a cost the rules can judge from one probe run (main group = probe group).
+const SUPPORT_RULES = { Sacrifice: 'sacrifice_life_cost' };
+export function supportProbeVeto(name, run) {
+  const id = SUPPORT_RULES[name], o = run?.output;
+  if (!id || !o) return null;
+  const spec = { skills: [{ gems: [name] }], main_gems: [name] };
+  for (const [k, v] of [['main_use_rate', o.Speed], ['life_unreserved', o.LifeUnreserved], ['life_regen_per_s', o.LifeRegenRecovery], ['life_leech_per_s', o.LifeLeechGainRate]]) if (Number.isFinite(v)) spec[k] = v;
+  const check = rules[id](spec);
+  return check.status === 'fail' ? check : null;
+}
 export function validatePrototype(spec, { only = null } = {}) {
   const ids = only ?? Object.keys(rules);
   const checks = ids.map(id => { if (!rules[id]) throw new Error(`Unknown validator rule: ${id}. Known: ${Object.keys(rules).join(', ')}`); return rules[id](spec ?? {}); });
@@ -316,6 +420,10 @@ export function specFromInspect(inspect, run = null) {
   if (Array.isArray(run.equipped_items)) spec.items = run.equipped_items.map(i => [i.name, i.base].filter(Boolean).join(' '));
   if (Number.isFinite(run.budget?.ascendancy_used)) spec.ascendancy_points = run.budget.ascendancy_used;
   if (Number.isFinite(o.EnemyCurseLimit)) spec.curse_limit = o.EnemyCurseLimit;
+  // Main group and its use rate/life numbers (Sacrifice-type life costs that PoB does not deduct).
+  const main = (inspect.skills ?? [])[Number(inspect.main_socket_group ?? 1) - 1];
+  if (main) spec.main_gems = (main.gems ?? []).filter(g => g.enabled !== 'false' && g.name).map(g => g.name);
+  for (const [k, v] of [['main_use_rate', o.Speed], ['life_unreserved', o.LifeUnreserved], ['life_regen_per_s', o.LifeRegenRecovery], ['life_leech_per_s', o.LifeLeechGainRate]]) if (Number.isFinite(v)) spec[k] = v;
   spec.recovery = [['life_recoup', o.LifeRecoup], ['life_leech', o.LifeLeechGainRate], ['life_regen', o.LifeRegenRecovery], ['es_recoup', o.EnergyShieldRecoup]]
     .filter(([, v]) => v > 0).map(([k]) => k);
   return spec;

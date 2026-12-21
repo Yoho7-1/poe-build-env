@@ -3,12 +3,15 @@
 // request at a time (~0.1-1 s), returning to PoB's start-up state between requests (AGENT_RESET in pob-worker.lua).
 // runPob stays synchronous: the client talks to a host through files in the host directory and waits with
 // Atomics.wait. Hosts live in the pinned PoB source directory as `.agent-host-<contract>-<id>` (relative paths keep
-// Lua file access ASCII), are keyed by the calculation contract, and exit after POB_HOST_IDLE_S seconds without work.
+// Lua file access ASCII), are keyed by the files they execute (hostKey in pob.mjs; the runPersistent `contract`
+// argument), not by the cache contract, and exit after POB_HOST_IDLE_S seconds without work.
 // Any host-level failure (cannot start, crash, hang, protocol error) kills that host, prints a warning and the
 // calculation falls back to the single-shot path (one PoB process per calculation). PoB/Lua errors of a request are
 // ordinary calculation errors, as in the single-shot path.
 // Environment: POB_PERSISTENT=0 disables the pool; POB_HOSTS = maximum hosts (default min(8, CPUs - 2));
-// POB_HOST_IDLE_S = idle seconds before a host exits (default 600).
+// POB_HOST_IDLE_S = idle seconds before a host exits (default 600);
+// POB_MEMORY_RESERVE_MB = memory left free for everything else (default 4096). A host grows to about 1.5 GB, so beyond
+// the first one a host starts only when that much is free on top of the reserve; otherwise callers share the running ones.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -31,6 +34,12 @@ export const maxHosts = () => {
   const n = Number(process.env.POB_HOSTS);
   return Number.isInteger(n) && n >= 1 ? Math.min(n, 32) : Math.max(1, Math.min(8, os.cpus().length - 2));
 };
+export const HOST_MEMORY_MB = 1536;
+const HOST_GROWTH_MS = 120000; // a younger host has not reached its size yet: free memory does not show it
+export function memoryAllowsHost(running, freeMb = os.freemem() / 1048576, growing = 0) {
+  const n = Number(process.env.POB_MEMORY_RESERVE_MB), reserve = process.env.POB_MEMORY_RESERVE_MB != null && Number.isFinite(n) && n >= 0 ? n : 4096;
+  return running < 1 || freeMb >= HOST_MEMORY_MB * (1 + growing) + reserve;
+}
 const idleSeconds = () => {
   const n = Number(process.env.POB_HOST_IDLE_S);
   return Number.isInteger(n) && n >= 5 ? n : 600;
@@ -47,7 +56,9 @@ class HostFailure extends Error {}
 
 function hostState(name) {
   const dir = path.join(sourceDirectory, name);
-  const created = mtime(dir) == null ? null : fs.statSync(dir).birthtimeMs;
+  // Another process may reap an idle host while it is being enumerated. One guarded stat
+  // avoids the exists/stat race that otherwise escapes the HostFailure fallback.
+  let created=null;try{created=fs.statSync(dir).birthtimeMs;}catch(e){if(e.code!=='ENOENT')throw e;}
   if (created == null) return { name, dir, state: 'gone' };
   const pid = Number(readText(path.join(dir, 'pid')));
   const beat = mtime(path.join(dir, 'heartbeat'));
@@ -140,7 +151,9 @@ function acquire(contract, powershell, workerFile, waitMs) {
       if (hostState(h.name).state === 'ready') return h;
       release(h);
     }
-    if (mine.filter(h => ['ready', 'starting', 'stalled', 'failing'].includes(h.state)).length < maxHosts()) return startHost(contract, powershell, workerFile);
+    const alive = h => ['ready', 'starting', 'stalled', 'failing'].includes(h.state), running = mine.filter(alive).length;
+    const growing = hosts.filter(h => alive(h) && Date.now() - h.created < HOST_GROWTH_MS).length;
+    if (running < maxHosts() && memoryAllowsHost(running, undefined, growing)) return startHost(contract, powershell, workerFile);
     if (Date.now() > deadline) throw new HostFailure(`no free PoB host within ${waitMs} ms`);
     sleep(10);
   }

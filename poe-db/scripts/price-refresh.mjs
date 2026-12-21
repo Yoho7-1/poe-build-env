@@ -1,3 +1,4 @@
+import {ledgerCommand} from './price-ledger.mjs';
 // Price snapshot freshness and explicit refresh (stage 4). `price status` reads the local SQLite only;
 // `price refresh` is the single networked operation: it goes through source-cache (sha256 + raw bodies kept)
 // and the existing normalizeOverview/importPrices path. Older snapshots stay in the table as history.
@@ -7,14 +8,23 @@ import { createHash } from 'node:crypto';
 import { dbRoot, readJson, flags } from './workspace.mjs';
 import { cachedSource } from './source-cache.mjs';
 import { referenceDb, importPrices, reindexPriceVariants } from './reference-store.mjs';
-import { normalizeOverview } from './fetch-economy.mjs';
+import { normalizeOverview, currencyExchangeUrl, craftCurrencyCategories, treeTransformationCategories } from './fetch-economy.mjs';
 
 // Same list and endpoints as fetch-economy.mjs main() (not exported there).
-export const economyCategories = ['Currency', 'UniqueWeapon', 'UniqueArmour', 'UniqueAccessory', 'UniqueFlask', 'UniqueJewel', 'UniqueTincture', 'SkillGem', 'ClusterJewel', 'BaseType'];
+// Craft-route currencies (09.12.2026): essences, fossils, resonators and omens spent by craft-lab routes, Harvest
+// (lifeforce: see below). Their poe.ninja endpoint is not pinned: the exchange overview is tried first, then the
+// stash item overview; a type the API does not serve is skipped with the reason in report.errors. Beast is omitted:
+// craft-lab routes spend no beasts. Harvest lifeforce is part of the Currency exchange overview (09.12.2026); a
+// separate Lifeforce type is not served (exchange: no lines, stash: HTTP 404).
+// Tattoo and Runegraft (tree transformations) use the same exchange-first order (stash answers 404 for both).
+export { craftCurrencyCategories, treeTransformationCategories };
+export const economyCategories = ['Currency', 'UniqueWeapon', 'UniqueArmour', 'UniqueAccessory', 'UniqueFlask', 'UniqueJewel', 'UniqueTincture', 'SkillGem', 'ClusterJewel', 'BaseType', ...craftCurrencyCategories, ...treeTransformationCategories];
 export const leagueId = 'Covens';
 export const leaguesUrl = 'https://poe.ninja/poe1/api/economy/leagues';
-export const overviewUrl = (category, league = leagueId) =>
-  `https://poe.ninja/poe1/api/economy/stash/current/${category === 'Currency' ? 'currency' : 'item'}/overview?league=${league}&type=${category}`;
+export const overviewUrl = (category, league = leagueId) => category === 'Currency' ? currencyExchangeUrl(league, category) :
+  `https://poe.ninja/poe1/api/economy/stash/current/item/overview?league=${league}&type=${category}`;
+export const overviewUrls = (category, league = leagueId) => [...craftCurrencyCategories, ...treeTransformationCategories].includes(category)
+  ? [currencyExchangeUrl(league, category), `https://poe.ninja/poe1/api/economy/stash/current/item/overview?league=${league}&type=${category}`] : [overviewUrl(category, league)];
 export const defaultStaleDays = 3;
 const round = (v, d = 1) => (v == null ? null : Math.round(v * 10 ** d) / 10 ** d);
 const median = list => { if (!list.length) return null; const s = [...list].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
@@ -41,20 +51,27 @@ export function priceFreshness(db, { now = Date.now(), staleDays = defaultStaleD
   return result;
 }
 
-// Item-implied chaos/divine (chaos / divineValue) against the Divine Orb line of the nearest Currency snapshot,
-// same 25% rule as priceQuery. Reported per category; values are not merged into one rate.
+// Item-implied chaos/divine (chaos / divineValue) against the Divine Orb line of the Currency snapshot that pricing
+// actually uses (the newest one of the same league/platform, when within one day of the item snapshot); otherwise
+// the nearest Currency snapshot in [-1 day, +5 min]. 09.12.2026: the nearest-only rule paired item feeds with a
+// superseded legacy stash Currency snapshot (130.8) while pricing used the exchange snapshot (250.8) fetched 5.5 min
+// later, which the item feeds' divineValue also imply. Same 25% rule as priceQuery. Reported per category; values are not merged into one rate.
 export function currencyConsistency(db, groups) {
   const out = [];
   const divineAt = db.prepare("SELECT p.chaos, s.observed_at, s.id FROM prices p JOIN price_snapshots s ON s.id=p.snapshot_id WHERE p.name='Divine Orb' AND s.category='Currency' AND s.platform=? AND s.league=? AND julianday(s.observed_at) BETWEEN julianday(?)-1 AND julianday(?)+5.0/1440 ORDER BY ABS(julianday(s.observed_at)-julianday(?)), s.rowid DESC LIMIT 1");
+  const latestDivine = db.prepare("SELECT p.chaos, s.observed_at, s.id FROM prices p JOIN price_snapshots s ON s.id=p.snapshot_id WHERE p.name='Divine Orb' AND s.id=?");
+  const currencyGroup = (g) => groups.find(c => c.category === 'Currency' && c.league === g.league && c.platform === g.platform);
   const implied = db.prepare("SELECT p.chaos / json_extract(p.variant_json,'$.divineValue') rate FROM prices p WHERE p.snapshot_id=? AND json_extract(p.variant_json,'$.divineValue')>=1");
   for (const g of groups) {
     if (g.category === 'Currency') continue;
     const rates = implied.all(g.snapshot_id).map(r => r.rate).filter(Number.isFinite);
     if (!rates.length) continue;
-    const divine = divineAt.get(g.platform, g.league, g.newest_observed_at, g.newest_observed_at, g.newest_observed_at);
+    const cur = currencyGroup(g), latest = cur ? latestDivine.get(cur.snapshot_id) : null;
+    const usable = latest && Math.abs(Date.parse(latest.observed_at) - Date.parse(g.newest_observed_at)) <= 86400000;
+    const divine = usable ? latest : divineAt.get(g.platform, g.league, g.newest_observed_at, g.newest_observed_at, g.newest_observed_at);
     const conflicts = divine?.chaos > 0 ? rates.filter(r => Math.abs(r / divine.chaos - 1) > 0.25).length : null;
     out.push({ league: g.league, platform: g.platform, category: g.category, compared_lines: rates.length, item_implied_chaos_per_divine_median: round(median(rates)),
-      currency_feed_chaos_per_divine: divine?.chaos ?? null, currency_snapshot_id: divine?.id ?? null, conflicting_lines: conflicts,
+      currency_feed_chaos_per_divine: divine?.chaos ?? null, currency_snapshot_id: divine?.id ?? null, currency_snapshot_basis: divine == null ? null : usable ? 'latest_used_for_pricing' : 'nearest_in_window', conflicting_lines: conflicts,
       status: divine == null ? 'currency_snapshot_unavailable' : conflicts > 0 ? 'inconsistent_currency_conversion' : 'consistent' });
   }
   const flagged = out.filter(c => c.status === 'inconsistent_currency_conversion');
@@ -96,7 +113,7 @@ export async function refreshPrices({ categories = economyCategories, dryRun = f
   if (dryRun) {
     const db = givenDb ?? referenceDb(undefined, { readOnly: true });
     try {
-      return { dry_run: true, network_used: false, league: leagueId, platform: 'pc', plan: [{ url: leaguesUrl, ...cacheState(leaguesUrl) }, ...categories.map(c => ({ category: c, url: overviewUrl(c), ...cacheState(overviewUrl(c)) }))],
+      return { dry_run: true, network_used: false, league: leagueId, platform: 'pc', plan: [{ url: leaguesUrl, ...cacheState(leaguesUrl) }, ...categories.flatMap(c => overviewUrls(c).map(url => ({ category: c, url, ...cacheState(url) })))],
         freshness_before: priceFreshness(db, { conversion: false }), note: 'No network request and no database write. would_fetch=false means source-cache would reuse the stored body (minimum 15 min / server max-age).' };
     } finally { if (!givenDb) db.close(); }
   }
@@ -120,9 +137,17 @@ export async function refreshPrices({ categories = economyCategories, dryRun = f
     }
     for (const category of categories) {
       try {
-        const data = await source(overviewUrl(category));
-        report.sources.push(data.metadata);
-        const normalized = normalizeOverview(JSON.parse(data.bytes.toString('utf8')), { category, source: data.metadata, leagueId });
+        let data = null, normalized = null;
+        const tried = [];
+        for (const url of overviewUrls(category)) {
+          try {
+            data = await source(url);
+            report.sources.push(data.metadata);
+            normalized = normalizeOverview(JSON.parse(data.bytes.toString('utf8')), { category, source: data.metadata, leagueId });
+            break;
+          } catch (error) { tried.push({ url, error: error.message }); normalized = null; if (data && !data.cache_hit && delayMs) await new Promise(r => setTimeout(r, delayMs)); }
+        }
+        if (!normalized) throw Object.assign(new Error('not served by the economy API: ' + tried.map(t => t.error).join(' | ')), { tried });
         const snapshot = normalized.snapshot;
         const id = createHash('sha256').update(JSON.stringify(snapshot)).digest('hex');
         const stored = db.prepare('SELECT id FROM price_snapshots WHERE id=?').get(id);
@@ -151,6 +176,7 @@ export async function refreshPrices({ categories = economyCategories, dryRun = f
 // ---------- CLI ----------
 export function priceCommand(rest) {
   const [operation, ...args] = rest;
+  if(operation==='ledger')return ledgerCommand(args);
   if (operation === 'status') {
     const { options } = flags(args, ['stale-days'], []);
     const db = referenceDb(undefined, { readOnly: true });
@@ -162,8 +188,10 @@ export function priceCommand(rest) {
   }
   throw new Error('Use price status [--stale-days N] | price refresh [--categories a,b] [--dry-run]');
 }
-export const priceOperations = new Set(['status', 'refresh']);
+export const priceOperations = new Set(['status', 'refresh','ledger']);
 export const priceHelp = {
+ 'price ledger finalize --xml base.xml (--alternatives list.json | --plans plans.json) --quotes prices.json [--request request.json] --budget-chaos N --out dir':'Recalculate and replay local complete XML alternatives or poe-local-plans/1 bundles, full ledgers, Pareto/priority selection, selected.xml and quote-requests.json (exact variants still missing a dated quote)',
+ 'price ledger [manifest] --xml file [--quotes file --league name --platform pc --budget-chaos N]':'Offline complete active kit manifest and dated variant quotes; unknown acquisition, currencies and operations block within_budget',
   'price status [--stale-days 3]': 'Offline: newest snapshot age per league/platform/category, stale flag, inconsistent_currency_conversion check',
   'price refresh [--categories Currency,UniqueArmour,...] [--dry-run]': 'Network (poe.ninja economy API via source-cache): import new Covens/PC snapshots, keep old ones as history; --dry-run shows the plan without network'
 };

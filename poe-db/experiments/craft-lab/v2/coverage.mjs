@@ -20,6 +20,7 @@ export const coverage = Object.freeze({
     { family: 'sockets_quality', items: 'Jeweller (weights, ilvl gates), Fusing (fitted), Chromatic (fitted, attribute weights), Omens of the Jeweller/Connections/Trichromatism, Whetstone/Scrap, 12 Catalysts with catalysed targets' },
     { family: 'multi_item', items: 'Recombinator (3.30 item level rule), Awakener\'s Orb, Mirror of Kalandra copies' },
     { family: 'hinekora', items: 'Lock with deterministic preview == result per currency; non-currency crafts remove foresight; 3.30 mirror/imprint keep it' },
+    { family: 'routes', items: 'routes.mjs: Harvest tagged reforge, Harvest augment finish, Harvest resistance swap finish (caller-stated cost only), fossil pairs ranked by target weight share with blocking fossils excluded, bench finish with multimod (<= 2 crafts); remove/add Harvest crafts omitted as absent' },
     { family: 'agent_loop', items: 'Replayable sessions, budgets, start cost, targets (stats/tiers/sockets/quality/influences), policies, Monte Carlo training, PoB ASCII export, rule ids per step' },
   ],
   gaps: [

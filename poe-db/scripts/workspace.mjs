@@ -29,3 +29,10 @@ export function flags(args, allowed = [], switches = []) {
   }
   return { positional, options };
 }
+
+// A project-relative XML path recorded by a stage handoff, resolved when it does not exist from the current
+// directory (CLI started outside the project root). Paths that exist from the current directory win.
+export function resolveBaseXml(value){
+ const one=f=>typeof f!=='string'||path.isAbsolute(f)||fs.existsSync(f)||!fs.existsSync(path.resolve(projectRoot,f))?f:path.resolve(projectRoot,f);
+ return Array.isArray(value)?value.map(one):one(value);
+}

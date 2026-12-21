@@ -245,8 +245,19 @@ function parseList(value) {
   return String(value).split(/[,;]/).map(s => s.trim()).filter(Boolean);
 }
 
-export function readXmlSpec(file) {
-  const text = fs.readFileSync(file, 'utf8').trim();
+export function readXmlSpec(file) { return readXmlSpecText(fs.readFileSync(file, 'utf8')); }
+// Keystones and ascendancy notables of the active tree spec (pinned 3.30 tree) for mechanic rules.
+// Returns null for non-3.30 trees or unparsable XML: keystone rules then stay unknown.
+export function treeSpecFields(xmlText, t = loadTree()) {
+  try {
+    const xml = readXmlSpecText(xmlText);
+    if (xml.treeVersion && xml.treeVersion !== '3_30') return null;
+    const nodes = xml.nodes.map(id => t.nodes.get(id)).filter(Boolean);
+    return { keystones: nodes.filter(n => n.type === 'keystone').map(n => n.name), ascendancy_nodes: nodes.filter(n => n.ascendancy && n.type === 'notable').map(n => n.name) };
+  } catch { return null; }
+}
+export function readXmlSpecText(raw) {
+  const text = String(raw).trim();
   if (!text.startsWith('<')) throw new Error('Plain PoB XML required for --xml (decode share codes with pob tools first)');
   const doc = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '' }).parse(text);
   const tree = doc?.PathOfBuilding?.Tree;
@@ -466,3 +477,4 @@ export function treeCommand(args) {
 
 // Building blocks for incremental allocation (design generator): roots, 0-1 BFS distances and one shortest connection.
 export { rootsFor, distances, connectOne };
+export function allocationRoutes(t,roots,allocated){const {dist,parent}=search(t,roots,allocated);return {dist,path:target=>pathTo(t,parent,target).filter(id=>!allocated.has(id)&&!['class_start','ascendancy_start'].includes(t.nodes.get(id)?.type))};}

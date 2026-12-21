@@ -4,6 +4,7 @@
 // and PoB XML); this module only counts. Cards without a foundation are backfilled once from the stored corpus XML with
 // the same scenario and main socket group (cached PoB run). Norms are descriptive (what guides do), not proof of optimality.
 import fs from 'node:fs';
+import { selectedModel } from './model-order.mjs';
 import path from 'node:path';
 import { atomicJson, flags } from './workspace.mjs';
 import { runPob } from './pob.mjs';
@@ -98,7 +99,8 @@ export function normsOf(foundations) {
 }
 
 export function corpusNorms({ cards = null, ascendancy = null, skillTag = null, form = null, all = false, minLevel = 80, minGroup = 8 } = {}) {
-  const list = cards ?? readCards();
+  const version=cards?null:selectedModel();
+  const list = cards ?? version?.norm_cards ?? readCards().filter(c=>!version||version.training_hashes.includes(c.identity?.pob_sha256));
   const quality = all ? null : qualityFilter(list, { minLevel });
   const pool = list.filter(c => !quality || quality.keep.has(cardStem(c)));
   const withF = pool.filter(c => c.foundation?.schema === FOUNDATION_SCHEMA);
@@ -181,7 +183,8 @@ export function sustainComponents({ cards = null, ascendancy = null, family = nu
   const { group } = chooseNormGroup({ cards: list, ascendancy, family, minGroup });
   const members = new Set(corpusNorms({ cards: list, ascendancy: group.ascendancy, skillTag: group.skill_tag, minGroup }).members.map(m => m.file));
   const rows = list.filter(c => members.has(cardStem(c)) && c.foundation?.mana?.applies);
-  const ok = rows.filter(c => (c.foundation.mana.sustain_per_s ?? 0) >= 0), bad = rows.filter(c => (c.foundation.mana.sustain_per_s ?? 0) < 0);
+  const known = rows.filter(c => Number.isFinite(c.foundation.mana.sustain_per_s));
+  const ok = known.filter(c => c.foundation.mana.sustain_per_s >= 0), bad = known.filter(c => c.foundation.mana.sustain_per_s < 0);
   const comps = c => {
     const main = c.skills?.main?.name;
     return [
@@ -201,6 +204,6 @@ export function sustainComponents({ cards = null, ascendancy = null, family = nu
     .filter(s => s.uses >= minUses && s.lift > 0).sort((a, b) => b.lift - a.lift || b.uses - a.uses || a.key.localeCompare(b.key));
   const byKind = {};
   for (const s of scored) if ((byKind[s.kind] ??= []).length < top) byKind[s.kind].push(s);
-  return { group: { ...group, with_mana_cost: rows.length, sustained: ok.length, deficit: bad.length }, candidates: Object.values(byKind).flat(),
+  return { group: { ...group, with_mana_cost: rows.length, sustained: ok.length, deficit: bad.length, unknown: rows.length - known.length }, candidates: Object.values(byKind).flat(),
     rule: 'lift = share among PoB-sustained builds - share among deficit builds of the norm group; positive lift and >= minUses builds; a PoB probe decides' };
 }

@@ -1,3 +1,4 @@
+import {craftPricingOptions} from './rare-craft-price.mjs';
 // WP5 Build Request Mode, pure part: request schema (from a build profile or JSON), Architecture Blueprint schema
 // and validation, data-driven skill/theme/axis rules, hard filters, button count, diversity and Pareto front.
 // Nothing here reads files or runs the engine (design-generate.mjs does). Rules are generic tables over RePoE skill
@@ -8,7 +9,7 @@ export const BLUEPRINT_SCHEMA = 'poe-design-blueprint/1';
 
 // ---------- data tables ----------
 
-// Class -> main attributes (gem colour affinity) and the defensive pool family used by the item kit.
+// Class -> main attributes (attribute requirements of its gems; socket colour does not restrict gems since 3.29) and the defensive pool family used by the item kit.
 export const CLASS_ATTRIBUTES = {
   Marauder: ['str'], Ranger: ['dex'], Witch: ['int'], Duelist: ['str', 'dex'], Templar: ['str', 'int'], Shadow: ['dex', 'int'], Scion: ['str', 'dex', 'int']
 };
@@ -147,7 +148,7 @@ export function requestFromProfile(build, { level = null, mapTier = null } = {})
     content: strList(p.preferred_content), goals: strList(p.goals),
     assumptions
   };
-  if (!req.classes.length) assumptions.push('no ascendancy named: generator considers every ascendancy (slow); pass --ascendancy');
+  if (!req.classes.length) assumptions.push('no ascendancy named: the lab chooses ascendancies for the skill (corpus use, then node score)');
   if (req.budget && req.platform == null) assumptions.push('platform not given: prices use the project market platform pc (dated local snapshots); rare items are band estimates');
   return validateRequest(req);
 }
@@ -169,9 +170,69 @@ export function validateRequest(r) {
   if (!Number.isInteger(r.level) || r.level < 1 || r.level > 100) throw new Error('request.level must be 1-100');
   if (!Number.isInteger(r.map_tier) || r.map_tier < 1 || r.map_tier > 17) throw new Error('request.map_tier must be 1-17');
   if (r.buttons?.max != null && (!Number.isInteger(r.buttons.max) || r.buttons.max < 0)) throw new Error('request.buttons.max must be a non-negative integer or null');
+  // Additive request contract: these are user statements, never inferred defaults.
+  for (const key of ['mandatory', 'minimum_requirements', 'preferences']) {
+    if (r[key] != null && !isObj(r[key])) throw new Error('request.' + key + ' must be an object or null');
+    r[key] ??= null;
+  }
+  // Plan revision 5: keystones/notables (tree or ascendancy) the build must allocate; checked against the tree by the generator.
+  if (r.required_nodes != null && (!Array.isArray(r.required_nodes) || r.required_nodes.some(x => typeof x !== 'string' || !x.trim()))) throw new Error('request.required_nodes must be an array of keystone/notable names');
+  r.required_nodes = r.required_nodes ?? [];
+  if (r.corpus_hints != null && typeof r.corpus_hints !== 'boolean') throw new Error('request.corpus_hints must be a boolean');
+  validateOptimization(r.optimization); r.optimization ??= null;
+  validateProgression(r.progression); r.progression ??= null;
+  // Transfigured variants of the requested gem compete unless the user wants the named gem only.
+  if (r.transfigured != null && typeof r.transfigured !== 'boolean') throw new Error('request.transfigured must be a boolean');
+  for (const key of ['league', 'skill']) {
+    if (r[key] != null && typeof r[key] !== 'string') throw new Error('request.' + key + ' must be a string or null');
+    r[key] ??= null;
+  }
+  // Craft pricing (rare-craft-price): same contract finalize/workflow apply, rejected early here.
+  craftPricingOptions(r); r.acquisition_mode ??= null; r.craft_pricing ??= null;
+  validateRareReplacement(r.rare_replacement); r.rare_replacement ??= null;
   r.assumptions = strList(r.assumptions);
   r.themes = r.themes ?? []; r.avoid_themes = r.avoid_themes ?? []; r.constraints = r.constraints ?? {};
+  if (r.constraints.kit != null && !['strong', 'affordable'].includes(r.constraints.kit)) throw new Error('request.constraints.kit must be strong or affordable');
   return r;
+}
+
+// Optional post-generation local search. It is deliberately explicit because
+// every optimization step spends additional PoB calculations and can change
+// the acquisition package. The workflow records the result separately and
+// never treats an optimized XML as certified until it is rechecked.
+export function validateOptimization(v) {
+  if (v == null) return;
+  if (!isObj(v)) throw new Error('request.optimization must be an object or null');
+  const allowed = new Set(['enabled', 'metric', 'rounds', 'keep', 'phases', 'max_swaps', 'limit', 'min_gain', 'max_chaos']);
+  for (const k of Object.keys(v)) if (!allowed.has(k)) throw new Error('Unknown request.optimization field ' + k);
+  if (v.enabled != null && typeof v.enabled !== 'boolean') throw new Error('request.optimization.enabled must be boolean');
+  if (v.metric != null && !['balanced', 'dps', 'ehp'].includes(v.metric)) throw new Error('request.optimization.metric must be balanced, dps or ehp');
+  if (v.rounds != null && (!Number.isInteger(v.rounds) || v.rounds < 1 || v.rounds > 3)) throw new Error('request.optimization.rounds must be an integer 1..3');
+  if (v.keep != null && (!Number.isFinite(v.keep) || v.keep < 0.8 || v.keep > 1)) throw new Error('request.optimization.keep must be between 0.8 and 1');
+  if (v.phases != null && (!Array.isArray(v.phases) || !v.phases.length || v.phases.some(p => !['tree', 'supports', 'items'].includes(p)))) throw new Error('request.optimization.phases must contain tree, supports or items');
+  for (const k of ['max_swaps', 'limit']) if (v[k] != null && (!Number.isInteger(v[k]) || v[k] < 1 || v[k] > 40)) throw new Error(`request.optimization.${k} must be an integer 1..40`);
+  if (v.min_gain != null && (!Number.isFinite(v.min_gain) || v.min_gain < 0)) throw new Error('request.optimization.min_gain must be non-negative');
+  if (v.max_chaos != null && (!Number.isFinite(v.max_chaos) || v.max_chaos < 0)) throw new Error('request.optimization.max_chaos must be non-negative');
+}
+
+export function validateProgression(v) {
+  if (v == null) return;
+  if (!isObj(v)) throw new Error('request.progression must be an object or null');
+  for (const k of Object.keys(v)) if (!['enabled', 'mode', 'stages', 'scenario'].includes(k)) throw new Error('Unknown request.progression field ' + k);
+  if (v.enabled != null && typeof v.enabled !== 'boolean') throw new Error('request.progression.enabled must be boolean');
+  if (v.mode != null && !['plan', 'full'].includes(v.mode)) throw new Error('request.progression.mode must be plan or full');
+  if (v.stages != null && typeof v.stages !== 'string') throw new Error('request.progression.stages must be a file path or null');
+  if (v.scenario != null && !['imported', 'sustained', 'burst', 'unbuffed'].includes(v.scenario)) throw new Error('request.progression.scenario is unsupported');
+}
+// request.rare_replacement (roadmap 3, rare-replacement.mjs): { max_calcs, budget, apply_budget, craft_price }.
+// Unavailable rares are always replaced through the PoB gate; these fields only bound or extend the budget proposals.
+export function validateRareReplacement(v) {
+  if (v == null) return;
+  if (!isObj(v)) throw new Error('request.rare_replacement must be an object or null');
+  for (const k of Object.keys(v)) if (!['max_calcs', 'budget', 'apply_budget', 'craft_price', 'unknown', 'unknown_calcs'].includes(k)) throw new Error('Unknown request.rare_replacement field ' + k);
+  if (v.max_calcs != null && (!Number.isInteger(v.max_calcs) || v.max_calcs < 0 || v.max_calcs > 64)) throw new Error('request.rare_replacement.max_calcs must be an integer 0..64');
+  for (const k of ['budget', 'apply_budget', 'craft_price', 'unknown']) if (v[k] != null && typeof v[k] !== 'boolean') throw new Error(`request.rare_replacement.${k} must be a boolean`);
+  if (v.unknown_calcs != null && (!Number.isInteger(v.unknown_calcs) || v.unknown_calcs < 0 || v.unknown_calcs > 8)) throw new Error('request.rare_replacement.unknown_calcs must be an integer 0..8');
 }
 
 // ---------- skill analysis ----------
@@ -289,6 +350,21 @@ export function scoreCandidate(g, cls, ascNodes, request) {
   return { score: round(score, 2), themes, themes_met: met, themes_missing: missing, avoided, reasons };
 }
 
+// Scratch builds one main group plus utility gems and never adds an entity source, so a main skill that needs an
+// entity from another skill (Lingering Blade, corpses) fails skill_source_required later. Seed kits may carry the
+// source and are not judged here. needs: externalSourceNeeds(g.name) from mechanic-validate (null = data unavailable).
+export function scratchSkillBlocker(needs) {
+  if (needs == null) return null; // shortcut: unknown data keeps the skill; the mechanics gate still reports unknown
+  return needs.length ? { reason: 'needs_skill_source', entities: needs.map(n => n.entity), providers: [...new Set(needs.flatMap(n => n.providers))] } : null;
+}
+
+// Gem attributes outside the class's own attributes (CLASS_ATTRIBUTES): a scratch tree near the class start rarely
+// covers them, so the gem is unmet unless the tree/kit adds that attribute. attrs: gemAttributeRequirements().get(name).
+export function missingClassAttributes(attrs, cls) {
+  const own = CLASS_ATTRIBUTES[cls?.class ?? cls] ?? [];
+  return attrs == null ? null : attrs.filter(a => !own.includes(a));
+}
+
 // Keep the best candidate per diversity key first, then fill by score.
 export function diversify(rows, n, keyOf) {
   const sorted = [...rows].sort((a, b) => b.score - a.score);
@@ -306,8 +382,10 @@ export function countButtons(groups) {
     const actives = g.gems.filter(x => x.types?.length);
     if (!actives.length || g.enabled === false) continue;
     const linked = new Set(g.gems.flatMap(x => x.support_types ?? []));
+    const autoexertion = g.gems.some(x => x.name === 'Autoexertion'); // casts the warcries of its group automatically
     for (const a of actives) {
       const t = new Set(a.types);
+      if (autoexertion && t.has('Warcry')) continue;
       if (t.has('Aura') || t.has('Herald') || t.has('HasReservation') || t.has('Triggered') || t.has('InbuiltTrigger') || linked.has('trigger')) continue;
       if (a.role === 'enabler_auto') continue;
       pressed.push(a.name);
@@ -319,14 +397,47 @@ export function countButtons(groups) {
 
 // ---------- hard filters ----------
 // metrics: output of design-generate summarise(). Returns failures [{code, detail}] (empty = passes).
+const MINIMUM_METRICS = ['boss_dps', 'rare_dps', 'ehp', 'weakest_max_hit', 'life', 'mana_sustain'];
+export function assertSupportedCriteria(request) {
+  // A named league constrains the quote market; it does not establish acquisition.
+  // Final delivery requires the shared feasibility/ledger gate.
+  if(request.preferences) for(const [key,value] of Object.entries(request.preferences)) if(value!=null && (key!=='priority' || !['balanced','cost','boss_dps','weakest_max_hit','ehp'].includes(value))) throw Error('Supported preferences: priority balanced|cost|boss_dps|weakest_max_hit|ehp');
+  for (const [key, value] of Object.entries(request.minimum_requirements ?? {})) {
+    if (value == null) continue;
+    if (!MINIMUM_METRICS.includes(key) || !Number.isFinite(value)) throw Error('Unsupported minimum requirement: ' + key);
+  }
+  for (const [key, value] of Object.entries(request.mandatory ?? {})) {
+    if (value == null) continue;
+    if (!['mana_sustained', 'resistances_capped'].includes(key) || typeof value !== 'boolean') throw Error('Unsupported mandatory criterion: ' + key);
+  }
+}
 export function hardFilters(m, request) {
   const fail = [];
+  if (request.buttons?.max != null && (!Number.isFinite(m.buttons) || m.buttons > request.buttons.max)) fail.push({code:'buttons_limit',status:Number.isFinite(m.buttons)?'fail':'unknown',detail:'Required maximum pressed buttons: ' + request.buttons.max});
+  for (const [key, value] of Object.entries(request.minimum_requirements ?? {})) {
+    if (value == null) continue;
+    const known = MINIMUM_METRICS.includes(key) && Number.isFinite(m[key]);
+    if (!known || m[key] < value) fail.push({code:'minimum_' + key, status:known?'fail':'unknown', detail:known?`${m[key]} < ${value}`:'Required metric is not modelled or unknown'});
+  }
+  if (request.mandatory?.mana_sustained) {
+    if (!Number.isFinite(m.mana_sustain) || m.mana_sustain < 0) fail.push({code:'mandatory_mana_sustained',status:Number.isFinite(m.mana_sustain)?'fail':'unknown',detail:'Nonnegative modelled mana sustain required'});
+  }
+  if (request.mandatory?.resistances_capped) {
+    for (const key of ['fire','cold','lightning']) if (!Number.isFinite(m.resists?.[key]) || m.resists[key] < 75) fail.push({code:'mandatory_resistance_' + key,status:Number.isFinite(m.resists?.[key])?'fail':'unknown',detail:'At least 75% modelled resistance required'});
+  }
   if (!(m.dps > 0)) fail.push({ code: 'no_damage', detail: 'PoB reports no damage for the main skill (missing config, weapon, corpses or unsupported skill)' });
   if (m.unmet_requirements?.length) fail.push({ code: 'requirements_unmet', detail: m.unmet_requirements.join('; ') });
   if (m.skill_disabled) fail.push({ code: 'skill_disabled', detail: m.skill_disabled });
-  if (m.mana_unreserved != null && m.mana_cost != null && m.mana_unreserved < m.mana_cost) fail.push({ code: 'cannot_pay_cost', detail: `unreserved mana ${m.mana_unreserved} < cost ${m.mana_cost}` });
-  if (request.constraints?.no_mana_flask && m.mana_sustain != null && m.mana_sustain < 0 && !m.minion) fail.push({ code: 'mana_not_sustained', detail: `mana per second ${m.mana_sustain} without flasks (profile dislikes flask pressing)` });
+  const payablePool = m.mana_payable_pool ?? m.mana_unreserved;
+  if (m.mana_unreserved < 0) fail.push({ code: 'reservation_exceeds_mana', detail: `unreserved Mana ${m.mana_unreserved} is negative; Energy Shield cannot cover reservation` });
+  if (payablePool != null && m.mana_cost != null && payablePool < m.mana_cost) fail.push({ code: 'cannot_pay_cost', detail: `payable pool ${payablePool} < cost ${m.mana_cost}` });
+  // The delivery state check (design-state resources) rejects negative modelled mana sustain; the search uses the same
+  // rule so it does not optimise candidates that delivery will discard. no_mana_flask only sharpens the message.
+  if (m.mana_sustain != null && m.mana_sustain < 0) fail.push({ code: 'mana_not_sustained', detail: `mana per second ${m.mana_sustain} in the continuous PoB scenario${request.constraints?.no_mana_flask ? ' without flasks (profile dislikes flask pressing)' : ''}` });
   if (m.life_unreserved != null && m.life_unreserved <= 0) fail.push({ code: 'life_reserved_out', detail: 'no unreserved life' });
+  // Skills paid with life (Blood Magic-type costs) must be covered by life recovery at the assumed use rate.
+  if (m.life_cost_sustain != null && m.life_cost_sustain < 0) fail.push({ code: 'life_cost_not_sustained', detail: `life recovery minus life cost ${m.life_cost_sustain}/s at the assumed use rate` });
+  if (m.es_cost_sustain != null && m.es_cost_sustain < 0) fail.push({ code:'es_cost_not_sustained',detail:`ES recovery minus ES cost ${m.es_cost_sustain}/s at the assumed use rate; recharge and shared EB/MoM recovery are not established` });
   if (m.unparsed_item_mods > 0) fail.push({ code: 'unparsed_item_mods', detail: `${m.unparsed_item_mods} kit modifiers not parsed by PoB` });
   return fail;
 }
@@ -380,7 +491,7 @@ export function validateBlueprint(b) {
   if (!Array.isArray(b.success_criteria)) err('success_criteria must be an array');
   for (const c of b.success_criteria) {
     if (typeof c.metric !== 'string' || !['>=', '<=', 'rank'].includes(c.op)) err('success criterion needs metric and op >=|<=|rank');
-    if (!['profile', 'default', 'interpretation'].includes(c.source)) err('success criterion source must be profile|default|interpretation');
+    if (!['profile', 'default', 'interpretation', 'request'].includes(c.source)) err('success criterion source must be profile|default|interpretation|request'); // request: stated minimum/mandatory criteria
   }
   if (!Array.isArray(b.assumptions) || !Array.isArray(b.not_modelled)) err('assumptions and not_modelled must be arrays');
   return b;
@@ -395,6 +506,9 @@ export function successCriteria(request) {
   ];
   if (request.buttons?.max != null) out.push({ metric: 'buttons', op: '<=', value: request.buttons.max, source: 'interpretation', note: request.buttons.text ?? 'buttons' });
   if (request.constraints?.no_mana_flask) out.push({ metric: 'mana_sustain', op: '>=', value: 0, source: 'profile', note: 'no constant flask pressing' });
+  for (const [metric,value] of Object.entries(request.minimum_requirements ?? {})) if (value != null) out.push({metric,op:'>=',value,source:'request',note:'Unknown metric cannot satisfy a hard requirement'});
+  if (request.mandatory?.mana_sustained) out.push({metric:'mana_sustain',op:'>=',value:0,source:'request'});
+  if (request.mandatory?.resistances_capped) out.push({metric:'resists_capped',op:'>=',value:75,source:'request'});
   return out;
 }
 

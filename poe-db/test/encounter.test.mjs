@@ -189,3 +189,16 @@ test('atlas: generic monster lines and explicit modifier effect are translated, 
   const enc = buildEncounter(db, bosses, { enemy: 'rare', tier: 16, mods: ['savage'], atlas: ['Map Modifier Effect'] });
   assert.equal(enc.changes.config.multiplierMapModEffect, 2);
 });
+
+test('encounter: in-process path and child batch give identical rows', { timeout: 240000 }, async () => {
+  const { analyzeEncounter } = await import('../scripts/analysis-encounter.mjs');
+  const file = path.join(dbRoot, 'fixtures/fireball-control.xml');
+  const spec = { enemy: 'rare', tier: 16, mods: ['deadliness'] };
+  const here = analyzeEncounter({ file, scenario: 'sustained', spec, inProcess: true });
+  const batch = analyzeEncounter({ file, scenario: 'sustained', spec, inProcess: false });
+  assert.equal(here.timing.path, 'in_process');
+  assert.equal(batch.timing.path, 'batch');
+  const strip = r => ({ ...r, timing: null });
+  assert.deepEqual(strip(here), strip(batch));
+  assert.equal(analyzeEncounter({ file, scenario: 'sustained', spec }).timing.path, 'in_process', 'cached calculations stay in process');
+});

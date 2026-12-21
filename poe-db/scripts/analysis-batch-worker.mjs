@@ -1,20 +1,24 @@
-// Worker thread of the analysis batch pool (analysis-engine.mjs childMain). Each job is exactly what
-// `agent.mjs pob run <file> --scenario S --changes C --out O [--full]` does (same runPob call, same --out JSON,
-// same error JSON on failure), but pob.mjs is loaded once per thread instead of once per calculation, so cached
-// calculations cost milliseconds instead of a Node start. The calculation contract and the cache are unchanged.
-import fs from 'node:fs';
-import path from 'node:path';
-import { parentPort } from 'node:worker_threads';
-import { readJson, atomicJson } from './workspace.mjs';
-import { runPob } from './pob.mjs';
-
-parentPort.on('message', async ({ id, file, scenario, changesFile, outFile, errFile, full }) => {
-  try {
-    const result = runPob({ input: fs.readFileSync(path.resolve(file)), scenario: scenario ?? 'imported', changes: readJson(path.resolve(changesFile)), saveXml: null, full: !!full, migrate: false });
-    atomicJson(path.resolve(outFile), result);
-  } catch (error) {
-    const { errorCode } = await import('./agent.mjs');
-    fs.writeFileSync(errFile, JSON.stringify({ error: error.message, code: errorCode(error.message) }) + '\n');
-  }
-  parentPort.postMessage({ id });
-});
+// A lane belongs to the calling Node process. Keep PoB hosts alive across batches.
+// Results use the previous JSON wire format, including omission of undefined keys.
+import { workerData } from 'node:worker_threads';
+const { port, signal } = workerData;
+function send(message) {
+  port.postMessage(message);
+  Atomics.add(signal, 0, 1);
+  Atomics.notify(signal, 0);
+}
+try {
+  const { runPob } = await import('./pob.mjs');
+  port.on('message', job => {
+    if (job === null) return port.close();
+    const { xml, scenario, changes, full, timeout } = job;
+    try {
+      const result = runPob({ input: xml, scenario, changes, full, timeout });
+      send({ json: JSON.stringify(result) });
+    } catch (error) {
+      send({ error: error.message });
+    }
+  });
+} catch (error) {
+  send({ fatal: error.message });
+}

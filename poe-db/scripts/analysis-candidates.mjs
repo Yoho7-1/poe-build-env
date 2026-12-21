@@ -1,9 +1,17 @@
+import {deliveredItem} from './delivered-identity.mjs';
 // Automatic upgrade candidates for `analyze upgrades`: supports for one socket group, uniques for one slot,
 // amulet anointments. Output is the ordinary candidates-file format of analysis-upgrades.mjs.
 // Sources: PoB 2.68.1 data (gem names, unique item texts and variants: the engine parses exactly these),
 // knowledge DB (RePoE skill types and support type expressions), uniques catalog (Wiki acquisition flag),
 // dated price snapshots. A prefilter is not proof: the engine result (applied_supports, unparsed lines) decides.
 import fs from 'node:fs';
+import { orderByModel } from './model-order.mjs';
+export function describeProbeCandidate(c) {
+  const g=c.generated??{};
+  if(g.kind==='supports')return {kind:'supports',label:g.support};
+  if(g.kind==='anoints')return {kind:'tree',label:g.notable,target:{type:'notable'}};
+  return {kind:'items',label:g.name??c.label,target:{slot:g.slot,rarity:g.kind==='uniques'?'UNIQUE':undefined}};
+}
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { dbRoot, flags, atomicJson, readJson } from './workspace.mjs';
@@ -73,6 +81,26 @@ export function parseUniqueRaw(raw) {
   const current = variants.map((name, i) => ({ index: i + 1, name })).filter(v => !/^Pre \d/i.test(v.name));
   return { name: lines[0], base: lines[1], lines, variants, current, has_alt_variant: lines.some(l => /^Has Alt Variant/.test(l)),
     level_req: Number(/^(?:Requires Level|LevelReq:) (\d+)/.exec(lines.find(l => /^(Requires Level|LevelReq:) \d+/.test(l)) ?? '')?.[1] ?? NaN) || null };
+}
+
+// Replica Dragonfang's Flight: PoB builds its text at start-up (Special/Generated.lua) with one variant per gem, so it
+// has no static text. The current version of those lines is read from the same file and the gem line is added for one
+// gem. A transfigured gem is named by its base gem, as PoB's own variant list does (no Alt[XY] entries).
+export const GEM_UNIQUE = "Replica Dragonfang's Flight";
+export function gemUniqueRaw(lua, gemName) {
+  const src = lua.slice(lua.indexOf('local replicaDragonfangsFlight = {'), lua.indexOf('table.concat(replicaDragonfangsFlight, '));
+  const blocks = [...src.matchAll(/\[\[([\s\S]*?)\]\]/g)].map(m => m[1].split(/\r?\n/).map(l => l.trim()).filter(Boolean));
+  const versions = blocks.flat().filter(l => l.startsWith('Version: ')).length;
+  if (blocks.length !== 4 || blocks[0][0] !== GEM_UNIQUE || !versions || !gemName) return null;
+  const line = l => { const v = /\{version:([\d,]+)\}/.exec(l); return v && !v[1].split(',').includes(String(versions)) ? null : l.replace(/\{version:[\d,]+\}/, ''); };
+  return [...blocks[0], ...[...blocks[2], `+3 to Level of all ${gemName} Gems`, ...blocks[3]].map(line).filter(Boolean)].join('\n');
+}
+// Gem name Dragonfang's variant list uses for a gem (base gem of a transfigured one); null for supports and unknown names.
+export function gemUniqueTarget(name) {
+  const all = [...pobGems().values()], g = all.find(x => x.name === name && !x.tags?.support);
+  if (!g) return null;
+  const base = g.grantedEffectId.replace(/Alt[XY]$/, '');
+  return base === g.grantedEffectId ? g.name : pobGems().get(base)?.name ?? null;
 }
 
 // Item text PoB parses: rarity line, raw lines, explicit variant selection when the item has variants.
@@ -159,6 +187,10 @@ export const pobUniques = () => once('pobUniques', () => {
   }
   return byName;
 });
+const gemUniqueEntry = gemName => once('gemUnique:' + gemName, () => {
+  const file = 'Special/Generated.lua', raw = gemUniqueRaw(fs.readFileSync(pobSrc('Data/Uniques/' + file), 'utf8'), gemName);
+  return raw ? { file, raw, ...parseUniqueRaw(raw), gem: gemName } : null;
+});
 
 export const uniquesCatalog = () => once('catalog', () => fs.readFileSync(path.join(dbRoot, 'data/uniques-3.30.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l)));
 
@@ -179,13 +211,15 @@ const knowledge = () => once('knowledge', () => {
 });
 
 // ---------- build reading ----------
-export function readBuild(file) {
-  const { root } = decodeBuild(fs.readFileSync(file));
+export function readBuild(file, text = null) {
+  const { root } = decodeBuild(text ?? fs.readFileSync(file));
   const sets = asArray(root.Skills?.SkillSet);
   const active = sets.find(s => String(s.id) === String(root.Skills?.activeSkillSet)) ?? sets[0];
   const groups = asArray(active?.Skill ?? root.Skills?.Skill).map((s, i) => ({ index: i + 1, label: s.label ?? '', slot: s.slot ?? null, enabled: s.enabled !== 'false', source: s.source ?? null,
     gems: asArray(s.Gem).map((g, k) => ({ index: k + 1, name: g.nameSpec, skill_id: g.skillId, gem_id: g.gemId, level: Number(g.level), quality: Number(g.quality), enabled: g.enabled !== 'false' })) }));
   const items = new Map(asArray(root.Items?.Item).map(i => [String(i.id), typeof i === 'string' ? i : (i.text ?? '')]));
+  const itemRecords = new Map(asArray(root.Items?.Item).map(i=>[String(i.id),i]));
+  const itemIdentities = new Map([...itemRecords].map(([id,item])=>[id,deliveredItem(item)]));
   const itemSets = asArray(root.Items?.ItemSet);
   const itemSet = itemSets.find(s => String(s.id) === String(root.Items?.activeItemSet)) ?? itemSets[0];
   const slots = new Map();
@@ -195,8 +229,12 @@ export function readBuild(file) {
   const allocated = new Set(String(spec?.nodes ?? '').split(',').filter(Boolean));
   // Chosen mastery effects of the active spec ({node,effect} pairs; only allocated mastery nodes count).
   const masteries = [...String(spec?.masteryEffects ?? '').matchAll(/\{(\d+),(\d+)\}/g)].map(m => ({ node: Number(m[1]), effect: Number(m[2]) })).filter(m => allocated.has(String(m.node)));
+  // PoB stores tree jewels as Spec > Sockets > Socket; itemId 0 is an empty socket.
+  const sockets = asArray(spec?.Sockets?.Socket ?? spec?.Socket).filter(s => s.itemId && String(s.itemId) !== '0');
   return { level: Number(root.Build.level), class: root.Build.className, ascendancy: root.Build.ascendClassName, main_socket_group: Number(root.Build.mainSocketGroup ?? 1),
-    groups, slots, allocated, masteries };
+    item_records:itemRecords, item_identities:itemIdentities, slot_item_ids:new Map(asArray(itemSet?.Slot??root.Items?.Slot).map(s=>[s.name,String(s.itemId)])), jewel_item_ids:new Map(sockets.map(s=>[Number(s.nodeId),String(s.itemId)])), use_second_weapon_set:(itemSet?.useSecondWeaponSet??root.Items?.useSecondWeaponSet)==='true',
+    tree_overrides:asArray(spec?.Overrides?.Override).map(o=>({node:Number(o.nodeId),name:o.dn??null,identity:{...o},allocated:allocated.has(String(o.nodeId))})),
+    groups, slots, allocated, masteries, jewels:new Map(sockets.map(s=>[Number(s.nodeId),items.get(String(s.itemId))??null])) };
 }
 const itemName = text => { const l = (text ?? '').replace(/\r/g, '').split('\n').map(s => s.trim()).filter(Boolean); return l[0]?.startsWith('Rarity:') ? l[1] : l[0]; };
 const itemBase = text => { const l = (text ?? '').replace(/\r/g, '').split('\n').map(s => s.trim()).filter(Boolean); return /^Rarity: (UNIQUE|RARE|RELIC)/i.test(l[0] ?? '') ? l[2] : l[1]; };
@@ -206,9 +244,30 @@ function withPriceDb(fn) {
   try { db = referenceDb(undefined, { readOnly: true }); } catch (e) { return fn(null, e.message); }
   try { return fn(db, null); } finally { db.close(); }
 }
+// Price rows of one name (only `variant` is read by choosePriceRow). The local snapshot is read-only
+// during a process: one read of the latest snapshots per platform builds a name index with SQLite NOCASE
+// folding (ASCII only) and the first 100 rows in priceQuery order, instead of one full scan of prices
+// per name (p.name=? COLLATE NOCASE cannot use the BINARY name index). The database file's mtime is
+// part of the key, so a refreshed snapshot is read again.
+const nocase = s => String(s).replace(/[A-Z]/g, c => c.toLowerCase());
+let priceIndexCache = null;
+function priceIndex(db, stamp, platform = 'pc') {
+  if (priceIndexCache?.stamp === stamp && priceIndexCache.platform === platform) return priceIndexCache.byName;
+  const latest = db.prepare('SELECT s.id FROM price_snapshots s WHERE s.platform=? AND s.id=(SELECT latest.id FROM price_snapshots latest WHERE latest.platform=s.platform AND latest.league=s.league AND latest.category=s.category ORDER BY julianday(latest.observed_at) DESC,latest.rowid DESC LIMIT 1)').all(platform).map(r => r.id);
+  const byName = new Map();
+  if (latest.length) for (const r of db.prepare(`SELECT p.name,p.variant_json FROM prices p JOIN price_snapshots s ON s.id=p.snapshot_id WHERE s.id IN (${latest.map(() => '?').join(',')}) ORDER BY julianday(s.observed_at) DESC,s.rowid DESC,p.ordinal`).all(...latest)) {
+    const k = nocase(r.name); let list = byName.get(k); if (!list) byName.set(k, list = []);
+    if (list.length < 100) list.push(r.variant_json);
+  }
+  priceIndexCache = { stamp, platform, byName };
+  return byName;
+}
 function priceRows(db, name) {
   if (!db) return { rows: [], error: 'price_db_unavailable' };
-  try { return { rows: priceQuery('get', name, db, { platform: 'pc', limit: 100, history: false }).results, error: null }; }
+  if (!name) return { rows: [], error: 'Price item name required' };
+  let stamp = 'unknown'; try { stamp = String(fs.statSync(path.join(dbRoot, 'data/workbench-3.30.sqlite')).mtimeMs); } catch {}
+  let index; try { index = priceIndex(db, stamp); } catch (e) { return { rows: [], error: e.message }; }
+  try { return { rows: (index.get(nocase(name)) ?? []).map(json => ({ variant: JSON.parse(json) })), error: null }; }
   catch (e) { return { rows: [], error: e.message }; }
 }
 
@@ -230,7 +289,7 @@ export function measuredGroup(file, group) {
 }
 
 // ---------- generators ----------
-export function generateSupportCandidates({ file, group = null, replace = 'auto', quality = 20, excludeAwakened = false, search = null, limit = null } = {}) {
+export function generateSupportCandidates({ file, group = null, replace = 'auto', quality = 20, excludeAwakened = true, search = null, limit = null } = {}) {
   const build = readBuild(file);
   const g = build.groups[(group ?? build.main_socket_group) - 1];
   if (!g) throw new Error(`Socket group ${group ?? build.main_socket_group} not found (active skill set has ${build.groups.length})`);
@@ -296,7 +355,7 @@ export function generateSupportCandidates({ file, group = null, replace = 'auto'
     }
   });
   let list = uniqueIds(candidates);
-  if (limit) list = list.slice(0, limit);
+  if (limit) list = orderByModel(list, describeProbeCandidate, {limit});
   return { kind: 'supports', group: { index: g.index, slot: g.slot, label: g.label, gems: g.gems.map(x => `${x.index}:${x.name} ${x.level}/${x.quality}${x.enabled ? '' : ' (disabled)'}`) },
     active_skill: { name: actives[0].name, skill_id: actives[0].skill_id, types: [...types].sort(), other_actives: actives.slice(1).map(a => a.name),
       ...(granted ? { item_granted: true, source: granted.source, measured_group: granted.index } : {}) },
@@ -309,13 +368,25 @@ export function generateSupportCandidates({ file, group = null, replace = 'auto'
       ...(target.provisional ? ['Replacement target "weakest" is resolved by removal probes at run time; --plan shows the last support as a provisional target.'] : [])] };
 }
 
-export function generateUniqueCandidates({ file, slot, search = null, limit = null, includeLegacy = false } = {}) {
+// The pool depends only on slot classes, character level, the equipped item name and search options,
+// not on the rest of the build: cache it per process (price snapshot and catalogs are fixed while running).
+const uniquePoolCache = new Map();
+export function generateUniqueCandidates({ file, slot, search = null, limit = null, includeLegacy = false, mainGem = null } = {}) {
   const build = readBuild(file);
   const s = normalizeSlot(slot);
+  // The gem of a "+levels to one gem" unique: the caller's main gem, else the first active gem of the main group.
+  const gem = [mainGem, ...(build.groups[build.main_socket_group - 1]?.gems ?? []).filter(g => g.enabled).map(g => g.name)].filter(Boolean).map(gemUniqueTarget).find(Boolean) ?? null;
   let classes = slotClasses[s];
   const current = build.slots.get(s);
   const k = knowledge();
   if (current && s.startsWith('Weapon')) { const cls = k.baseClass.get(itemBase(current)); if (cls) classes = [cls]; }
+  const cacheKey = limit == null ? JSON.stringify([s, classes, build.level, current ? itemName(current) : null, search, includeLegacy, gem]) : null;
+  if (cacheKey && uniquePoolCache.has(cacheKey)) return structuredClone(uniquePoolCache.get(cacheKey));
+  const result = uniquePool({ build, s, classes, current, search, limit, includeLegacy, gem });
+  if (cacheKey) { if (uniquePoolCache.size > 64) uniquePoolCache.delete(uniquePoolCache.keys().next().value); uniquePoolCache.set(cacheKey, structuredClone(result)); }
+  return result;
+}
+function uniquePool({ build, s, classes, current, search, limit, includeLegacy, gem }) {
   const catalog = uniquesCatalog().filter(r => classes.includes(r.item_class) && r.availability?.status === 'source_asserted_obtainable');
   const byName = new Map();
   for (const r of catalog) { if (!byName.has(r.name)) byName.set(r.name, []); byName.get(r.name).push(r); }
@@ -327,7 +398,7 @@ export function generateUniqueCandidates({ file, slot, search = null, limit = nu
     for (const [name, records] of [...byName].sort((a, b) => a[0].localeCompare(b[0]))) {
       if (text && !name.toLowerCase().includes(text) && !records.some(r => (r.effects?.explicit_fixed ?? '').toLowerCase().includes(text))) continue;
       if (name === currentName) { excluded.push({ name, reason: 'currently_equipped' }); continue; }
-      const entries = (pob.get(name) ?? []).filter(e => records.some(r => r.base_type === e.base) || !records.some(r => (pob.get(name) ?? []).some(x => x.base === r.base_type)));
+      const entries = name === GEM_UNIQUE ? [gem && gemUniqueEntry(gem)].filter(Boolean) : (pob.get(name) ?? []).filter(e => records.some(r => r.base_type === e.base) || !records.some(r => (pob.get(name) ?? []).some(x => x.base === r.base_type)));
       if (!entries.length) { excluded.push({ name, reason: 'no_pob_item_text' }); continue; }
       const reqLevel = Math.min(...records.map(r => r.requirements?.level ?? 0));
       if (reqLevel > build.level) { excluded.push({ name, reason: 'level_requirement', detail: `${reqLevel} > ${build.level}` }); continue; }
@@ -336,12 +407,12 @@ export function generateUniqueCandidates({ file, slot, search = null, limit = nu
         const variants = e.variants.length ? (includeLegacy ? e.variants.map((v, i) => ({ index: i + 1, name: v })) : e.current) : [{ index: null, name: null }];
         if (!variants.length) { excluded.push({ name, reason: 'only_legacy_variants' }); continue; }
         for (const v of variants) {
-          const pick = error ? { status: dbError ?? error, variant: null } : choosePriceRow(rows, { variantName: v.name, itemVariants: variants.length });
+          const pick = error ? { status: dbError ?? error, variant: null } : choosePriceRow(rows, { variantName: v.name ?? e.gem, itemVariants: e.gem ? 2 : variants.length });
           const price = pick.status === 'matched' ? { name, ...(pick.variant ? { variant: pick.variant } : {}) } : null;
           candidates.push({ id: slugId('uniq', name, entries.length > 1 ? e.base : null, v.index ? `v${v.index}` : null),
-            label: `${name}${v.name ? ` [${v.name}]` : ''} (${e.base}) in ${s}`,
+            label: `${name}${e.gem ? ` [${e.gem}]` : ''}${v.name ? ` [${v.name}]` : ''} (${e.base}) in ${s}`,
             changes: { replace_items: [{ slot: s, text: uniqueItemText(e.raw, v.index) }] }, price, cost: null,
-            generated: { kind: 'uniques', slot: s, name, base: e.base, pob_variant: v.name, pob_variant_index: v.index, pob_file: e.file,
+            generated: { kind: 'uniques', slot: s, name, base: e.base, pob_variant: v.name ?? e.gem ?? null, pob_variant_index: v.index, pob_file: e.file,
               catalog_ids: records.map(r => r.id), catalog_records: records.length, has_alt_variant: e.has_alt_variant,
               rolls: 'ranged lines at PoB default affix quality (0.5)', price_match: pick.status,
               price_note: price ? null : pick.status === 'variant_not_distinguished_in_price_data' ? 'single price row without variant field; not attached to a specific variant' : 'price not attached' } });
@@ -350,7 +421,7 @@ export function generateUniqueCandidates({ file, slot, search = null, limit = nu
     }
   });
   let list = uniqueIds(candidates);
-  if (limit) list = list.slice(0, limit);
+  if (limit) list = orderByModel(list, describeProbeCandidate, {limit});
   return { kind: 'uniques', slot: s, item_classes: classes, currently_equipped: currentName, candidates: list, excluded,
     notes: ['Availability: Wiki acquisition flag in the uniques catalog (not independently verified). Item text and variants come from PoB 2.68.1 data; every current (non "Pre x.y") variant is a separate candidate.',
       'Ranged values use PoB default roll (middle of range). Alt variants (Has Alt Variant) keep PoB defaults. Generated uniques (Forbidden Shako, Megalomaniac, Precursor\'s Emblem) have no static text and are excluded.',
@@ -386,7 +457,7 @@ export function generateAnointCandidates({ file, search = null, limit = null } =
       generated: { kind: 'anoints', notable: a.name, node_id: a.node_id, oils: a.oils ?? [], stats: a.stats ?? [], mode, replaces: existing } });
   }
   let list = uniqueIds(candidates);
-  if (limit) list = list.slice(0, limit);
+  if (limit) list = orderByModel(list, describeProbeCandidate, {limit});
   if (mode === 'replace_amulet_anoint' && existing) list.unshift({ id: 'anoint-control', label: `Control: amulet re-imported with current anoint ${existing}`, changes: { replace_items: [{ slot: 'Amulet', text: withAnoint(amulet, existing) }] }, price: null, cost: null,
     generated: { kind: 'anoints', control: true, notable: existing, mode } });
   return { kind: 'anoints', amulet: amulet ? itemName(amulet) : null, current_anoint: existing, mode, candidates: list, excluded,
@@ -482,11 +553,11 @@ export function autoUpgradeOptions(file, options) {
   return { file: path.resolve(file), kind: options.auto ?? options.kind, slot: options.slot ?? null, group: intOpt(options.group, 'group', 1, 100), replace: options.replace ?? 'auto',
     metric: options.metric ?? 'dps', top: intOpt(options.top, 'top', 1, 500) ?? 20, concurrency: intOpt(options.concurrency, 'concurrency', 1, 16) ?? defaultConcurrency,
     scenario: options.scenario ?? 'sustained', base: options.changes ? readJson(path.resolve(options.changes)) : {}, search: options.search ?? null,
-    limit: intOpt(options.limit, 'limit', 1, 2000), quality: intOpt(options.quality, 'quality', 0, 23) ?? 20, excludeAwakened: !!options['exclude-awakened'], budget: parseBudget(options.budget) };
+    limit: intOpt(options.limit, 'limit', 1, 2000), quality: intOpt(options.quality, 'quality', 0, 23) ?? 20, excludeAwakened: !options['include-awakened'], budget: parseBudget(options.budget) };
 }
 
 export function candidatesCommand(rest) {
-  const { positional, options } = flags(rest, ['kind', 'slot', 'group', 'replace', 'search', 'limit', 'out', 'metric', 'top', 'concurrency', 'scenario', 'changes', 'quality', 'budget'], ['plan', 'exclude-awakened']);
+  const { positional, options } = flags(rest, ['kind', 'slot', 'group', 'replace', 'search', 'limit', 'out', 'metric', 'top', 'concurrency', 'scenario', 'changes', 'quality', 'budget'], ['plan', 'include-awakened']);
   const file = positional[0];
   if (!file) throw new Error('Build file required: analyze candidates <xml> --kind supports|uniques|anoints [--slot Helmet] [--plan]');
   if (!options.kind) throw new Error('--kind supports|uniques|anoints required');

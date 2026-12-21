@@ -1,3 +1,4 @@
+import { withOperation } from './operation-lock.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,13 +13,13 @@ import { priceCommand, priceHelp, priceOperations } from './price-refresh.mjs';
 const require = createRequire(import.meta.url);
 const lazy = file => { let m; return () => (m ??= require(file)); };
 const mod = {
-  query: lazy('./compact-query.mjs'), environment: lazy('./environment.mjs'), mechanics: lazy('./mechanics.mjs'),
+  learning: lazy('./learning.mjs'), query: lazy('./compact-query.mjs'), environment: lazy('./environment.mjs'), mechanics: lazy('./mechanics.mjs'),
   store: lazy('./build-store.mjs'), pob: lazy('./pob.mjs'), pobPool: lazy('./pob-pool.mjs'), pobCli: lazy('./pob-cli.mjs'), analysis: lazy('./analysis-cli.mjs'),
-  reference: lazy('./reference-store.mjs'), data: lazy('./data-cli.mjs'), craftSim: lazy('../experiments/craft-lab/v2/cli.mjs'),
-  item: lazy('./item-builder.mjs'), appraise: lazy('./item-appraise.mjs'), observe: lazy('./observations.mjs'), lab: lazy('./lab.mjs'),
+  craftKnowledge: lazy('./crafting-knowledge.mjs'), reference: lazy('./reference-store.mjs'), data: lazy('./data-cli.mjs'), craftSim: lazy('../experiments/craft-lab/v2/cli.mjs'),
+  item: lazy('./item-builder.mjs'), appraise: lazy('./item-appraise.mjs'), legality: lazy('./item-legality-report.mjs'), craftPrice: lazy('./rare-craft-price.mjs'), acquire: lazy('./design-acquisition.mjs'), robustness: lazy('./design-robustness.mjs'), compare: lazy('./search-compare.mjs'), searchBench: lazy('./bench-design-search.mjs'), observe: lazy('./observations.mjs'), lab: lazy('./lab.mjs'),
   bench: lazy('./lab-bench.mjs'), card: lazy('./build-card.mjs'), corpus: lazy('./corpus.mjs'), learn: lazy('./corpus-learn.mjs'),
   discover: lazy('./corpus-discover.mjs'), novelty: lazy('./novelty.mjs'), norms: lazy('./corpus-norms.mjs'), design: lazy('./design-generate.mjs'),
-  taxonomy: lazy('./mechanic-taxonomy.mjs'), principles: lazy('./corpus-principles.mjs')
+  taxonomy: lazy('./mechanic-taxonomy.mjs'), principles: lazy('./corpus-principles.mjs'), scoreboard: lazy('./scoreboard.mjs'), deliver: lazy('./design-deliver.mjs'), hints: lazy('./design-hints.mjs'), yardstick: lazy('./corpus-yardstick.mjs'), quality: lazy('./corpus-quality.mjs')
 };
 export const lazyModules = mod;
 
@@ -65,14 +66,28 @@ export function helpIndex(full, commands) {
 }
 
 export function agent(args) {
+  const [group, op] = args;
+  const help = args.includes('--help') || args.includes('-h') || op === 'help';
+  const conflict = (group === 'design' && ['generate','search','optimize','verify','robustness'].includes(op)) || (group === 'compare' && op === 'run') ||
+    (group === 'learning' && ['baseline','candidate','contextual-candidate','evaluate','accept','rollback'].includes(op)) ||
+    (group === 'corpus' && (!['insights','norms','principles','novelty','list','show','summary','held-out','help'].includes(op) || args.includes('--backfill') || args.includes('--calibrate'))) ||
+    (group === 'lab' && ['bench','create','update'].includes(op)) ||
+    (group === 'price' && ['refresh','import'].includes(op));
+  return conflict && !help ? withOperation(() => agentUnlocked(args)) : agentUnlocked(args);
+}
+function agentUnlocked(args) {
   const [command,...rest] = args;
   if(command&&command!=='help'&&command!=='craftsim'&&(rest.includes('--help')||rest.includes('-h')))return groupHelp(command,rest.filter(x=>x!=='--help'&&x!=='-h'));
+  if(command==='knowledge')return mod.craftKnowledge().knowledgeCommand(rest);
   if(command==='query') return mod.query().compactQuery(rest);
+  if(command==='learning') return mod.learning().learningCommand(rest);
   if(command==='bootstrap') return mod.environment().bootstrap(rest[0] ?? 'main');
   if(command==='analyze') return mod.analysis().analyze(rest);
   if(command==='eval') return mod.analysis().evaluate(rest);
   if(mod.data().dataCommands.has(command)) return mod.data().dataCommand(command,rest);
   if(command==='item'&&rest[0]==='appraise') return mod.appraise().appraiseCommand(rest.slice(1));
+  if(command==='item'&&rest[0]==='legality') return mod.legality().itemLegalityCommand(rest.slice(1));
+  if(command==='item'&&rest[0]==='acquire') return mod.acquire().acquireCommand(rest.slice(1));
   if(command==='item') return mod.item().itemCommand(rest);
   if(command==='observe') return mod.observe().observeCommand(rest);
   if(command==='corpus'&&['ablate-all','learn','insights'].includes(rest[0])) return mod.learn().learnCommand(rest);
@@ -80,11 +95,20 @@ export function agent(args) {
   if(command==='corpus'&&rest[0]==='novelty') return mod.novelty().noveltyCommand(rest);
   if(command==='corpus'&&rest[0]==='norms') return mod.norms().normsCommand(rest);
   if(command==='corpus'&&rest[0]==='principles') return mod.principles().principlesCommand(rest);
+  if(command==='corpus'&&rest[0]==='yardstick') return mod.yardstick().yardstickCommand(rest.slice(1));
+  if(command==='corpus'&&rest[0]==='quality') return mod.quality().qualityCommand(rest.slice(1));
   if(command==='corpus') return mod.corpus().corpusCommand(rest);
   if(command==='lab'&&rest[0]==='bench') return mod.bench().benchCommand(rest.slice(1));
   if(command==='lab') return mod.lab().labCommand(rest);
+  if(command==='design'&&rest[0]==='hints') return mod.hints().hintsCommand(rest.slice(1));
+  if(command==='design'&&rest[0]==='deliver') return mod.deliver().deliverCommand(rest.slice(1));
+  if(command==='design'&&rest[0]==='robustness') return mod.robustness().robustnessCommand(rest.slice(1));
+  if(command==='compare'&&rest[0]==='run'){const {options}=flags(rest.slice(1),['out','budget'],[]);if(!options.out)throw Error('compare run --out <new dir> [--budget 400]');const r=mod.searchBench().compareDesignSearch({out:path.resolve(options.out),budget:Number(options.budget??400)});return {verdict:r.verdict??null,keep_baseline:r.keep_baseline??null,out:options.out,next:'compare summary '+options.out};}
+  if(command==='compare') return mod.compare().searchCompareCommand(rest);
+  if(command==='scoreboard') return mod.scoreboard().scoreboardCommand(rest);
   if(command==='design') return mod.design().designCommand(rest);
   // price status|refresh (freshness, network refresh) live in price-refresh.mjs; list|get|import stay below.
+  if(command==='price'&&rest[0]==='craft-calibrate') return mod.craftPrice().calibrateCommand(rest.slice(1));
   if(command==='price'&&priceOperations.has(rest[0])) return priceCommand(rest);
   if(command==='doctor') {
     const { options }=flags(rest,['report'],['deep']);
@@ -123,6 +147,11 @@ export function agent(args) {
     const {positional,options}=flags(rest,['limit'],['related']);
     if(positional[0]==='build')return buildMechanics();
     return queryMechanics(positional[0] ?? 'list',positional.slice(1).join(' '),{limit:options.limit==null?5:Number(options.limit),related:!!options.related});
+  }
+  if(command==='build'&&rest[0]==='card'&&rest[1]==='replay') {
+    const {positional,options}=flags(rest.slice(2),['out']);
+    if(positional.length!==1 || !options.out) throw new Error('Use build card replay <file.xml> --out <new-directory>');
+    return withOperation(()=>require('./matched-replay.mjs').replayEvidence(positional[0],options.out));
   }
   if(command==='build'&&rest[0]==='card') return mod.card().cardCommand(rest.slice(1));
   if(command==='build') {
@@ -205,19 +234,32 @@ export function agent(args) {
     ...mod.data().dataHelp,
     ...mod.item().itemHelp,
     ...mod.appraise().appraiseHelp,
+    ...mod.legality().itemLegalityHelp,
+    ...mod.craftPrice().calibrateHelp,
+    ...mod.acquire().acquireHelp,
+    [mod.robustness().robustnessHelp.usage]:mod.robustness().robustnessHelp.note,
+    ...mod.compare().searchCompareHelp,
+    ...mod.scoreboard().scoreboardHelp,
+    'compare run --out <new dir> [--budget 400]':'Real equal-budget comparison of design search sides (default joint_search off vs on) on the 8 neutral tasks; long CPU run under the operation lock; run only with user consent and a code/data freeze (fingerprint checked per side)',
     ...priceHelp,
+    ...mod.craftKnowledge().knowledgeHelp,
     ...mod.observe().observeHelp,
     ...mod.lab().labHelp,
     ...mod.bench().benchHelp,
     ...mod.card().cardHelp,
     ...mod.corpus().corpusHelp,
+    ...mod.yardstick().yardstickHelp,
+    ...mod.quality().qualityHelp,
     ...mod.learn().learnHelp,
     ...mod.discover().discoverHelp,
     ...mod.novelty().noveltyHelp,
     ...mod.norms().normsHelp,
     ...mod.taxonomy().taxonomyHelp,
     ...mod.principles().principlesHelp,
-    ...mod.design().designHelp
+    ...mod.learning().learningHelp,
+    ...mod.design().designHelp,
+    ...mod.deliver().deliverHelp,
+    ...mod.hints().hintsHelp
     ,'example list|get <id>|import --file descriptor.json':'Audited reference/synthetic/historical PoB library'
     ,'price list|get <exact name>|import --file snapshot.json':'Offline dated price observations; --variant, --corrupted true|false, --links, --gem-level, --gem-quality, --base-type, --history; platform pc by default'
     ,'craft list|get <id>|import --file plan.json':'Recorded craft plans; identifiers are checked, probabilities are not simulated (simulate with craftsim)'

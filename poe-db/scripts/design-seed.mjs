@@ -21,6 +21,18 @@ export function cardFamily(card) {
   return tags.has('attack') ? 'attack_hit' : 'spell_hit';
 }
 
+// Similarity cannot authorize carrying attack recovery into summon/spell actions.
+export function seedArchitecture(card, wanted) {
+  const source = cardFamily(card), target = wanted.form;
+  const sourceSkill = card.features?.main_skill ?? null;
+  const incompatible = source !== target, changed = sourceSkill !== wanted.skill;
+  return { status: !sourceSkill || !target ? 'unknown' : incompatible ? 'incompatible' : 'compatible',
+    source_family: source, target_family: target ?? null, main_changed: changed,
+    providers_require_revalidation: changed || incompatible,
+    request_fit_require_revalidation: changed || incompatible,
+    reasons: incompatible ? ['main_action_family_changed'] : changed ? ['main_skill_changed'] : [] };
+}
+
 // Similarity of a corpus build to a candidate skill: the same skill dominates; then the same form family (attack vs
 // spell vs DoT vs minion decides tree, items and sustain), shared gem tags and the main damage type.
 export function seedScore(card, { skill, form, damageTypes = [], tags = [] }) {
@@ -63,23 +75,45 @@ export function defaultUniqueLookup(platform = 'pc') {
 // already exceeds the budget come after every seed within it (their strength would come from gear the request cannot buy).
 export function seedsFor(row, gem, { cards = null, minLevel = 80, top = 1, directory = corpusDirectory(), budgetDivine = null, lookup = null } = {}) {
   const list = cards ?? readCards();
-  const q = qualityFilter(list, { minLevel });
+  const q = qualityFilter(list, { minLevel,allowSimilar:true });
   const want = { skill: gem.name, form: row.form, damageTypes: row.damage_types ?? [], tags: gem.tags ?? [] };
   const priceOf = budgetDivine != null ? (lookup ?? defaultUniqueLookup()) : null;
   return list.filter(c => q.keep.has(stem(c.identity?.file ?? c._card)) && c.features?.ascendancy === row.ascendancy)
     .map(c => {
       const s = seedScore(c, want);
+      s.architecture = seedArchitecture(c, want);
       if (!priceOf) return { card: c, ...s };
       const cost = uniqueCostFloor(c.features?.uniques ?? [], priceOf);
       const over = cost.divine_floor > budgetDivine;
-      return { card: c, score: s.score, over, reasons: over ? [...s.reasons, `over_budget:${cost.divine_floor}div>${budgetDivine}`] : s.reasons, cost };
+      return { card: c, ...s, over, reasons: over ? [...s.reasons, `over_budget:${cost.divine_floor}div>${budgetDivine}`] : s.reasons, cost };
     })
-    .filter(x => x.score > 0)
+    .filter(x => x.score > 0 && x.architecture.status === 'compatible')
     .sort((a, b) => (a.over ? 1 : 0) - (b.over ? 1 : 0) || b.score - a.score || (b.card.identity?.level ?? 0) - (a.card.identity?.level ?? 0) || stem(a.card.identity?.file).localeCompare(stem(b.card.identity?.file)))
     .slice(0, top)
     .map(x => ({ xml: path.join(directory, 'xml', `${stem(x.card.identity.file)}.xml`), file: stem(x.card.identity.file), main_skill: x.card.features?.main_skill ?? null,
-      main_group: x.card.skills?.main_selection?.chosen_group ?? null, level: x.card.identity?.level ?? null, source: x.card.identity?.source ?? null, score: x.score, reasons: x.reasons, unique_cost_floor: x.cost ?? null }))
+      main_group: x.card.skills?.main_selection?.chosen_group ?? null, level: x.card.identity?.level ?? null, source: x.card.identity?.source ?? null, score: x.score, reasons: x.reasons, architecture: x.architecture, unique_cost_floor: x.cost ?? null }))
     .filter(s => fs.existsSync(s.xml));
+}
+
+// An open request authorizes an eligible native action, not just a similar surrogate.
+// Use the already filtered pool so themes, exclusions and gem eligibility still apply.
+export function nativeSeedRow(row, seed, pool, request) {
+  if (request.skill != null) return row;
+  return pool.find(r => r.ascendancy === row.ascendancy && r.skill === seed.main_skill
+    && r.form === row.form && !(r.avoided?.length) && !(r.themes_missing?.length)) ?? row;
+}
+
+// Imported guides sometimes append a level-one, zero-quality Support to a full link.
+// Only remove that explicit overflow; never invent a replacement or cut an active gem.
+export function authorLinkWithinLimit(gems, links, supportNames) {
+  const kept = [...gems], dropped = [];
+  for (let i = kept.length - 1; i >= 0 && kept.length > links; i--) {
+    const g = kept[i];
+    if (supportNames.has(g.name) && g.level === 1 && g.quality === 0) {
+      dropped.unshift(...kept.splice(i, 1));
+    }
+  }
+  return { gems: kept, dropped };
 }
 
 // Seed configuration (WP11 stage 1): the author's Configuration tab describes the author's skill and play (charges,
@@ -88,16 +122,23 @@ export function seedsFor(row, gem, { cards = null, minLevel = 80, top = 1, direc
 // the class base run) like scratch prototypes do. Pure: author/defaults = runPob `config` tables; scenario keys stay
 // with the scenario. Keys without a default (nil in PoB) reset to false/0: PoB applies a check only when true and a
 // count only when non-zero. Custom modifier blocks are not inputs and are reported, not reset.
-export function neutralConfig(author = {}, defaults = {}, scenarioKeys = []) {
-  const skip = new Set(scenarioKeys), config = {}, kept = [];
+export function neutralConfig(author = {}, defaults = {}, scenarioKeys = [], known = null, { sameAction = false } = {}) {
+  const skip = new Set(scenarioKeys), config = {}, kept = [], ignored = [], fields = [];
   for (const [k, v] of Object.entries(author)) {
     if (skip.has(k) || k === 'customMods' || JSON.stringify(defaults[k]) === JSON.stringify(v)) continue;
-    if (k in defaults) config[k] = defaults[k];
+    // A key from another PoB version that this engine does not define has no effect here and cannot be written.
+    if (known && !known.has(k)) { ignored.push(k); continue; }
+    if (sameAction && ['pantheonMajorGod', 'pantheonMinorGod', 'meleeDistance'].includes(k)) { config[k]=v; kept.push(k); fields.push({field:k,policy:'preserve',value:v,provenance:'seed.config',reason:'same action defensive choice or distance; uptime not inferred'}); continue; }
+    fields.push({field:k,policy:'normalize',provenance:'seed.config',reason:'author combat condition is not uptime evidence'});
+    // CalcOffence MAX shows only Ruthless blows and divides DPS rate by count.
+    // An absent ConfigTab default means AVERAGE, not preservation of author MAX.
+    if (k === 'ruthlessSupportMode') config[k] = 'AVERAGE';
+    else if (k in defaults) config[k] = defaults[k];
     else if (typeof v === 'boolean') config[k] = false;
     else if (typeof v === 'number') config[k] = 0;
     else kept.push(k);
   }
-  return { config, reset: Object.keys(config).sort(), kept };
+  return { config, reset: Object.keys(config).filter(k => !kept.includes(k)).sort(), kept, ignored, fields };
 }
 
 // Weapon class of an author's weapon from its base-type line (coarse: Sword/Axe/Mace/Staff/...). null when unknown.
@@ -121,4 +162,52 @@ export function slotItemText(xml, slot = 'Weapon 1') {
   const id = new RegExp(`<Slot [^>]*itemId="(\\d+)"[^>]*name="${slot}"`).exec(xml)?.[1];
   if (!id || id === '0') return null;
   return new RegExp(`<Item id="${id}">([\\s\\S]*?)</Item>`).exec(xml)?.[1] ?? null;
+}
+
+// PoB group labels and set titles are printable ASCII, 1-100 characters (pob-edit.lua asciiTitle; an empty label fails
+// there too). An author's label (Cyrillic, "→" from a migrated set name) is mapped to ASCII; when nothing printable is
+// left the label is undefined and not sent.
+export function asciiLabel(label) {
+  const s = String(label ?? '').replace(/[→⇒]/g, '->').replace(/[–—]/g, '-').replace(/[^\x20-\x7E]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100).trim();
+  return s || undefined;
+}
+
+// A seed keeps the author's tree, which can hold more points than the request level gives (passive_available). Trim it
+// by removing leaf nodes (at most one allocated tree neighbour; the class start counts) of the lowest kind first: small
+// passives, notables, masteries, jewel sockets, keystones. Ascendancy nodes and keep are never removed; the last notable
+// of a group with an allocated mastery stays. Pure; returns the removed nodes in removal order (may be short of excess).
+const TRIM_RANK = { normal: 0, notable: 1, mastery: 2, jewel_socket: 3, keystone: 4 };
+// Removing an author's recovery source while adapting level is not a neutral
+// point trim. Keep explicit mana recovery/cost nodes; an insufficient removable
+// pool remains a short trim, to be rejected by the existing point-budget gate.
+export const preservesManaPlan = n => (n.stats ?? []).some(s =>
+  /Leeched as Mana|Mana gained (?:for each|on)|Regenerate .*Mana|increased Mana Regeneration|reduced Mana Cost|less Mana Cost/i.test(s));
+export function trimTreeLeaves(t, allocated, excess, { start = null, keep = new Set() } = {}) {
+  const live = new Set([...allocated].map(Number)), removed = [];
+  const at = id => t.nodes.get(id);
+  const lastMasteryNotable = n => [...live].some(id => at(id)?.type === 'mastery' && at(id).group === n.group)
+    && ![...live].some(id => id !== n.id && at(id)?.type === 'notable' && at(id).group === n.group);
+  while (removed.length < excess) {
+    let best = null;
+    for (const id of live) {
+      const n = at(id);
+      if (!n || n.ascendancy || keep.has(id) || preservesManaPlan(n) || !(n.type in TRIM_RANK)) continue;
+      if (n.type !== 'mastery') {
+        const deg = [...n.links].filter(o => o === start || (live.has(o) && at(o) && !at(o).ascendancy && at(o).type !== 'mastery')).length;
+        if (deg > 1 || (n.type === 'notable' && lastMasteryNotable(n))) continue;
+      }
+      if (!best || TRIM_RANK[n.type] < TRIM_RANK[best.type] || (TRIM_RANK[n.type] === TRIM_RANK[best.type] && id < best.id)) best = n;
+    }
+    if (!best) break;
+    live.delete(best.id); removed.push({ id: best.id, name: best.name, type: best.type });
+  }
+  return removed;
+}
+
+// Indices of non-main groups that reserve (an active gem with HasReservation, or a support adding it, e.g. Blasphemy),
+// last first: the order in which a seed whose unreserved mana does not cover the main skill's cost drops them.
+export function reservingGroups(groups, gems) {
+  const byName = new Map([...gems.values()].map(x => [`${x.is_support ? 's' : 'a'}:${x.name}`, x]));
+  const reserves = gr => (gr.gems ?? []).some(y => byName.get('a:' + y.name)?.types?.includes('HasReservation') || (byName.get('s:' + y.name)?.support_gem?.added_types ?? []).includes('HasReservation'));
+  return groups.map((gr, i) => (!gr.main && reserves(gr) ? i : -1)).filter(i => i >= 0).reverse();
 }

@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decideLayer, layerGain, withItems, probeCap, manaCondition, layerRecord, DECIDED_BY } from '../scripts/design-layers.mjs';
+import { decideLayer, layerGain, withItems, manaCondition, layerRecord, DECIDED_BY, layerBreaksCost } from '../scripts/design-layers.mjs';
 import { neutralConfig } from '../scripts/design-seed.mjs';
-import { screenQuota, prototypeFlags, reconcileFoundation, SEED_MIN_CALCS, SEED_TAIL_CALCS, JOB_MIN_CALCS } from '../scripts/design-generate.mjs';
+import { screenQuota, screenResourceFailure, prototypeFlags, reconcileFoundation, SEED_MIN_CALCS, SEED_TAIL_CALCS, JOB_MIN_CALCS } from '../scripts/design-generate.mjs';
 import { kitPlan } from '../scripts/design-kit.mjs';
 
 const v = (dps, ehp, sustain = 1, unmet = 0, ms = 1) => ({ dps, ehp, sustain, unmet, ms });
@@ -11,6 +11,8 @@ test('layer decision: taken only when it beats the alternative or a guard holds'
   assert.equal(decideLayer(v(110, 100), v(100, 100)).taken, true);
   assert.equal(decideLayer(v(99, 100), v(100, 100)).taken, false);
   assert.equal(decideLayer(v(99, 100, 1), v(100, 100, -5)).guard, 'removing it leaves mana unsustained');
+  // A layer that gains but breaks mana sustain is not taken.
+  assert.equal(decideLayer(v(150, 120, -3), v(100, 100, 2)).taken, false);
   assert.equal(decideLayer(v(99, 100, 1, 0), v(100, 100, 1, 1)).taken, true);
   assert.equal(layerGain(v(100, 100, 1, 0, 1.2), v(100, 100), { ms: true }).total, 20);
 });
@@ -33,6 +35,10 @@ test('screening quota gives every ascendancy a share', () => {
   assert.equal(q.length, 6);
   assert.ok(q.some(r => r.ascendancy === 'B'));
 });
+test('screening rejects structural and utility payment warnings before prototype ranking', () => {
+ assert.equal(screenResourceFailure({engine_warnings:['You do not have enough Mana to use: Dash']}),'structural_or_payment_warning');
+ assert.equal(screenResourceFailure({engine_warnings:[]}),null);
+});
 
 test('EHP flag when EHP dwarfs the weakest max hit', () => {
   assert.equal(prototypeFlags({ ehp: 900000, weakest_max_hit: 28000 }).length, 1);
@@ -45,18 +51,6 @@ test('kit mana leech option puts leech intents on rings and the attack weapon', 
   assert.ok(plan.find(p => p[0] === 'Weapon 1')[2].includes('mana_leech_local'));
 });
 
-test('mana repair: the probe cap splits the share over the rounds still to come', () => {
-  assert.equal(probeCap(18, 3), 6);
-  assert.equal(probeCap(12, 2), 6);
-  assert.equal(probeCap(6, 1), 6);
-  assert.equal(probeCap(2, 3), 1);   // never zero: one probe still gets a turn
-  assert.equal(probeCap(0, 3), 1);
-  // Three rounds fit into a 12-calculation share, instead of the first round eating it.
-  let left = 12, rounds = 0;
-  for (let i = 0; i < 3 && left > 0; i++) { left -= probeCap(left, 3 - i); rounds++; }
-  assert.equal(rounds, 3);
-});
-
 test('an unresolved mana deficit becomes an explicit condition', () => {
   assert.equal(manaCondition(12.5, 3), null);
   assert.equal(manaCondition(null, 3), null);
@@ -66,9 +60,9 @@ test('an unresolved mana deficit becomes an explicit condition', () => {
   assert.match(manaCondition(-48, 0).detail, /no generator repair was run/);
 });
 
-test('mana deficit is flagged on every non-minion prototype', () => {
+test('mana deficit is flagged on every prototype including minions', () => {
   assert.ok(prototypeFlags({ mana_sustain: -48 }).some(f => f.startsWith('mana_deficit:')));
-  assert.equal(prototypeFlags({ mana_sustain: -48, minion: true }).some(f => f.startsWith('mana_deficit:')), false);
+  assert.equal(prototypeFlags({ mana_sustain: -48, minion: true }).some(f => f.startsWith('mana_deficit:')), true);
   assert.equal(prototypeFlags({ mana_sustain: 12 }).length, 0);
 });
 
@@ -109,4 +103,41 @@ test('layer records default to pob_probe and keep an explicit decided_by', () =>
   assert.equal(layerRecord('cluster', true, null, 'tree', 'beats the tree').decided_by, 'pob_probe');
   assert.equal(layerRecord('anoint', false, null, 'no anoint', 'no option', { decided_by: 'no_option' }).decided_by, 'no_option');
   assert.ok(DECIDED_BY.includes('budget'));
+});
+
+test('same-action config preserves defence/distance but never combat uptime',()=>{
+ const r=neutralConfig({pantheonMajorGod:'Lunaris',pantheonMinorGod:'Shakari',meleeDistance:10,usePowerCharges:true},{pantheonMajorGod:'None',pantheonMinorGod:'None',meleeDistance:0},[],null,{sameAction:true});
+ assert.equal(r.config.meleeDistance,10);assert.equal(r.config.pantheonMajorGod,'Lunaris');assert.equal(r.config.pantheonMinorGod,'Shakari');assert.equal(r.config.usePowerCharges,false);assert.equal(r.fields.filter(x=>x.policy==='preserve').length,3);assert.deepEqual(r.reset,['usePowerCharges']);
+ const changed=neutralConfig({meleeDistance:10},{meleeDistance:0},[],null,{sameAction:false});assert.equal(changed.config.meleeDistance,0);
+});
+
+test('seed normalizes Ruthless peak-only mode to continuous average without a UI default',()=>{
+ const r=neutralConfig({ruthlessSupportMode:'MAX'},{});
+ assert.equal(r.config.ruthlessSupportMode,'AVERAGE');
+ assert(r.reset.includes('ruthlessSupportMode'));
+});
+
+test('bounded curse alternatives preserve main and item-granted actions', async () => {
+ const {curseRepairVariants}=await import('../scripts/design-generate.mjs');
+ const gems=new Map([['a',{name:'Despair',types:['AppliesCurse']}],['b',{name:'Temporal Chains',types:['AppliesCurse']}]]);
+ const build={main_socket_group:1,groups:[{index:1,enabled:true,gems:[{index:1,name:'Summon Raging Spirit',enabled:true}]},{index:2,enabled:true,gems:[{index:1,name:'Despair',enabled:true},{index:2,name:'Flesh Offering',enabled:true}]},{index:3,enabled:true,gems:[{index:1,name:'Temporal Chains',enabled:true}]}]};
+ const vars=curseRepairVariants(build,gems,1);
+ assert.equal(vars.length,2);
+ assert.deepEqual(vars[0].changes.skills.groups,[{group:2,remove_gems:[1]}]);
+ assert.deepEqual(vars[1].changes.skills.groups,[{group:3,enabled:false}]);
+ assert.deepEqual(curseRepairVariants(build,gems,null),[]);
+ assert.deepEqual(curseRepairVariants(build,gems,2),[]);
+ build.groups[2].source='Item';assert.deepEqual(curseRepairVariants(build,gems,1),[]);
+ delete build.groups[2].source;build.main_socket_group=2;assert.deepEqual(curseRepairVariants(build,gems,1),[]);
+});
+
+test('explosion display retains known zero and marks absent metadata unknown', async () => {
+ const {explosionText}=await import('../scripts/design-metrics.mjs');
+ assert.equal(explosionText({chance:0,pct_life:10,type:'Physical'}),'unknown 0% x 10% life Physical');
+ assert.equal(explosionText({source:'Devastator',chance:.15,pct_life:10,type:'Physical'}),'Devastator 15% x 10% life Physical');
+ assert.equal(explosionText({}),'unknown unknown x unknown life unknown');
+});
+test('layer decision: a layer that leaves an ES cost unsustained breaks the cost (Eldritch Battery)', () => {
+  assert.equal(layerBreaksCost({ life: null, es: -110, payable: true }, { life: null, es: null, payable: true }), true);
+  assert.equal(layerBreaksCost({ life: null, es: 20, payable: true }, { life: null, es: null, payable: true }), false);
 });

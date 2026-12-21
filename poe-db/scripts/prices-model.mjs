@@ -16,19 +16,21 @@
 // categories it touched are flagged inconsistent.
 import { referenceDb } from './reference-store.mjs';
 import { priceFreshness, currencyConsistency, defaultStaleDays, economyCategories } from './price-refresh.mjs';
+import { craftCurrencyCategories, treeTransformationCategories } from './fetch-economy.mjs';
 
 export const LEAGUE = 'Covens of Umbra';
 export const DEFAULT_PLATFORM = 'pc';
 export const UNIQUE_CATEGORIES = ['UniqueWeapon', 'UniqueArmour', 'UniqueAccessory', 'UniqueFlask', 'UniqueJewel', 'UniqueTincture'];
-export const COMPONENT_KINDS = ['unique', 'gem', 'currency', 'cluster', 'rare'];
+export const COMPONENT_KINDS = ['unique', 'gem', 'currency', 'cluster', 'rare', 'tree_transformation'];
 
 // Which economy categories of the project's allowed poe.ninja endpoints cover which component kind.
 export const KIND_CATEGORIES = {
   unique: UNIQUE_CATEGORIES,
   gem: ['SkillGem'],
-  currency: ['Currency'],
+  currency: ['Currency', ...craftCurrencyCategories],
   cluster: ['ClusterJewel'],
   rare: ['BaseType'], // base only: no feed prices a finished rare item
+  tree_transformation: [...treeTransformationCategories], // Tattoo / Runegraft item lines (exchange overview)
 };
 
 // Rule for rares (no feed exists): affix difficulty band over the dated base price.
@@ -89,7 +91,7 @@ function unknown(component, reason, extra = {}) {
 
 function fromLine(component, line, snapshot, { platform, league, stale, method = 'snapshot_exact_variant', basis = [] }) {
   return quote({
-    component, cost_class: 'exact', chaos: round(line.chaos), divine: Number.isFinite(line.variant?.divineValue) ? round(line.variant.divineValue, 3) : null,
+    component, scope:'snapshot_variant', delivered_item:false, cost_class: 'exact', chaos: round(line.chaos), divine: Number.isFinite(line.variant?.divineValue) ? round(line.variant.divineValue, 3) : null,
     source: `poe.ninja economy ${snapshot.category} snapshot ${snapshot.id.slice(0, 12)}`, source_url: snapshot.source_url,
     date: snapshot.observed_at, platform, league, category: snapshot.category,
     confidence: lineConfidence(line, { stale }), method,
@@ -115,10 +117,15 @@ function snapshotFor(ctx, category) {
 }
 
 // ---------- named feed components: unique / gem / currency ----------
+// Feed conventions (poe.ninja economy lines): gemQuality is absent for quality 0, links is present only for 5/6
+// links, and uniques without alternate versions carry no variant. PoB's version label "Current" is the item as it
+// drops now; a "Pre x.y" label is a legacy version and is never matched to an unlabelled line.
+const absentMeans = { gemQuality: v => Number(v) === 0, links: v => Number(v) < 5, variant: v => normalize(v) === 'current' };
 function matchesVariant(line, filters) {
   for (const [key, value] of Object.entries(filters ?? {})) {
     if (value == null) continue;
     const actual = line.variant?.[key];
+    if (actual == null && absentMeans[key]?.(value)) continue;
     if (typeof value === 'boolean' ? Boolean(actual) !== value : normalize(actual) !== normalize(value)) return false;
   }
   return true;

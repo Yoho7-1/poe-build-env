@@ -241,3 +241,20 @@ test('agent.mjs exposes the simulator as craftsim and doctor checks it', async (
   const s = agent(['craftsim', 'new', '--file', (await import('node:url')).fileURLToPath(new URL('../examples/body-life-es.json', import.meta.url))]);
   assert.equal(s.session.revision, 0);
 });
+
+test('essence-only mods meet min_tier through their essence-equivalent tier (tier.essence_equivalent)', async () => {
+  const { essenceEquivalentTier } = await import('../draw.mjs');
+  const s = s0({ base: 'Leather Belt', item_level: 84 });
+  const tags = itemTags(catalog, s.item), strength = catalog.mods.get('StrengthEssence7_');
+  assert.equal(strength.is_essence_only, true);
+  // 51-58 Strength sits at the 51-55 natural tier (Strength9, T2 on belts: Strength10 56-60 is above it).
+  const ladder = tierInfo(catalog, s.item, catalog.mods.get('Strength9'), tags, 100);
+  assert.equal(ladder.tier, 2);
+  assert.equal(essenceEquivalentTier(catalog, s.item, strength), 2);
+  assert.equal(essenceEquivalentTier(catalog, s.item, catalog.mods.get('Strength9')), null);
+  const after = step(catalog, s, { type: 'essence', essence: 'Deafening Essence of Rage' });
+  assert.ok(after.item.mods.some(r => r.id === 'StrengthEssence7_'));
+  assert.equal(meets(catalog, after, { min_tier: [{ type: 'Strength', tier: 2 }] }), true);
+  assert.equal(meets(catalog, after, { min_tier: [{ type: 'Strength', tier: 1 }] }), false);
+  assert.ok(rules['tier.essence_equivalent']);
+});

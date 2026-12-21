@@ -70,7 +70,10 @@ else run(process.execPath, ['scripts/agent.mjs', 'build', 'init', 'main']);
 step('Path of Building (headless)');
 // setup-pob verifies every pinned file and downloads only missing/changed ones, so a rerun resumes an interrupted install.
 if (args.includes('--skip-pob')) console.log('Skipped by --skip-pob; PoB calculations and doctor pob checks will fail.');
-else run(process.execPath, ['scripts/setup-pob.mjs']);
+else if (args.includes('--portable')) {
+  const { installPortablePob } = await import('./portable-pob.mjs');
+  await installPortablePob();
+} else run(process.execPath, ['scripts/setup-pob.mjs']);
 
 step('Doctor');
 run(process.execPath, ['scripts/agent.mjs', 'doctor', ...(args.includes('--deep') ? ['--deep'] : [])]);

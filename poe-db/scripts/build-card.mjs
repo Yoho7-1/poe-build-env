@@ -4,12 +4,13 @@
 // hash of structural features (class, skill, damage form, defense model, keystones, uniques) for deduplication and
 // later novelty comparison; `features` are the same facts as a flat map.
 import fs from 'node:fs';
+import { comparisonEligibility, compareStrength } from './build-comparison.mjs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { projectRoot, dbRoot, readJson, atomicJson, flags } from './workspace.mjs';
 import { runPob, newPob } from './pob.mjs';
 import { readBuild, pobGems } from './analysis-candidates.mjs';
-import { effectiveDps, canonicalJson, metrics } from './analysis-core.mjs';
+import { effectiveDps, canonicalJson, metrics, resourceModel, resourceAssessment } from './analysis-core.mjs';
 import { loadTree } from './tree-graph.mjs';
 import { planConfigAblation, isSupportGem } from './analysis-ablation.mjs';
 import { foundationOf } from './build-foundation.mjs';
@@ -75,7 +76,7 @@ export function defenseProfile(o, keystones = []) {
 export function resourceProfile(o) {
   const sustain = metrics.mana_sustain.read(o);
   return { mana: r0(o.Mana), mana_unreserved: r0(o.ManaUnreserved), mana_reserved_pct: r1(o.ManaReservedPercent), life_reserved_pct: r1(o.LifeReservedPercent),
-    mana_cost_per_second: r1(o.ManaPerSecondCost), mana_sustain_per_second: r1(sustain), sustained: sustain == null ? null : sustain >= 0 };
+    assessment: resourceAssessment(resourceModel(o)), mana_cost_per_second: r1(o.ManaPerSecondCost), mana_sustain_per_second: r1(sustain), sustained: sustain == null ? null : sustain >= 0 };
 }
 
 // Ablation report -> core / implementation / replaceable split (tree nodes judged alone, PoB removeNodes).
@@ -339,7 +340,7 @@ export function diffCards(a, b) {
   const assumptions = [...new Set([...aa.keys(), ...ab.keys()])].sort().filter(k => canonicalJson(aa.get(k) ?? null) !== canonicalJson(ab.get(k) ?? null)).map(key => ({ key, a: aa.get(key) ?? null, b: ab.get(key) ?? null }));
   const same = a.signature === b.signature;
   return { analysis: 'card_diff', a: { file: a.identity?.file ?? null, signature: a.signature, schema_version: va }, b: { file: b.identity?.file ?? null, signature: b.signature, schema_version: vb },
-    same_signature: same, structural_changes: Object.keys(features).length + Object.values(sets).filter(nonEmpty).length,
+    comparison_eligibility: comparisonEligibility(a, b), same_signature: same, structural_changes: Object.keys(features).length + Object.values(sets).filter(nonEmpty).length,
     features, sets: Object.fromEntries(Object.entries(sets).filter(([, d]) => nonEmpty(d))), items,
     damage: { effective_dps: numDelta(a.damage?.effective_dps, b.damage?.effective_dps), full_dps: numDelta(a.damage?.full_dps, b.damage?.full_dps), parts: shareDelta(a.damage?.parts, b.damage?.parts, parts), types: shareDelta(a.damage?.types, b.damage?.types, types), conversion },
     defense: { ehp: numDelta(a.defense?.ehp, b.defense?.ehp), life: numDelta(a.defense?.life, b.defense?.life), energy_shield: numDelta(a.defense?.energy_shield, b.defense?.energy_shield), weakest_type: { a: a.defense?.weakest_type ?? null, b: b.defense?.weakest_type ?? null }, max_hit: maxHit, resists },
@@ -357,6 +358,12 @@ export function cardCommand(args) {
   const { positional, options } = flags(args, ['scenario', 'ablation', 'source', 'trust', 'out', 'dir'], ['save', 'brief']);
   const directory = options.dir ? path.resolve(options.dir) : cardDirectory();
   if (positional[0] === 'list') return { directory, cards: listCards(directory) };
+  if (positional[0] === 'strength') {
+    if (positional.length < 3) throw new Error('Use build card strength <candidate.json> <reference.json>...');
+    const out = compareStrength(readCardFile(positional[1], directory), positional.slice(2).map(f => readCardFile(f, directory)));
+    if (options.out) atomicJson(path.resolve(options.out), out);
+    return out;
+  }
   if (positional[0] === 'diff') {
     if (positional.length !== 3) throw new Error('Use build card diff <a.json> <b.json> (card JSON or a file name in research/lab/cards)');
     const out = diffCards(readCardFile(positional[1], directory), readCardFile(positional[2], directory));
@@ -374,6 +381,8 @@ export function cardCommand(args) {
     buttons: { estimate: card.buttons.estimate, minimum: card.buttons.minimum, maximum: card.buttons.maximum }, conversion: card.damage.conversion ? card.damage.conversion.chains : card.damage.conversion_reason, architecture: card.architecture, store: out.store } : out;
 }
 export const cardHelp = {
+  'build card replay <file.xml> --out <new-directory>': 'Exact saved main, conservative external-off XML, fresh replay, bounded per-support damage probes and conditional evidence card; no automatic main reselection',
+  'build card strength <candidate.json> <reference.json>... [--out f.json]': 'Frozen comparison protocol v1: eligibility, conditional/equal-budget slices, DPS/defence/resources, deduplicated XML cohort counts; missing normalization evidence remains unknown',
   'build card <xml> [--ablation ablate.json] [--scenario S] [--source text] [--trust own|author|community|generated|unknown] [--save] [--brief] [--out f.json] | build card list':
     'BuildCard v2: structured snapshot (skill, button estimate from PoB skill flags, PoB conversion chain, damage form/types, defense model and layers, resources, keystones, uniques, config assumptions, core/implementation/replaceable from ablation) with a structural signature; --save stores it locally (research/lab/cards)',
   'build card diff <a.json> <b.json> [--out f.json]': 'Structural difference of two cards: features, keystones/uniques/supports/skills, slots, damage/defense deltas, buttons, conversion links, assumptions; v1 cards are read, missing v2 fields reported as not_in_card'

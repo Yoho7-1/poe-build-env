@@ -10,10 +10,24 @@ function handle(catalog, value, name) {
   if (handler.precision !== null && handler.precision !== undefined) result = Number(result.toFixed(handler.precision));
   return result;
 }
+// Translation rows that mention a stat, in catalog order (index per catalog object, built once).
+// Same rows and order as filtering every row of catalog.translations, without the full scan per render.
+const translationIndex = new WeakMap();
+function translationsFor(catalog, stats) {
+  let byStat = translationIndex.get(catalog);
+  if (!byStat) {
+    byStat = new Map();
+    catalog.translations.forEach((row, i) => { for (const id of row.ids) { let list = byStat.get(id); if (!list) byStat.set(id, list = []); if (list.at(-1) !== i) list.push(i); } });
+    translationIndex.set(catalog, byStat);
+  }
+  const at = new Set();
+  for (const id of stats.keys()) for (const i of byStat.get(id) ?? []) at.add(i);
+  return [...at].sort((a, b) => a - b).map(i => catalog.translations[i]);
+}
 export function renderRoll(catalog, roll) {
   const mod = definition(catalog, roll), stats = new Map(mod.stats.map((stat, index) => [stat.id, roll.values[index]])), remaining = new Set(stats.keys()), lines = [];
   // Longest stat groups first: a two-stat line must not become two unrelated single-stat lines.
-  const candidates = catalog.translations.filter(row => row.ids.some(id => remaining.has(id)) && row.ids.every(id => stats.has(id))).sort((a, b) => b.ids.length - a.ids.length);
+  const candidates = translationsFor(catalog, stats).filter(row => row.ids.every(id => stats.has(id))).sort((a, b) => b.ids.length - a.ids.length);
   for (const group of candidates) {
     if (!group.ids.every(id => remaining.has(id))) continue;
     const values = group.ids.map(id => stats.get(id));

@@ -24,6 +24,95 @@ export function effectiveDps(o) {
   return { value: combined, basis: 'CombinedDPS', hit_dps: null, dot_dps: dot || null, combined_dps: combined };
 }
 
+// Support experiments change one selected action. FullDPS can belong entirely to retained groups.
+// Explicit minion selection wins even when an unrelated player/group has nonzero damage.
+export function selectedDamage(run) {
+  if (!run || run.error) return { value: null, basis: null, scope: 'unknown' };
+  const minion = run.main_skill?.minion === true;
+  return { ...effectiveDps(minion ? run.minion_output : run.output), scope: minion ? 'selected_minion' : 'selected_player' };
+}
+
+// One resource model for every caller (metrics, foundation, filters). Per resource: recovery the PoB run states per second
+// (regeneration, leech, on-hit; leech and on-hit are PoB single-target rates of the main skill) minus the cost per second of
+// the main skill. Costs already include PoB cost reductions/efficiency.
+// Use rate: PoB prices continuous use at the maximum rate (cast/attack speed, trap/mine throwing, totem placement spam).
+// Default is the PoB continuous scenario. A caller may explicitly explore a lower action rate;
+// that assumption is not evidence for channel ticks, triggers, or upkeep of persistent entities.
+// Recoup (needs damage taken) and on-kill (needs kills) are listed as uncounted, never added. Several enemies hit in maps raise
+// leech/on-hit up to the leech cap (leech_cap_per_s): not modelled.
+export const DEFAULT_USE_RATE = Infinity;
+// Totems: PoB charges continuous placement, while its damage counts the totems that already stand (limit and duration
+// are separate outputs). Two placements per second replace a whole set every 1-3 seconds - far above the upkeep of
+// totems that last 8 seconds or more - so this rate is a conservative cost, and it costs no damage.
+export const TOTEM_USE_RATE = 2;
+export function pobUseRate(o) {
+  const v = [num(o.TotemPlacementSpeed), num(o.TrapThrowingSpeed), num(o.MineLayingSpeed)].find(x => x > 0);
+  if (v) return v;
+  const speed = num(o.Speed), repeats = num(o.Repeats) ?? 1;
+  return speed > 0 ? speed / Math.max(1, repeats) : null;
+}
+// Interpretation stays separate from numeric continuous stress. No inferred upkeep rate.
+export function resourceAssessment(model, { action = null, upkeep = null } = {}) {
+  if (!model) return null;
+  const evidenced = upkeep?.verified === true && typeof upkeep?.evidence === 'string' && upkeep.evidence.trim().length > 0;
+  const rate = evidenced && Number.isFinite(upkeep.paid_events_per_second) && upkeep.paid_events_per_second >= 0 ? upkeep.paid_events_per_second : null;
+  return { action, scope: 'selected_main_action_only', utility_costs: 'not_modelled',
+    continuous: Object.fromEntries(['mana','life','es'].filter(k=>model[k]).map(k=>[k,{ net: model[k].net_continuous, affordable: model[k].payment?.affordable ?? null }])),
+    upkeep: { status: rate == null ? 'unknown' : 'evidenced_rate_requires_recalculation', paid_events_per_second: rate,
+      evidence: rate == null ? null : upkeep.evidence },
+    rate_boundary: resourceRateBoundary(model), gameplay_sustain: 'unknown',
+    observation_required: 'Identify paid events, repeats/triggers/upstream actions, refresh/replacement frequency and recovery uptime; continuous deficit alone does not prove gameplay failure.' };
+}
+// Diagnostic fluid bound from PoB's paid-event rate and continuous cost. This is
+// not a gameplay cadence or a recalculation: damage-dependent recovery is excluded,
+// discrete payment/ramp and auxiliary actions still need evidence.
+export function resourceRateBoundary(model) {
+  const rate = num(model?.use_rate?.pob);
+  const resources = Object.fromEntries(['mana','life','es'].map(k => {
+    const r = model?.[k], cost = num(r?.cost_per_s_continuous), regen = num(r?.recovery?.regen);
+    const event = rate > 0 && cost != null ? cost / rate : null;
+    const known = r?.regen_known !== false;
+    const limit = event > 0 && regen != null && known ? Math.max(0,regen) / event : null;
+    return [k,{status:cost===0?'no_continuous_cost':limit==null?'unknown':'conditional_bound',
+      cost_per_paid_event:event,regen_only_events_per_second:limit,
+      event_affordable:r?.payment?.affordable??null,
+      excluded_recovery:['leech','on_hit','recoup','on_kill']}];
+  }));
+  const limits = Object.values(resources).filter(r=>r.status==='conditional_bound').map(r=>r.regen_only_events_per_second);
+  const unknown = Object.values(resources).some(r=>r.status==='unknown');
+  return {status:unknown?'partial':'conditional',basis:'approximation_from_pob_continuous_cost_and_paid_event_rate',
+    paid_events_per_second:unknown||!limits.length?null:Math.min(rate,...limits),resources,
+    assumptions:['same exact XML and configured regeneration uptime','linear cost per paid event','no utility or upstream costs','no shared EB/MoM pool or damage recovery claim'],
+    gameplay_sustain:'unknown'};
+}
+export function resourceModel(o, { useRate = num(o?.TotemPlacementSpeed) > 0 ? TOTEM_USE_RATE : DEFAULT_USE_RATE } = {}) {
+  if (!o) return null;
+  const pob = pobUseRate(o), totem = num(o.TotemPlacementSpeed) > 0, continuous = useRate === 'continuous' || useRate == null || useRate === Infinity;
+  const scale = continuous || !(pob > 0) ? 1 : Math.min(1, useRate / pob);
+  const one = (cost, regen, leech, onHit, cap, recoup, onKill, eventCost, pool) => {
+    // Pinned CalcOffence.lua: *LeechGainRate already includes *OnHitRate.
+    // A missing aggregate permits the separate on-hit field; an explicit zero is authoritative.
+    const c = num(cost), r = num(regen) ?? 0, h = num(onHit) ?? 0;
+    const gain = num(leech) ?? h, l = Math.max(0, gain - h), rec = r + gain;
+    const payment = num(eventCost), available = num(pool), net = c == null ? null : rec - c * scale;
+    return { cost_per_s: c == null ? null : c * scale, cost_per_s_continuous: c, recovery: { regen: r, leech: l, on_hit: h },
+      payment: { event_cost: payment, available_pool: available, affordable: payment == null || available == null ? null : available >= payment },
+      // Fluid estimate only: assumes immediate steady recovery, ignores discrete timing and recovery ramp.
+      depletion_seconds_approx: available != null && net < 0 ? available / -net : null,
+      net: c == null ? null : rec - c * scale, net_continuous: c == null ? null : rec - c,
+      leech_cap_per_s: num(cap), uncounted: [...((num(recoup) ?? 0) > 0 ? ['recoup'] : []), ...((num(onKill) ?? 0) > 0 ? ['on_kill'] : [])] };
+  };
+  // Build degeneration (Blood Rage, RF) is paid from regeneration; with Mind Over Matter PoB takes part of it from mana.
+  // PoB Net*Regen already subtracts it, so it is the regeneration that can pay skill costs (the delivery gate in
+  // design-state.mjs counts the same; 16.12.2026: Blood Rage + MoM read +68/s here and -38/s there).
+  const degen = num(o.TotalBuildDegen) > 0, regenOf = (net, gross) => degen && num(net) != null ? num(net) : gross;
+  return { basis: 'single_target', use_rate: { assumed: continuous ? 'continuous' : useRate, pob: pob ?? null, scale, source: continuous ? 'pob_continuous' : totem && useRate === TOTEM_USE_RATE ? 'totem_replacement_rate' : 'assumed_typical_use_rate' },
+    mana: {...one(o.ManaPerSecondCost, regenOf(o.NetManaRegen, num(o.ManaRegenRecovery) ?? num(o.ManaRegen)), o.ManaLeechGainRate, o.ManaOnHitRate, o.MaxManaLeechRate, o.ManaRecoup, o.ManaOnKill, o.ManaCost, num(o.ManaCostPayablePool) ?? o.ManaUnreserved),regen_known:num(o.ManaRegenRecovery) != null || num(o.ManaRegen) != null},
+    life: {...one(o.LifePerSecondCost, regenOf(o.NetLifeRegen, o.LifeRegenRecovery), o.LifeLeechGainRate, o.LifeOnHitRate, o.MaxLifeLeechRate, o.LifeRecoup, o.LifeOnKill, o.LifeCost, o.LifeUnreserved),regen_known:num(o.LifeRegenRecovery)!=null},
+    // EB costs are exported as ESPerSecondCost while ESCost can remain zero in the pinned engine.
+    es: {...one(o.ESPerSecondCost, regenOf(o.NetEnergyShieldRegen, o.EnergyShieldRegenRecovery), o.EnergyShieldLeechGainRate, o.EnergyShieldOnHitRate, o.MaxEnergyShieldLeechRate, o.EnergyShieldRecoup, o.EnergyShieldOnKill, o.ESCost>0?o.ESCost:o.ESPerSecondCost>0&&pob>0?o.ESPerSecondCost/pob:o.ESCost, o.EnergyShield),regen_known:num(o.EnergyShieldRegenRecovery)!=null} };
+}
+
 export const metrics = {
   dps: { label: 'Effective DPS of the selected main skill (CombinedDPS, or hit + TotalDotDPS when PoB leaves the DoT out)', read: o => effectiveDps(o).value },
   fulldps: { label: 'FullDPS (only skills included in FullDPS)', read: o => num(o.FullDPS) },
@@ -31,9 +120,11 @@ export const metrics = {
   maxhit: { label: 'Smallest typed maximum hit taken', read: o => { const v = maxHitStats.map(k => num(o[k])).filter(v => v != null); return v.length === maxHitStats.length ? Math.min(...v) : null; } },
   life: { label: 'Maximum life', read: o => num(o.Life) },
   es: { label: 'Maximum energy shield', read: o => num(o.EnergyShield) },
-  mana_sustain: { label: 'Mana recovery minus mana spent per second (positive = sustained)', read: o => {
-    const regen = num(o.ManaRegenRecovery) ?? num(o.ManaRegen), leech = num(o.ManaLeechGainRate) ?? 0, cost = num(o.ManaPerSecondCost);
-    return regen == null || cost == null ? null : regen + leech - cost; } }
+  mana_sustain: { label: 'Mana recovery minus selected main skill continuous PoB cost (totems: 2 placements/s), single target; conditional on configured uptime', read: o => {
+    if (num(o.ManaRegenRecovery) == null && num(o.ManaRegen) == null) return null;
+    return resourceModel(o).mana.net; } },
+  life_cost_sustain: { label: 'Life recovery (regen + leech + on hit, single target) minus life cost of skills per second; null without a life cost', read: o => {
+    const m = resourceModel(o).life; return m.cost_per_s > 0 ? m.net : null; } }
 };
 
 export function readMetric(result, metric, scope = 'player') {
@@ -74,7 +165,7 @@ export function assertOneContract(baseline, results) {
 
 export function analysisKey({ contract, kind, change }) {
   if (!contract?.calculation_contract_sha256 || !contract?.input_sha256) throw new Error('Analysis key requires baseline input and calculation contract');
-  return sha256(canonicalJson({ v: 2, kind, contract, change }));
+  return sha256(canonicalJson({ v: 3, kind, contract, change }));
 }
 
 export class AnalysisCache {

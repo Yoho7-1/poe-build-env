@@ -71,14 +71,23 @@ if request.tree then edit.tree(request.tree, editReport) end
 if request.jewels then edit.jewels(request.jewels, editReport) end
 if request.skills then edit.skills(request.skills, editReport) end
 if request.config then for key,value in pairs(request.config) do
-  assert(build.configTab.varControls[key], 'Unknown configuration option: ' .. key)
-  build.configTab.input[key] = value
-  -- Some apply functions read the drop-down selection (enemyIsBoss for boss presets, multiplierMapModTier for map
-  -- mods) instead of the input value; keep the control in sync so a scripted value matches what the GUI would do.
-  local control = build.configTab.varControls[key]
-  if control._className == 'DropDownControl' then
-    control:SelByValue(value, 'val')
-    assert(control.list[control.selIndex] and control.list[control.selIndex].val == value, 'Unknown value for configuration option ' .. key .. ': ' .. tostring(value))
+  if key == 'customMods' then
+    -- Custom modifiers live in the active config set's customModsList blocks (no varControl). An empty string clears
+    -- them (corpus seeds run without the author's custom mods); any other value is rejected: use custom_mods to add.
+    assert(value == '', 'config.customMods only accepts an empty string (clear); use custom_mods to add modifiers')
+    local configSet = build.configTab.configSets[build.configTab.activeConfigSetId]
+    for _, block in ipairs(configSet.customModsList or {}) do block.enabled = false end
+    build.configTab.input.customMods = ''
+  else
+    assert(build.configTab.varControls[key], 'Unknown configuration option: ' .. key)
+    build.configTab.input[key] = value
+    -- Some apply functions read the drop-down selection (enemyIsBoss for boss presets, multiplierMapModTier for map
+    -- mods) instead of the input value; keep the control in sync so a scripted value matches what the GUI would do.
+    local control = build.configTab.varControls[key]
+    if control._className == 'DropDownControl' then
+      control:SelByValue(value, 'val')
+      assert(control.list[control.selIndex] and control.list[control.selIndex].val == value, 'Unknown value for configuration option ' .. key .. ': ' .. tostring(value))
+    end
   end
 end end
 if request.custom_mods then
@@ -120,7 +129,14 @@ if request.gem_levels then
     if change.quality then gem.quality = change.quality end
   end
 end
+-- Replacing an item gives it a new id; on the next calculation CalcSetup drops the old item-granted group
+-- (source 'Item:<old id>') and appends a re-created one at the end, without adjusting build.mainSocketGroup, so the
+-- main index can land on another group. Snapshot order and the main group to restore both after the calculation.
+local groupsBeforeReplace, mainGroupBeforeReplace
 if request.replace_items then
+  groupsBeforeReplace = {}
+  for i,g in ipairs(build.skillsTab.socketGroupList) do groupsBeforeReplace[i] = g end
+  mainGroupBeforeReplace = build.skillsTab.socketGroupList[build.mainSocketGroup or 1]
   for _,change in ipairs(request.replace_items) do
     local slot = assert(build.itemsTab.slots[change.slot], 'Unknown item slot')
     build.itemsTab:CreateDisplayItemFromRaw(change.text)
@@ -142,6 +158,48 @@ build.configTab:BuildModList()
 build.buildFlag = true
 for i=1,3 do runCallback('OnFrame') end
 assertHealthy('calculation')
+local itemGroupRestore
+if groupsBeforeReplace then
+  local list = build.skillsTab.socketGroupList
+  local present, old = {}, {}
+  for _,g in ipairs(list) do present[g] = true end
+  for _,g in ipairs(groupsBeforeReplace) do old[g] = true end
+  local function firstSkill(g) return g.gemList and g.gemList[1] and g.gemList[1].skillId end
+  -- A re-created group: new (not in the snapshot), item-granted, same slot and same first skillId as a removed one.
+  local used, replacement = {}, {}
+  for _,g in ipairs(groupsBeforeReplace) do
+    if not present[g] and g.source then
+      for _,n in ipairs(list) do
+        if not old[n] and not used[n] and n.source and n.slot == g.slot and firstSkill(n) and firstSkill(n) == firstSkill(g) then
+          used[n] = true; replacement[g] = n; break
+        end
+      end
+    end
+  end
+  local order, placed = {}, {}
+  for _,g in ipairs(groupsBeforeReplace) do
+    local target = present[g] and g or replacement[g]
+    if target and not placed[target] then table.insert(order, target); placed[target] = true end
+  end
+  for _,g in ipairs(list) do if not placed[g] then table.insert(order, g); placed[g] = true end end
+  local mainGroup = mainGroupBeforeReplace and (present[mainGroupBeforeReplace] and mainGroupBeforeReplace or replacement[mainGroupBeforeReplace])
+  local changed = false
+  for i,g in ipairs(order) do if list[i] ~= g then changed = true end end
+  local mainIndex = build.mainSocketGroup
+  if mainGroup then for i,g in ipairs(order) do if g == mainGroup then mainIndex = i end end end
+  if changed or mainIndex ~= build.mainSocketGroup then
+    local restored = 0
+    for _ in pairs(replacement) do restored = restored + 1 end
+    itemGroupRestore = { reordered = changed, restored_item_groups = restored, main_socket_group_before = build.mainSocketGroup, main_socket_group_after = mainIndex }
+    -- In place: the active skill set holds the same table.
+    for i = #list, 1, -1 do list[i] = nil end
+    for i,g in ipairs(order) do list[i] = g end
+    build.mainSocketGroup = mainIndex
+    build.buildFlag = true
+    for i=1,3 do runCallback('OnFrame') end
+    assertHealthy('calculation after item group restore')
+  end
+end
 -- remove_nodes: PoB's own node comparison (PassiveTreeView tooltip): the misc calculator with
 -- override.removeNodes drops the stats of allocated nodes without editing the tree; with_dependents also drops
 -- node.depends, as PoB shows for "this node and the nodes that depend on it".
@@ -239,6 +297,7 @@ local result = {output=output,config=build.configTab.input,groups=groups,main_so
 local passivePoints,ascendancyPoints,secondaryAscendancyPoints=build.spec:CountAllocNodes()
 result.allocated_points={passive=passivePoints,ascendancy_total=ascendancyPoints,bloodline_subset=secondaryAscendancyPoints}
 result.budget=edit.budget(request.tree or {})
+if itemGroupRestore then editReport.item_group_restore = itemGroupRestore end
 result.edit_report=editReport
 if request.tree or request.jewels then
   local b=result.budget
@@ -339,6 +398,7 @@ end
 if removedNodes then result.removed_nodes = { method = 'pob_misc_calculator_removeNodes', nodes = removedNodes, minion_output = minionSource and 'override' or 'unavailable' } end
 if variantResults then result.variants = variantResults end
 result.unparsed_item_modifiers = {}
+result.inactive_unparsed_item_modifiers = {}
 result.equipped_items = {}
 -- Slots in name order: pairs() order depends on the Lua string hash seed, i.e. differed between processes.
 local slotNames = {}
@@ -352,11 +412,66 @@ for _,slotName in ipairs(slotNames) do
       table.insert(result.equipped_items,{slot=slotName,id=item.id,name=item.name,base=item.baseName,rarity=item.rarity,item_level=item.itemLevel,active=slot.active})
       for _,key in ipairs({'explicitModLines','implicitModLines','enchantModLines','scourgeModLines','crucibleModLines'}) do
         for _,line in ipairs(item[key] or {}) do
-          if line.extra then table.insert(result.unparsed_item_modifiers,{slot=slotName,line=line.line,unparsed=line.extra}) end
+          if line.extra then
+            local destination = item:CheckModLineVariant(line) and result.unparsed_item_modifiers or result.inactive_unparsed_item_modifiers
+            table.insert(destination,{slot=slotName,line=line.line,unparsed=line.extra})
+          end
         end
       end
     end
   end
+end
+-- flask_report (opt-in): PoB's own item tooltip per flask slot. PoB computes flask uptime only there (ItemsTab,
+-- "Flask uptime: X% average, Y% minimum", from passive charge generation alone). env_active is PoB's env.flasks
+-- (Mageblood applies magic utility flasks regardless of the slot toggle, CalcPerform). Each tooltip runs one misc
+-- calculation (toggleFlask), hence opt-in. Read-only; a failure leaves flask_report nil with flask_report_error.
+if request.flask_report then
+  local ok, err = pcall(function()
+    local env = build.calcsTab.mainEnv
+    local modDB = env and env.modDB
+    local left = modDB and modDB:Sum('BASE', nil, 'LeftActiveMagicUtilityFlasks') or 0
+    local right = modDB and modDB:Sum('BASE', nil, 'RightActiveMagicUtilityFlasks') or 0
+    -- Mageblood membership exactly as CalcPerform selects it (orderedSlots, magic utility flasks).
+    local magic, constant = {}, {}
+    for _, slot in ipairs(build.itemsTab.orderedSlots) do
+      local item = build.itemsTab.items[slot.selItemId]
+      if item and item.type == 'Flask' and item.rarity == 'MAGIC' and not (item.baseName:match('Life Flask') or item.baseName:match('Mana Flask') or item.baseName:match('Hybrid Flask')) then table.insert(magic, item) end
+    end
+    for i = 1, math.min(left, #magic) do constant[magic[i]] = true end
+    for i = #magic, math.max(#magic - right + 1, 1), -1 do if right > 0 then constant[magic[i]] = true end end
+    local report = {}
+    for n = 1, 5 do
+      local slotName = 'Flask ' .. n
+      local slot = build.itemsTab.slots[slotName]
+      local item = slot and slot.selItemId and slot.selItemId ~= 0 and build.itemsTab.items[slot.selItemId]
+      if item and item.base and item.base.flask then
+        local f = item.base.flask
+        local kind = (f.life and f.mana) and 'hybrid' or f.life and 'life' or f.mana and 'mana' or 'utility'
+        local tt = new('Tooltip'):Tooltip()
+        build.itemsTab:AddItemTooltip(tt, item, slot)
+        local lines, uptimeLine, chargesLine = {}, nil, nil
+        for _, l in ipairs(tt.lines) do
+          if l.text then
+            local t = StripEscapes(l.text)
+            if t:match('^Flask uptime:') then uptimeLine = t end
+            if t:match('^Charges generated:') then chargesLine = t end
+            if t:match('^Lasts ') or t:match('^Consumes ') or t:match('^Flask ') or t:match('^Charge') or t:match('^Chance to not consume') or t:match('recovered:') then table.insert(lines, t) end
+          end
+        end
+        local unsupported = {}
+        for _, key in ipairs({'explicitModLines','implicitModLines','enchantModLines','scourgeModLines','crucibleModLines'}) do
+          for _, line in ipairs(item[key] or {}) do if line.extra then table.insert(unsupported, line.line) end end
+        end
+        table.insert(report, { slot = slotName, name = item.name, base = item.baseName, rarity = item.rarity, kind = kind,
+          slot_active = slot.active and true or false, env_active = env and env.flasks[item] and true or false,
+          constant = constant[item] and 'mageblood' or nil, uptime_line = uptimeLine, charges_generated_line = chargesLine,
+          tooltip_lines = lines, unsupported_lines = unsupported,
+          base_duration_s = item.flaskData and item.flaskData.duration, charges_used = item.flaskData and item.flaskData.chargesUsed, charges_max = item.flaskData and item.flaskData.chargesMax })
+      end
+    end
+    result.flask_report = report
+  end)
+  if not ok then result.flask_report_error = tostring(err) end
 end
 -- Custom modifier lines that PoB cannot parse are dropped silently by BuildModList; report them.
 result.unparsed_custom_mods = {}

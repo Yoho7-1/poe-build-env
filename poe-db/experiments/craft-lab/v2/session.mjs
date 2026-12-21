@@ -1,7 +1,7 @@
 import { digest, baseOf } from './catalog.mjs';
 import { keys, integer, random } from '../engine.mjs';
 import { createItem, validateItem, definition, valuesOf, count, capacity, requireThat, itemTags } from './item.mjs';
-import { tierInfo, influenceModOf } from './draw.mjs';
+import { tierInfo, influenceModOf, conditionTier } from './draw.mjs';
 import { normalizeAction, costOf, apply, currencyActions } from './actions.mjs';
 import { currency } from './actions/basic.mjs';
 import { rules, ruleValue } from './rules.mjs';
@@ -96,7 +96,7 @@ function meetsRest(catalog, session, condition, n = count(catalog, session.item)
   if (condition.min_tier) {
     const tags = itemTags(catalog, item);
     for (const entry of condition.min_tier) {
-      const ok = item.mods.some(roll => { const mod = definition(catalog, roll); if (entry.group ? !mod.groups.includes(entry.group) : mod.type !== entry.type) return false; const t = tierInfo(catalog, item, mod, tags, 100).tier; return t !== null && t <= entry.tier; });
+      const ok = item.mods.some(roll => { const mod = definition(catalog, roll); if (entry.group ? !mod.groups.includes(entry.group) : mod.type !== entry.type) return false; const t = conditionTier(catalog, item, mod, tags); return t !== null && t <= entry.tier; });
       if (!ok) return false;
     }
   }

@@ -30,6 +30,24 @@ test('request validation rejects wrong class/ascendancy pairs and unknown themes
   assert.equal(B.validateRequest({ ...base, classes: [{ ascendancy: 'Warden' }] }).classes[0].ascendancy, 'Raider');
 });
 
+test('request validation accepts bounded post-generation optimization and rejects unsafe options', () => {
+  const base = { schema: B.REQUEST_SCHEMA, classes: [], themes: [], level: 90, map_tier: 16 };
+  const r = B.validateRequest({ ...base, optimization: { enabled: true, metric: 'balanced', rounds: 2, keep: 0.97, phases: ['tree', 'supports'], max_swaps: 2, limit: 12, min_gain: 0.5 } });
+  assert.equal(r.optimization.enabled, true);
+  assert.deepEqual(r.optimization.phases, ['tree', 'supports']);
+  assert.throws(() => B.validateRequest({ ...base, optimization: { phases: ['unknown'] } }), /phases/);
+  assert.throws(() => B.validateRequest({ ...base, optimization: { rounds: 4 } }), /rounds/);
+  assert.throws(() => B.validateRequest({ ...base, optimization: { unbounded: true } }), /Unknown request.optimization field/);
+});
+
+test('request validation accepts explicit progression mode and rejects implicit engine options', () => {
+  const base = { schema: B.REQUEST_SCHEMA, classes: [], themes: [], level: 90, map_tier: 16 };
+  const r = B.validateRequest({ ...base, progression: { enabled: true, mode: 'plan', scenario: 'sustained', stages: 'research/stages.json' } });
+  assert.equal(r.progression.mode, 'plan');
+  assert.throws(() => B.validateRequest({ ...base, progression: { mode: 'fast' } }), /mode/);
+  assert.throws(() => B.validateRequest({ ...base, progression: { scenario: 'unknown' } }), /scenario/);
+});
+
 test('main-skill filter keeps attacks without Damage type and damaging auras, drops utility and vaal', () => {
   assert.ok(B.isMainSkillCandidate(gem({ types: ['Attack', 'Melee', 'Area'] })).ok);
   assert.ok(B.isMainSkillCandidate(gem({ types: ['Aura', 'Damage', 'Area'] })).ok);
@@ -91,6 +109,9 @@ test('buttons: auras, reservation and auto curse enablers are not pressed; durat
     { label: 'Curse', gems: [{ name: 'Frostbite', types: ['Hex', 'AppliesCurse'], role: 'enabler_auto' }] },
     { label: 'Off', enabled: false, gems: [{ name: 'Cyclone', types: ['Attack', 'Channel'] }] }]);
   assert.equal(b.pressed, 1); assert.deepEqual(b.recast_on_duration, ['Vortex']);
+  const cry = [{ name: "General's Cry", types: ['Warcry', 'Duration'] }];
+  assert.equal(B.countButtons([{ label: 'Cry', gems: cry }]).pressed, 1);
+  assert.equal(B.countButtons([{ label: 'Cry', gems: [...cry, { name: 'Autoexertion', types: ['Spell', 'HasReservation'] }] }]).pressed, 0);
 });
 
 test('hard filters: damage, requirements, cost, flask-free mana sustain, unparsed mods', () => {
@@ -98,8 +119,9 @@ test('hard filters: damage, requirements, cost, flask-free mana sustain, unparse
   assert.deepEqual(B.hardFilters({ dps: 1000, mana_unreserved: 500, mana_cost: 20, mana_sustain: 5, unmet_requirements: [], unparsed_item_mods: 0 }, req), []);
   const codes = B.hardFilters({ dps: 0, mana_unreserved: 10, mana_cost: 20, mana_sustain: -3, unmet_requirements: ['You do not meet the Intelligence requirement of X'], unparsed_item_mods: 2 }, req).map(f => f.code);
   assert.deepEqual(codes, ['no_damage', 'requirements_unmet', 'cannot_pay_cost', 'mana_not_sustained', 'unparsed_item_mods']);
-  assert.ok(!B.hardFilters({ dps: 1, mana_sustain: -3, minion: true }, req).some(f => f.code === 'mana_not_sustained'));
-  assert.ok(!B.hardFilters({ dps: 1, mana_sustain: -3 }, { constraints: {} }).length);
+  assert.ok(B.hardFilters({ dps: 1, mana_sustain: -3, minion: true }, req).some(f => f.code === 'mana_not_sustained'));
+  // Same rule as the delivery resources check: negative modelled mana sustain fails without the flask constraint too.
+  assert.ok(B.hardFilters({ dps: 1, mana_sustain: -3 }, { constraints: {} }).some(f => f.code === 'mana_not_sustained'));
 });
 
 test('Pareto front: dominance over max/min objectives, nulls lose', () => {
@@ -123,6 +145,8 @@ test('blueprint schema validates the required sections', () => {
   assert.throws(() => B.validateBlueprint({ ...ok, damage_chain: { ...ok.damage_chain, form: 'laser' } }), /form/);
   assert.throws(() => B.validateBlueprint({ ...ok, defence_layers: [] }), /defence_layers/);
   assert.throws(() => B.validateBlueprint({ ...ok, success_criteria: [{ metric: 'x', op: '=', source: 'profile' }] }), /op/);
+  // Stated request minimums/mandatory criteria (source 'request') used to fail every scratch prototype of such requests.
+  assert.equal(B.validateBlueprint({ ...structuredClone(ok), success_criteria: B.successCriteria({ minimum_requirements: { weakest_max_hit: 5000 }, mandatory: { mana_sustained: true } }) }).id, 'vortex--occultist');
   assert.ok(B.successCriteria({ map_tier: 17, buttons: { max: 3 }, constraints: { no_mana_flask: true } }).some(c => c.metric === 'buttons' && c.value === 3));
 });
 
@@ -167,4 +191,23 @@ test('support cap keeps the supports sharing most tags with the skill', async ()
   const pool = [{ name: 'A', pob_tags: { attack: true } }, { name: 'B', pob_tags: { spell: true, cold: true } }, { name: 'C', pob_tags: { area: true } }];
   assert.deepEqual(capSupports(pool, g, 2).pool.map(s => s.name), ['B', 'C']);
   assert.equal(capSupports(pool, g, 5).capped, 0);
+});
+
+test('author unparsed lines: separate from kit failures, statless lines ignored (S1 A, C)', async () => {
+  const { summarise, kitUnparsed } = await import('../scripts/design-metrics.mjs');
+  const req = { constraints: { no_mana_flask: true } };
+  assert.deepEqual(B.hardFilters({ dps: 1, mana_unreserved: 500, mana_cost: 20, mana_sustain: 5, unmet_requirements: [], unparsed_item_mods: 0, author_unparsed_item_mods: 5 }, req), []);
+  assert.deepEqual(kitUnparsed([{ slot: 'Weapon 2', line: 'Item sells for much more to vendors' }, { slot: 'Amulet', line: 'Has no Blue Sockets' }]), []);
+  assert.equal(kitUnparsed([{ slot: 'Ring 1', line: 'Reflects opposite Ring' }]).length, 1);
+  const seed = [{ slot: 'Belt', line: 'Unnerve on Hit' }, { slot: 'Ring 1', line: 'Reflects opposite Ring' }];
+  const run = lines => ({ output: {}, unparsed_item_modifiers: lines });
+  const gem = { types: [], minion_types: [] };
+  const plain = summarise(run(seed), null, null, gem, []);
+  assert.equal(plain.unparsed_item_mods, 2); assert.equal(plain.author_unparsed_item_mods, 0);
+  const all = summarise(run(seed), null, null, gem, [], { authorItems: true });
+  assert.equal(all.unparsed_item_mods, 0); assert.equal(all.author_unparsed_item_mods, 2);
+  assert.deepEqual(all.author_unparsed_item_modifiers[0], { slot: 'Belt', line: 'Unnerve on Hit' });
+  // Delta: a line our replacement introduced still counts; the seed's own lines do not.
+  const delta = summarise(run([...seed, { slot: 'Gloves', line: 'Maim on Hit' }]), null, null, gem, [], { authorItems: seed });
+  assert.equal(delta.unparsed_item_mods, 1); assert.equal(delta.author_unparsed_item_mods, 2);
 });

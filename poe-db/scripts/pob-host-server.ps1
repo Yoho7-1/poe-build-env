@@ -84,8 +84,20 @@ public static class PoeLuaServer {
       DateTime last = DateTime.UtcNow;
       while (true) {
         if (File.Exists(requestFile)) {
-          string text = File.ReadAllText(requestFile, Encoding.UTF8);
-          File.Delete(requestFile);
+          // A just-renamed request may briefly be held open by Windows. Retry only
+          // sharing/lock violations, before entering Lua, never replay a calculation.
+          string text;
+          for (int attempt = 0; ; attempt++) {
+            try {
+              text = File.ReadAllText(requestFile, Encoding.UTF8);
+              File.Delete(requestFile);
+              break;
+            } catch (IOException e) {
+              int code = e.HResult & 0xffff;
+              if ((code != 32 && code != 33) || attempt >= 20) throw;
+              Thread.Sleep(5);
+            }
+          }
           int cut = text.IndexOf('\n');
           string id = cut < 0 ? "" : text.Substring(0, cut), path = cut < 0 ? text : text.Substring(cut + 1);
           string err = Call(L, "AGENT_SERVE", path.Trim());

@@ -111,13 +111,14 @@ const round3 = v => Math.round(v * 1000) / 1000;
 
 export function loadTaxonomy({ refresh = false } = {}) {
   const cache = path.join(dbRoot, 'cache/mechanic-taxonomy.json');
+  const gapsSignature = JSON.stringify(gapRegistry);
   const src = modCacheFile();
   const stat = fs.statSync(src);
   const cardsFile = path.join(dbRoot, 'mechanics/cards.json');
   const cardsMtime = fs.existsSync(cardsFile) ? fs.statSync(cardsFile).mtimeMs : null;
-  if (!refresh && fs.existsSync(cache)) { const c = readJson(cache); if (c.source_mtime === stat.mtimeMs && c.source_size === stat.size && c.cards_mtime === cardsMtime) return c; }
+  if (!refresh && fs.existsSync(cache)) { const c = readJson(cache); if (c.source_mtime === stat.mtimeMs && c.source_size === stat.size && c.cards_mtime === cardsMtime && c.gaps_signature === gapsSignature) return c; }
   const cards = fs.existsSync(path.join(dbRoot, 'mechanics/cards.json')) ? readJson(path.join(dbRoot, 'mechanics/cards.json')) : [];
-  const t = { ...buildTaxonomy({ entries: parseModCache(fs.readFileSync(src, 'utf8')), cards, gaps: gapRegistry }), source_mtime: stat.mtimeMs, source_size: stat.size, cards_mtime: cardsMtime };
+  const t = { ...buildTaxonomy({ entries: parseModCache(fs.readFileSync(src, 'utf8')), cards, gaps: gapRegistry }), source_mtime: stat.mtimeMs, source_size: stat.size, cards_mtime: cardsMtime, gaps_signature: gapsSignature };
   atomicJson(cache, t);
   return t;
 }

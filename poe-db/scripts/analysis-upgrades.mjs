@@ -26,13 +26,38 @@ export function validateCandidateFile(data) {
   return data;
 }
 
+// All indices refer to the input before removals; conflicting writes remain fatal.
+export function mergeSkillChanges(parts) {
+ const out={},groups=new Map(),removed=new Set(),writes=new Map();
+ const claim=(key,value)=>{const text=JSON.stringify(value);if(writes.has(key)&&writes.get(key)!==text)throw Error('Conflict on skills.'+key);writes.set(key,text);};
+ for(const part of parts)for(const [key,value] of Object.entries(part)){
+  if(key==='groups')for(const edit of value){
+   const id=edit.group;if(removed.has(id))throw Error('Conflict on removed skills group '+id);
+   const group=groups.get(id)??{group:id};groups.set(id,group);
+   for(const [op,v] of Object.entries(edit)){
+    if(op==='group')continue;
+    if(op==='replace_gems')for(const gem of v){claim(id+'.gem.'+gem.gem,{op,value:gem});group.replace_gems??=[];if(!group.replace_gems.some(x=>x.gem===gem.gem))group.replace_gems.push(structuredClone(gem));}
+    else if(op==='remove_gems')for(const gem of v){claim(id+'.gem.'+gem,{op});group.remove_gems??=[];if(!group.remove_gems.includes(gem))group.remove_gems.push(gem);}
+    else if(op==='add_gems'){group.add_gems??=[];for(const gem of v)if(!group.add_gems.some(x=>JSON.stringify(x)===JSON.stringify(gem)))group.add_gems.push(structuredClone(gem));}
+    else {claim(id+'.'+op,v);group[op]=v;}
+   }
+  }
+  else if(key==='remove_groups')for(const id of value){if(groups.has(id))throw Error('Conflict on removed skills group '+id);removed.add(id);}
+  else if(key==='add_groups'){out.add_groups??=[];out.add_groups.push(...structuredClone(value));}
+  else {claim(key,value);out[key]=value;}
+ }
+ if(groups.size)out.groups=[...groups.values()];if(removed.size)out.remove_groups=[...removed];if([...(out.add_groups??[]),...(out.groups??[])].filter(g=>g.main===true).length>1)throw Error('Conflict on skills.main');return out;
+}
+
 // Merge changes; conflicting writes (same item slot, same config key with different values, same gem) are fatal.
 export function mergeChanges(list) {
   const out = {};
   const slots = new Map(), gems = new Map();
   for (const { id, changes } of list) {
     for (const [key, value] of Object.entries(changes)) {
-      if (key === 'config') {
+      if (key === 'skills') {
+        out.skills = mergeSkillChanges([out.skills ?? {}, value]);
+      } else if (key === 'config') {
         out.config ??= {};
         for (const [k, v] of Object.entries(value)) {
           if (k in out.config && out.config[k] !== v) throw new Error(`Conflict on config.${k} (${id})`);
@@ -54,7 +79,9 @@ export function mergeChanges(list) {
         out.tree ??= {};
         for (const [op, ids] of Object.entries(value)) {
           if (!Array.isArray(ids)) { if (op in out.tree && JSON.stringify(out.tree[op]) !== JSON.stringify(ids)) throw new Error(`Conflict on tree.${op} (${id})`); out.tree[op] = ids; continue; }
-          out.tree[op] = [...new Set([...(out.tree[op] ?? []), ...ids])];
+          if(op==='masteries'){
+            const effects=new Map((out.tree.masteries??[]).map(m=>[m.node,m]));for(const m of ids){if(effects.has(m.node)&&effects.get(m.node).effect!==m.effect)throw Error('Conflict on tree.mastery.'+m.node);effects.set(m.node,m);}out.tree.masteries=[...effects.values()];
+          }else out.tree[op] = [...new Set([...(out.tree[op] ?? []), ...ids])];
         }
       } else {
         if (key in out && JSON.stringify(out[key]) !== JSON.stringify(value)) throw new Error(`Conflict on ${key} (${id})`);

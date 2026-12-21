@@ -51,19 +51,35 @@ export function assessPackage(run,changes,initial,request) {
   if(!run?.output||run.error)return {valid:false,reason:run?.error??'omitted'};
   const names=new Set((run.applied_supports??[]).map(s=>s.name));
   const o=run.output;
+  const metrics={...components(o),life:o.Life,energy_shield:o.EnergyShield,ehp:o.TotalEHP,
+    physical_max_hit:o.PhysicalMaximumHitTaken,fire_max_hit:o.FireMaximumHitTaken,
+    cold_max_hit:o.ColdMaximumHitTaken,lightning_max_hit:o.LightningMaximumHitTaken,
+    chaos_max_hit:o.ChaosMaximumHitTaken,spell_suppression:o.SpellSuppressionChance,
+    block:o.BlockChance,spell_block:o.SpellBlockChance,mana_sustain:sustainOf(run)};
+  const initialOutput=initial?.output??{};
+  const initialMetrics={...components(initialOutput),life:initialOutput.Life,energy_shield:initialOutput.EnergyShield,
+    ehp:initialOutput.TotalEHP,physical_max_hit:initialOutput.PhysicalMaximumHitTaken,
+    fire_max_hit:initialOutput.FireMaximumHitTaken,cold_max_hit:initialOutput.ColdMaximumHitTaken,
+    lightning_max_hit:initialOutput.LightningMaximumHitTaken,chaos_max_hit:initialOutput.ChaosMaximumHitTaken,
+    spell_suppression:initialOutput.SpellSuppressionChance,block:initialOutput.BlockChance,
+    spell_block:initialOutput.SpellBlockChance};
+  const priority=request.preferences?.priority??'balanced';
+  const defensiveKeys=['ehp','life','energy_shield','physical_max_hit','fire_max_hit','cold_max_hit',
+    'lightning_max_hit','chaos_max_hit','spell_suppression','block','spell_block'];
+  const defenseRegression=(priority==='balanced'||priority==='ehp'||priority==='weakest_max_hit')
+    ?defensiveKeys.find(k=>Number.isFinite(initialMetrics[k])&&Number.isFinite(metrics[k])&&metrics[k]<initialMetrics[k])
+    :null;
   const reason=!payable(run)?'resources':utilityPaymentWarnings(run.engine_warnings).length?'utility_payment':unmetAttrs(run).length?'attributes':
     changes.skills.add_groups[0].gems.slice(1).some(g=>!names.has(g.name))?'inactive_support':
     ['Fire','Cold','Lightning'].some(k=>!(o[k+'Resist']>=Math.min(75,initial.output[k+'Resist']??75)))?'resistance':
     !(selectedDamage(run).value>0)?'no_damage':null;
-  const metrics={...components(o),life:o.Life,ehp:o.TotalEHP,mana_sustain:sustainOf(run)};
   const goal=goalProgress(metrics,request.minimum_requirements);
   const component=searchDamage(request,run);
   const dps=targetDamage(request)?component:selectedDamage(run).value;
   const capped=Math.min(dps??0,request.minimum_requirements?.[targetDamage(request)]??Infinity);
-  const priority=request.preferences?.priority;
   const score=priority==='ehp'?o.TotalEHP:priority==='boss_dps'?selectedDamage(run).value:
     Math.sqrt(capped*(o.TotalEHP??0));
-  return {valid:!reason,reason,metrics,goal,score,calculation_id:run.calculation_id};
+  return {valid:!reason&&!defenseRegression,reason:reason??(defenseRegression?`defense_regression:${defenseRegression}`:null),metrics,goal,score,calculation_id:run.calculation_id};
 }
 
 export function probePackages({changes,run,gems,t,request,batch,limit,file}) {

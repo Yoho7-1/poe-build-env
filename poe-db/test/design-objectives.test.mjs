@@ -8,7 +8,7 @@ import {hardFilters,assertSupportedCriteria} from '../scripts/design-blueprint.m
 import {diverseStarts,gemEdges,directedAxes,directedSupports} from '../scripts/design-directions.mjs';
 import {growTree,terminationReason} from '../scripts/design-generate.mjs';
 import {loadTree} from '../scripts/tree-graph.mjs';
-import {probePackages,paymentPlans,equipmentPlans} from '../scripts/design-packages.mjs';
+import {probePackages,paymentPlans,equipmentPlans,assessPackage} from '../scripts/design-packages.mjs';
 import {kitPlan} from '../scripts/design-kit.mjs';
 import {requestScore} from '../scripts/design-search-context.mjs';
 import {nearestMiss,prototypeHandoff} from '../scripts/design-workflow.mjs';
@@ -135,6 +135,20 @@ test('unpaid utility is repaired only on a new measurement with the main link pr
  const fixed=probe({...run,engine_warnings:[]});
  assert.equal(fixed.evidence.selected.kind,'utility_payment');
  assert.deepEqual(fixed.changes.skills.add_groups,[main]);
+});
+test('balanced packages reject defensive regressions while boss dps can opt into them',()=>{
+ const changes={skills:{add_groups:[{gems:[{name:'Spell'},{name:'Support'}]}]}};
+ const output={TotalDPS:100,CombinedDPS:100,TotalEHP:200,Life:100,ManaCost:2,ManaUnreserved:4,
+  ManaPerSecondCost:4,ManaRegenRecovery:8,FireResist:75,ColdResist:75,LightningResist:75,
+  PhysicalMaximumHitTaken:400};
+ const initial={output,applied_supports:[{name:'Support'}],engine_warnings:[]};
+ const candidate={...initial,output:{...output,TotalDPS:120,CombinedDPS:120,TotalEHP:180,Life:90,
+   PhysicalMaximumHitTaken:350}};
+ const balanced=assessPackage(candidate,changes,initial,{});
+ assert.equal(balanced.valid,false);
+ assert.equal(balanced.reason,'defense_regression:ehp');
+ const dps=assessPackage(candidate,changes,initial,{preferences:{priority:'boss_dps'}});
+ assert.equal(dps.valid,true);
 });
 test('verified numeric miss stays diagnostic and fails closed on a payment failure or stale XML',t=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'poe-miss-'));

@@ -12,4 +12,6 @@ The MIT license in `LICENSE` applies only to this project's own code and documen
 | Reference PoBs (`poe-db/references/originals`, `migrated`) | git | public build guides by their authors (PathofEvening, BalorMage, Shads404; see `references/provenance`) | Authors' work, kept for analysis with attribution; ask the authors for any other use |
 | `fast-xml-parser` | installed by npm | npm | MIT |
 
+The Windows test ZIP includes an unmodified Node.js runtime and its license in `runtime/LICENSE`. The npm packages retain their licenses under `poe-db/node_modules`. The portable setup downloads the pinned Path of Building files directly from GitHub on first launch. The data archive retains the terms above.
+
 Path of Exile and all related names, text and data are (c) Grinding Gear Games. This is an unofficial fan project, not affiliated with or endorsed by Grinding Gear Games. Because the data release contains CC BY-NC-SA material, the published data release as a whole is distributed under CC BY-NC-SA 3.0 and must not be used commercially.

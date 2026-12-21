@@ -7,6 +7,7 @@ import { dbRoot, projectRoot, readJson, hashFile, atomicJson, safeId } from './w
 import { loadBuild, briefBuild } from './build-store.mjs';
 import { ledgerBrief } from './lab.mjs';
 import { runPob, smokeEngine } from './pob.mjs';
+import { portableManifest } from './portable-pob.mjs';
 import { checkResolveOverrides } from './source-cache.mjs';
 import { loadCatalog as loadCraftCatalog } from '../experiments/craft-lab/v2/catalog.mjs';
 
@@ -46,13 +47,14 @@ export function doctor({ deep = false } = {}) {
   check('build-state', () => { const state = loadBuild(); return { build_id: state.id, revision: state.revision }; });
   check('dependencies', () => { const installed = readJson(path.join(dbRoot, 'node_modules/fast-xml-parser/package.json')); if (installed.version !== lock.versions.xml_parser) throw new Error('Run npm ci --ignore-scripts in poe-db'); return { xml_parser: installed.version }; });
   check('pob-source', () => {
-    const commit = execFileSync('git', ['-C', path.join(dbRoot, 'vendor/pob'), 'rev-parse', 'HEAD'], { encoding: 'utf8', windowsHide: true }).trim();
+    const checkout = fs.existsSync(path.join(dbRoot, 'vendor/pob/.git'));
+    const commit = checkout ? execFileSync('git', ['-C', path.join(dbRoot, 'vendor/pob'), 'rev-parse', 'HEAD'], { encoding: 'utf8', windowsHide: true }).trim() : portableManifest().commit;
     if (commit !== lock.versions.pob_commit) throw new Error('Unexpected PoB commit');
     if (!fs.existsSync(path.join(dbRoot, 'vendor/pob/src/HeadlessWrapper.lua'))) throw new Error('PoB checkout incomplete');
     const manifest=readJson(path.join(dbRoot,'vendor/pob-source.json'));
     if(manifest.commit!==commit)throw new Error('PoB file manifest mismatch');
-    if(deep)for(const entry of manifest.files)if(hashFile(path.join(dbRoot,'vendor/pob',entry.file))!==entry.sha256)throw new Error(`Changed PoB file: ${entry.file}`);
-    return { commit, verified_files:deep?manifest.files.length:undefined };
+    if(deep || !checkout)for(const entry of manifest.files)if(hashFile(path.join(dbRoot,'vendor/pob',entry.file))!==entry.sha256)throw new Error(`Changed PoB file: ${entry.file}`);
+    return { commit, verified_files:deep || !checkout ? manifest.files.length : undefined };
   });
   // Runnability, not just presence: PowerShell host + pinned LuaJIT must actually execute.
   check('pob-engine', () => smokeEngine());

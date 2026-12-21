@@ -122,3 +122,11 @@
 - Прогноз записывается до прогона; отрицательный результат сохраняется.
 - Unknown не становится pass или нулём; число PoB — условный расчёт.
 - Одно место для факта: состояние — `NEXT-SESSION.md`, план — этот файл, итоги — `SYSTEM-PROGRESS.md`.
+
+### B3 — ранний screening и обязательные repair gates
+
+- [x] Screen reject при structural/payment warnings.
+- [x] Utility payment warnings разобраны по каждому имени skill.
+- [x] Уникальные предметы с `Sockets cannot be modified` дают `item_forbids_sockets`.
+- [ ] Повторить held-out 5 задач после прогноза.
+- [ ] H1–H7 и игровая проверка остаются незавершёнными.

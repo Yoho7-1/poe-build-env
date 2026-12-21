@@ -52,3 +52,9 @@ Smoke генератора (4 задачи, ~15 мин): `scoreboard run --out r
 ## Private evidence
 
 Замеры 12.12 — `research/lab/gen-20261212/`. Полная приёмка генератора — `research/lab/benchmarks/scoreboard-wave3-20261209`. Волны 09.12 — `research/lab/wave{1,2,2b,3,4,5}-20261209/`.
+
+## Сессия 21.12.2026 — held-out screening/resource repair
+
+Аудит held-out run2 подтвердил два ранних дефекта. Screening пропускал PoB-кандидаты с structural/payment warnings, из-за чего melee и dual-wield варианты терялись до repair. Delivery gate сохранял только агрегированное payment warning. Добавлены `screenResourceFailure`, обязательное отклонение screening-кандидатов с требованиями или оплатой, разбор всех utility skills в предупреждении и fail-closed код `item_forbids_sockets` для уникальных предметов, запрещающих модификацию обязательных sockets. Targeted tests: 38/38.
+
+Полный `node --test`: 769 pass, 1 fail в отложенном `research/lab/wave5-20261209/G-tests-draft/generator-wave5.test.mjs`, который импортирует отсутствующий private wave5 файл. Это существующий draft-artifact, не дефект production-кода. Прогноз held-out после исправления: Righteous Fire должен пройти structural gate без Skin of the Lords-конфликта, Dual Strike получает шанс пройти screening при отсутствии resource warning. Повторный held-out требует отдельного длительного прогона и ещё не сертифицирует результат.

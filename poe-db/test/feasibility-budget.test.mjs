@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {deliveredItem,deliveredGem,requiredEquipment,IDENTITY_SCHEMA} from '../scripts/delivered-identity.mjs';
 import {marketContext} from '../scripts/market-context.mjs';
 import {physicalSocketCheck,socketCapacity} from '../scripts/physical-sockets.mjs';
+import {utilityPaymentWarnings} from '../scripts/build-feasibility.mjs';
 import {quoteKit} from '../scripts/price-ledger.mjs';
 import {quoteDraft,quoteRequests} from '../scripts/price-finalize.mjs';
 import {deliveryGate,REQUIRED_DELIVERY_CHECKS} from '../scripts/build-feasibility.mjs';
@@ -67,6 +68,11 @@ test('physical links and Enlighten need actual sockets; colours do not restrict 
  assert.equal(socketCapacity('Rarity: RARE'+String.fromCharCode(10)+'Glyph Mast'+String.fromCharCode(10)+'Maelstrom Staff').max,6);
  const noSlot=socketBuild('B-B');noSlot.groups[0].slot=null;
  assert.equal(physicalSocketCheck(noSlot,{colours,capacityOf}).status,'unknown');
+});
+
+test('utility payment warnings are expanded into every named active skill',()=>{
+ const r=utilityPaymentWarnings(['You do not have enough Mana to use: Immortal Call, Enfeeble']);
+ assert.deepEqual(r[0].skills,['Immortal Call','Enfeeble']);
 });
 test('complete v2 quote pays all copies and operations once; mutations invalidate evidence',()=>{
  const {c,q,manifest,data,context}=priced({quantity:2});

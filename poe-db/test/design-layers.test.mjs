@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { decideLayer, layerGain, withItems, manaCondition, layerRecord, DECIDED_BY, layerBreaksCost } from '../scripts/design-layers.mjs';
 import { neutralConfig } from '../scripts/design-seed.mjs';
-import { screenQuota, prototypeFlags, reconcileFoundation, SEED_MIN_CALCS, SEED_TAIL_CALCS, JOB_MIN_CALCS } from '../scripts/design-generate.mjs';
+import { screenQuota, screenResourceFailure, prototypeFlags, reconcileFoundation, SEED_MIN_CALCS, SEED_TAIL_CALCS, JOB_MIN_CALCS } from '../scripts/design-generate.mjs';
 import { kitPlan } from '../scripts/design-kit.mjs';
 
 const v = (dps, ehp, sustain = 1, unmet = 0, ms = 1) => ({ dps, ehp, sustain, unmet, ms });
@@ -34,6 +34,10 @@ test('screening quota gives every ascendancy a share', () => {
   const q = screenQuota(pool, ['A', 'B'], 6, r => r.form);
   assert.equal(q.length, 6);
   assert.ok(q.some(r => r.ascendancy === 'B'));
+});
+test('screening rejects structural and utility payment warnings before prototype ranking', () => {
+ assert.equal(screenResourceFailure({engine_warnings:['You do not have enough Mana to use: Dash']}),'structural_or_payment_warning');
+ assert.equal(screenResourceFailure({engine_warnings:[]}),null);
 });
 
 test('EHP flag when EHP dwarfs the weakest max hit', () => {

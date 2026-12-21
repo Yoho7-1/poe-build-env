@@ -1354,6 +1354,11 @@ export function screenQuota(pool, ascendancies, screen, keyOf) {
   const ids = new Set(picked.map(r => r.id));
   return [...picked, ...B.diversify(pool.filter(r => !ids.has(r.id)), Math.max(0, screen - picked.length), keyOf)];
 }
+export function screenResourceFailure(run) {
+  if (!run || run.error) return 'pob_error';
+  if ((run.engine_warnings ?? []).some(w => /not (?:have )?enough (?:Mana|Life|Energy Shield)|cannot afford|unable to pay|requirements? not met|do not meet the requirements/i.test(String(w)))) return 'structural_or_payment_warning';
+  return null;
+}
 export const JOB_WEIGHT = { scratch: 4, seed: 1 };
 // EHP note: PoB TotalEHP averages hits over avoidance (block, evasion, suppression); when it exceeds the weakest
 // max hit by far, the pool against one big hit is what the weakest max hit says, not EHP.
@@ -1439,14 +1444,14 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
     for (const x of protos) {
       if (x.error) { screened.push({ ...x.r, screen_dps: null, screen_error: x.error }); continue; }
       const r = res.get?.(x.p.changes);
-      screened.push({ ...x.r, screen_dps: r ? round(bestDps(r)) : null, screen_quality:r&&!r.error?requestScore(request,{values:{...valuesOf(r.output,r.minion_output),life:r.output?.Life??null,...Object.fromEntries(['FireResist','FireResistMax','ColdResist','ColdResistMax','LightningResist','LightningResistMax'].map(k=>[k,r.output?.[k]??null]))}},{values:{}}):-Infinity,screen_error: r?.error ?? (r ? null : 'not_run_budget'), screen_warnings: (r?.engine_warnings ?? []).filter(w => /do not meet|disabled/i.test(w)) });
+      screened.push({ ...x.r, screen_dps: r ? round(bestDps(r)) : null, screen_quality:r&&!r.error?requestScore(request,{values:{...valuesOf(r.output,r.minion_output),life:r.output?.Life??null,...Object.fromEntries(['FireResist','FireResistMax','ColdResist','ColdResistMax','LightningResist','LightningResistMax'].map(k=>[k,r.output?.[k]??null]))}},{values:{}}):-Infinity,screen_error: r?.error ?? (r ? null : 'not_run_budget'), screen_failure: screenResourceFailure(r), screen_warnings: (r?.engine_warnings ?? []).filter(w => /do not meet|disabled/i.test(w)) });
     }
     return screened;
     };
     const savedScreen = journal ? journal.step('screen:' + asc, [budget.left(), 0], screenAsc) : screenAsc();
     if (savedScreen) screened.push(...savedScreen);
   }
-  const bestTrees=new Map();for(const r of screened.filter(r=>r.screen_dps>0))if(!bestTrees.has(r.id)||(r.screen_quality??-Infinity)>(bestTrees.get(r.id).screen_quality??-Infinity))bestTrees.set(r.id,r);
+  const bestTrees=new Map();for(const r of screened.filter(r=>r.screen_dps>0&&!r.screen_failure))if(!bestTrees.has(r.id)||(r.screen_quality??-Infinity)>(bestTrees.get(r.id).screen_quality??-Infinity))bestTrees.set(r.id,r);
   const viable = [...bestTrees.values()];
   // Final selection: diversity first, then screen DPS within the pre-engine score order.
   const ranked = viable.map(r => ({ ...r, score: (r.screen_quality??-Infinity) + Math.atan(r.score)/100 }));

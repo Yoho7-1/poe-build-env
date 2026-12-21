@@ -24,7 +24,8 @@ export function feasibilityOf(build,{requiredWeaponSets=[],colours=null}={}){
   const acq=isRareText(row.text)?rareAcquisition(row.text,{slot:row.slot}):null;
   const identity=build.item_identities?.get(row.item_id);
   const legality=rareLegality(row.text,acq);
-  items.push({slot:row.slot,slots:row.slots,variant:identity?.variant??null,status:identity?.issues?.length?'fail':legality?itemStatus(legality):'pass',reasons:identity?.issues?.length?identity.issues:legality?.reasons??[],...(legality?{legality_status:legality.status,legality}:{}),acquisition:acq});
+  const socketForbid = /Sockets cannot be modified|only Socket Corrupted Gems/i.test(row.text ?? '') && /Sockets:\s*(?:[^ ]+\s*){1,}/i.test(row.text ?? '');
+  items.push({slot:row.slot,slots:row.slots,variant:identity?.variant??null,status:identity?.issues?.length||socketForbid?'fail':legality?itemStatus(legality):'pass',reasons:[...(identity?.issues??[]),...(socketForbid?['item_forbids_sockets']:[]),...(legality?.reasons??[])],...(legality?{legality_status:legality.status,legality}:{}),acquisition:acq});
  }
  for(const [node,text] of requiredJewels(build).jewels){
   if(!text)continue;
@@ -42,7 +43,7 @@ export function feasibilityOf(build,{requiredWeaponSets=[],colours=null}={}){
 }
 export function inspectFeasibility(xml,options){return feasibilityOf(readBuild(null,xml),options);}
 export function feasibilityFailures(report){return [
- ...report.items.filter(i=>i.status==='fail').map(i=>({code:i.legality_status==='unavailable_in_league'?'item_unavailable_in_league':'item_structural_failure',status:'fail',slot:i.slot,detail:i.reasons.join(', ')})),
+ ...report.items.filter(i=>i.status==='fail').map(i=>({code:i.reasons?.includes('item_forbids_sockets')?'item_forbids_sockets':i.legality_status==='unavailable_in_league'?'item_unavailable_in_league':'item_structural_failure',status:'fail',slot:i.slot,detail:i.reasons.join(', ')})),
  ...report.sockets.issues.filter(i=>i.status==='fail').map(i=>({code:i.code,status:'fail',slot:i.slot}))
 ];}
 
@@ -55,7 +56,7 @@ export function deliveryGate({state,ledger=null,request=null,failures=[],partial
  unknown.push(...mechanicalUnknown);
  // PoB can sustain the main skill while listing other enabled skills it
  // cannot pay for. A pre-cast or triggered skill needs individual evidence.
- const paymentWarnings=(state?.validation?.engine_warnings??[]).filter(w=>/not (?:have )?enough (?:Mana|Life|Energy Shield) to use/i.test(w));
+ const paymentWarnings=utilityPaymentWarnings(state?.validation?.engine_warnings??[]).map(x=>x.warning);
  if(paymentWarnings.length)unknown.push('resources:skill_payment');
  if(Array.isArray(mechanicalChecks))failed.push(...mechanicalChecks.filter(c=>c.status==='fail').map(c=>'mechanics:'+c.id));
  const monetary=Number.isFinite(request?.budget?.amount);
@@ -64,4 +65,20 @@ export function deliveryGate({state,ledger=null,request=null,failures=[],partial
  const acquisitionPriced=!!ledger&&['priced','within_budget'].includes(ledger.status);
  return {schema:'poe-delivery-gate/1',admissible,eligible:admissible&&(!monetary||affordable),certified:admissible&&!unknown.length&&acquisitionPriced&&(!monetary||affordable),within_budget:affordable,unknown_checks:unknown,failed_checks:failed,partial,
   ...(paymentWarnings.length?{payment_warnings:paymentWarnings}:{})};
+}
+
+// Every enabled utility skill must have an explicit payment result. PoB emits
+// one warning containing a comma-separated skill list, so preserve each name
+// for downstream gates instead of treating the aggregate warning as a single
+// opaque condition.
+export function utilityPaymentWarnings(warnings = []) {
+  const out = [];
+  for (const warning of warnings) {
+    const text = String(warning);
+    if (!/not (?:have )?enough (?:Mana|Life|Energy Shield)|cannot afford|unable to pay/i.test(text)) continue;
+    const m = text.match(/(?:use|cast|pay for)\s*:?\s*(.+)$/i);
+    const skills = m?.[1]?.split(/,|\s+and\s+/).map(s=>s.trim()).filter(Boolean) ?? [];
+    out.push({warning:text, skills});
+  }
+  return out;
 }

@@ -388,3 +388,7 @@ da980b5, tests 527/527. PoB-роллы `{range:r}(a-b)` разрешаются �
 [Отчёт](archive/progress-20261130/architecture-boundary-retention.md). Код4f5f10d, tests516/516. 7/10 replay-valid, 5 request-fit, 0 certified, 1890logical evaluations +42artifact checks, те же160+24+30. Сохранены прежние пять fits; цель+2fit не достигнута. Native Champion даёт conditional Bladefall; ED/HFT upkeep и Saboteur300Chaos не доказаны. Inactive variant diagnostics исправлены через PoB; active unparsed не скрыты. Model/main frozen, UIautomationfalse.
 
 
+
+## 21.12.2026 — B3 screening/resource repair
+
+Production-код получил fail-closed screening для structural/payment warnings, per-skill utility payment diagnostics и запрет socket-destroying unique items. Targeted tests 38/38. Full suite 769/770: единственный fail — private wave5 draft test с отсутствующим импортом, существующий вне production path. Held-out после фикса ещё не перезапущен, прогноз записан в NEXT-SESSION.

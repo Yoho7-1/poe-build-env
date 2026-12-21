@@ -134,7 +134,16 @@ function workflowUnlocked({request,out,generationCalcs=600,refinementCalcs=24,ru
    const optXml=path.join(odir,'optimized.xml');
    try{
     const o=optimizeBuild({file:path.join(dir,'prototype.xml'),out:optXml,scenario:'sustained',metric:request.optimization.metric??'balanced',rounds:request.optimization.rounds??1,keep:request.optimization.keep??0.97,phases:request.optimization.phases??['tree','supports','items'],maxSwaps:request.optimization.max_swaps??2,limit:request.optimization.limit??12,minGain:request.optimization.min_gain??0.5,maxChaos:request.optimization.max_chaos??null});
-    report.optimization={status:o.result_valid?'done':'failed',report:o,xml:o.result_valid?'optimization/optimized.xml':null,state_file:o.result_state??null,recommendation:o.result_valid&&o.applied>0?'requires_full_workflow_gates':'no_applied_steps'};
+    let gates={status:'omitted',reason:o.result_valid?'not_run':'invalid_result'};
+    if(o.result_valid&&o.result_state){
+     const optimizedState=readJson(path.resolve(projectRoot,o.result_state));
+     const optimizedLedger=quoteKit(kitManifest(optXml,{requiredWeaponSets:request.acquisition?.required_weapon_sets??[]}),localPrices,{request,budgetChaos:request.budget?.currency==='chaos'?request.budget.amount??null:null});
+     const optimizedGate=deliveryGate({state:optimizedState,ledger:optimizedLedger,request});
+     atomicJson(path.join(odir,'ledger.json'),optimizedLedger);
+     gates={status:'checked',delivery:optimizedGate,ledger:{status:optimizedLedger.status,exact_chaos:optimizedLedger.exact_chaos??null,unknown:optimizedLedger.unknown?.length??null},robustness:{status:'not_run',reason:'requires separate workflow recheck'}};
+     atomicJson(path.join(odir,'gate.json'),gates);
+    }
+    report.optimization={status:o.result_valid?'done':'failed',report:o,xml:o.result_valid?'optimization/optimized.xml':null,state_file:o.result_state??null,gates,recommendation:o.result_valid&&o.applied>0?(gates.delivery?.admissible?'requires_full_workflow_gates':'rejected_by_delivery_gate'):'no_applied_steps'};
    }catch(e){report.optimization={status:'failed',error:{name:e.name,message:e.message}};}
   }
   // Wave 4 (M): the generator prices kits without craft simulation (craft:false, ~30 s per rare); the delivered

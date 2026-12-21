@@ -23,6 +23,12 @@
 - Added `deliverWorkflowResult` coverage for exact XML binding and progression forwarding. Targeted workflow, delivery and design tests pass 33/33. Full regression is still required after this code change.
 - Full regression after the integration passes 739/739. A real Juggernaut Ground Slam request with `--deliver` produced a ready package with verified PoB round trip, encounters, ledger, legality and `guide-RU.md`. Prices remain `unconfirmed` because no dated market quotes were supplied. Artifact report: `research/lab/acceptance-20261220-deliver-smoke/report.json`.
 
+## 20.12.2026 — optimizer gate smoke
+
+- A real Ground Slam prototype was optimized with one bounded tree phase and two candidate slots. One swap applied, PoB export was valid, DPS changed 0%, EHP +2.8%, weakest max hit +36.1%, mana sustain 7.2 → 66.6. Workflow now writes `optimization/ledger.json` and `optimization/gate.json`.
+- The optimized XML was `admissible: true` and `eligible: true`; its ledger remained `unconfirmed` with 18 unknown positions, so `certified: false`. A separate 27-calculation robustness run validated export but returned `not_checked` because the neutral request had no mandatory criteria. Artifact root: `research/lab/optimization-workflow-smoke/optimization/`.
+- Full regression after optimizer gate changes passes 739/739. PoB figures remain conditional and this smoke does not establish an in-game improvement.
+
 ## Редакция 8 — аудит перед ускорением
 
 Последнее сохранённое табло board-s10a использовало ту же модель, лимиты и задачи, что board-s9k, но другой корпус и код. Из 10 replay прошли 10, request_fit 9, certified 0. Семь robustness без критериев. На девяти совпадающих камнях медианы К3 по фиксированным знаменателям s9k составили 0.490 → 0.880, по s10a — 0.522 → 0.946. У 6 из 10 в s10a слабая группа сравнения. В Cyclone есть предупреждение о стоимости четырёх utility.

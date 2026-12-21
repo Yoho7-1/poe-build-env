@@ -2,6 +2,14 @@
 
 Новые записи сверху. Записи до 27.11.2026 — [archive/SYSTEM-PROGRESS-journal-20261127.md](archive/SYSTEM-PROGRESS-journal-20261127.md) и [archive/SYSTEM-PROGRESS-journal-20261125.md](archive/SYSTEM-PROGRESS-journal-20261125.md).
 
+## 21.12.2026 — H1b и два повторных замера
+
+В `research/lab/project-review/heldout-20261221-h1b/` сохранены manifest, requests, forecast до запуска и scorecard. На ce8d467 при 600/24/30 без seed прошли Ice Shot of Penetration, Creeping Frost of Floes и Summon Raging Spirit of Enormity. После прерывания четыре задачи выполнены в соседнем каталоге с суффиксом `-rerun`. Независимый результат 3/5.
+
+В `-repair1` Lacerate прошёл с Despot Axe без неразобранного Maim. Для Exsanguinate of Transmission попытка переноса регенерации в ES оставила −581 Life/s. Маршрутизация дефицита в Life дала +64.8/s в `-repair2`, с предупреждением об отсутствующем Amulet anoint. Целевые тесты 12/12, корневой набор 773/773.
+
+У пяти полученных пакетов совпали XML и robustness hash, replay, round trip и обязательные сценарии прошли. Цены unconfirmed, сертификаций 0. Uptime Flasks неизвестен. Stasis провален у всех кроме Ice Shot, Smothering у Exsanguinate и SRS. Это условные расчёты PoB. Для независимой приёмки нужен H1c.
+
 ## 21.12.2026 — аудит проекта и общий socket/resource repair
 
 - Зафиксировано исходное состояние ветки `wp2-wp9-corpus-generator` на commit `57350c1`. `doctor --deep` прошёл (`ready: true`), bootstrap подтвердил PoE 3.30 / Softcore, PoB 2.68.1, snapshots `bf5a79128fcb29d2` и `dee8dc5b9a88dc07`. Основной build `main` и глобальные настройки не менялись.

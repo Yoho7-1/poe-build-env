@@ -41,7 +41,7 @@ export const ARMOUR = {
   dex: { Helmet: 'Lion Pelt', 'Body Armour': "Assassin's Garb", Gloves: 'Slink Gloves', Boots: 'Slink Boots' }
 };
 export const WEAPON_BASES = {
-  Bow: 'Thicket Bow', 'Two Hand Mace': 'Coronal Maul', Staff: 'Eclipse Staff', 'Two Hand Axe': 'Vaal Axe', 'Two Hand Sword': 'Exquisite Blade',
+  Bow: 'Thicket Bow', 'Two Hand Mace': 'Coronal Maul', Staff: 'Eclipse Staff', 'Two Hand Axe': 'Despot Axe', 'Two Hand Sword': 'Exquisite Blade',
   'One Hand Sword': 'Vaal Blade', 'One Hand Axe': 'Runic Hatchet', 'One Hand Mace': 'Behemoth Mace', Claw: 'Imperial Claw', Dagger: 'Ambusher', Wand: 'Imbued Wand', Sceptre: 'Void Sceptre'
 };
 const ATTR_TYPE = { str: 'Strength', dex: 'Dexterity', int: 'Intelligence' };

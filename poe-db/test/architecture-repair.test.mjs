@@ -60,3 +60,11 @@ test('socket-forbid failures produce a legal item alternative even without autho
   assert.ok(alternative.replace_items.every(i=>!i.text.includes("Kaom's Heart")));
  } finally { if(fs.existsSync(target))fs.rmSync(target); }
 });
+
+test('life-cost deficits enter the recovery repair branch without a self-degen marker',()=>{
+ const xml=fs.readFileSync(path.join(dbRoot,'fixtures/fireball-control.xml'),'utf8');
+ const run=runPob({input:xml,scenario:'sustained',full:true});
+ const output={...run.output,LifePerSecondCost:120,LifeRegenRecovery:20,NetLifeRegen:-100,LifeCost:60,Speed:2};
+ const result=architectureRepairPlans({xml,run:{...run,output,unparsed_item_modifiers:[]},gem:[...loadGems().values()].find(g=>g.name==='Fireball'&&!g.is_support),gems:loadGems()});
+ assert.ok(result.some(p=>p.kind==='regeneration_items_and_aura'||p.kind==='regeneration_to_es'));
+});

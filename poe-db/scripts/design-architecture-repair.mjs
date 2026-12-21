@@ -98,6 +98,7 @@ export function architectureRepairPlans({xml,run,gem,gems,request={},resourceFai
  if(!items)return [];
  const numericUnknown=items.replace_items.length+items.jewels.length>0;
  const rawDeficit=['mana','life','es'].some(k=>model[k]?.cost_per_s>0&&model[k].net<0),deficit=rawDeficit||resourceFailure;
+ const recoveryResource=selfDegen??(model.life?.net<0?'life':model.es?.cost_per_s>0&&model.es?.net<0?'es':null);
  if(!numericUnknown&&!deficit)return [];
  const utility=conservativeUtility(b,gems),base={...items,config:{raiseSpectreEnableBuffs:false,raiseSpectreEnableCurses:false},skills:{groups:utility}};
  const plans=[];
@@ -106,11 +107,14 @@ export function architectureRepairPlans({xml,run,gem,gems,request={},resourceFai
  if(!rawDeficit&&!selfDegen)plans.push({kind:'modelled_item_substitution',changes:base});
  // A self-degen failure has no skill cost, so it may be absent from the
  // ordinary mana/ES branches. Still reserve a recovery repair for it.
- if(selfDegen==='life'||selfDegen==='es'||model.es.cost_per_s>0||model.mana.net<0){
-  const tree=recoveryTree(b,run,selfDegen);
+ // A life-cost skill can fail without the separate self-degen marker. Treat a
+ // negative life stream as a recovery repair target as well, otherwise
+ // Exsanguinate-style costs leave the architecture repair list empty.
+ if(recoveryResource==='life'||recoveryResource==='es'||model.es.cost_per_s>0||model.mana.net<0){
+  const tree=recoveryTree(b,run,recoveryResource);
   if(tree){const groups=[...utility];for(const g of b.groups.filter(g=>g.enabled&&!g.source&&g.index!==b.main_socket_group&&!utility.some(u=>u.group===g.index))){const rf=g.gems.filter(x=>/^Righteous Fire/.test(x.name));if(rf.length)groups.push(rf.length===g.gems.length?{group:g.index,enabled:false}:{group:g.index,remove_gems:rf.map(g=>g.index)});}
    plans.push({kind:'regeneration_to_es',changes:{...base,tree,skills:{groups}}});}
  }
- if(request.constraints?.uniques!=='rares_only_prototype'&&(selfDegen==='life'||selfDegen==='es'||model.mana.net<0||model.es.net<0)){const regen=regenerationChanges(b,gem,gems,selfDegen);if(regen){const bySlot=new Map(base.replace_items.map(x=>[x.slot,x]));regen.replace_items.forEach(x=>bySlot.set(x.slot,x));const eb=b.allocated.has('56075')?{tree:{deallocate:[56075]}}:{};const rt=recoveryTree(b,run,selfDegen);plans.push({kind:'regeneration_items_and_aura',changes:{...base,...eb,...(rt?{tree:rt}:{}),replace_items:[...bySlot.values()],skills:{groups:[...utility.filter(x=>x.group!==regen.group.group),regen.group]}}});}}
+ if(request.constraints?.uniques!=='rares_only_prototype'&&(recoveryResource==='life'||recoveryResource==='es'||model.mana.net<0||model.es.net<0)){const regen=regenerationChanges(b,gem,gems,recoveryResource);if(regen){const bySlot=new Map(base.replace_items.map(x=>[x.slot,x]));regen.replace_items.forEach(x=>bySlot.set(x.slot,x));const eb=b.allocated.has('56075')?{tree:{deallocate:[56075]}}:{};const rt=recoveryTree(b,run,recoveryResource);plans.push({kind:'regeneration_items_and_aura',changes:{...base,...eb,...(rt?{tree:rt}:{}),replace_items:[...bySlot.values()],skills:{groups:[...utility.filter(x=>x.group!==regen.group.group),regen.group]}}});}}
  return plans.slice(0,2);
 }

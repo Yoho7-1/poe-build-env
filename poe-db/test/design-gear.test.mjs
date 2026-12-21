@@ -13,6 +13,13 @@ test('gear: affixes fill open sides only, one per group, at most five', () => {
   assert.deepEqual(fillMods(types, start, []), start);
   assert.equal(start.length, 1);
 });
+
+test('gear: two-hand axe kit avoids the Vaal Axe implicit that PoB leaves unparsed', () => {
+ const kit=itemKit({attr:'str',family:'Two Hand Axe',damageTypes:['Physical'],form:'hit'});
+ const weapon=kit.replace_items.find(i=>i.slot==='Weapon 1');
+ assert.match(weapon.text,/^Despot Axe/m);
+ assert.doesNotMatch(weapon.text,/chance to Maim on Hit/);
+});
 test('gear: the filled kit is legal, keeps the planned affixes and respects the limit', () => {
   const args = { attr: 'int', family: 'caster', damageTypes: ['Chaos'], form: 'damage_over_time' };
   const names = fillCandidates(args).map(c => c.type);

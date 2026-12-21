@@ -1,6 +1,7 @@
 import {requestScore} from './design-search-context.mjs';
 import {valuesOf} from './design-optimize.mjs';
 import {workflow} from './design-workflow.mjs';
+import {deliver} from './design-deliver.mjs';
 import {deliveryGate} from './build-feasibility.mjs';
 import {identityHash} from './delivered-identity.mjs';
 import {marketContext} from './market-context.mjs';
@@ -1882,9 +1883,30 @@ export function verifyExample({ id, limit = 6, screen = 24, budgetCalcs = 200, c
 // ---------- CLI ----------
 // A corpus build is never the answer (user decision 2026-12-12): seeds join a workflow only when named explicitly.
 export const workflowSeed = options => options['generation-seed'] ?? 'none';
+export function deliverWorkflowResult({ result, request, out, deliverFn = deliver } = {}) {
+  if (!result?.prototype) return { status: 'omitted', reason: 'no_prototype' };
+  const dir = path.resolve(out);
+  const xml = path.resolve(dir, result.prototype);
+  const deliveryOut = path.join(dir, 'delivery');
+  try {
+    const packaged = deliverFn({
+      xml,
+      out: deliveryOut,
+      request,
+      progression: !!request?.progression?.enabled,
+      progressionPlan: request?.progression?.mode === 'plan',
+      progressionStages: request?.progression?.stages ?? null,
+      log: () => {}
+    });
+    const failed = Object.values(packaged.steps ?? {}).some(step => step?.status === 'error');
+    return { status: failed ? 'partial' : 'ready', files: packaged.files, steps: packaged.steps, guide: packaged.files?.guide ?? null };
+  } catch (e) {
+    return { status: 'error', error: { name: e.name, message: String(e.message).slice(0, 300) } };
+  }
+}
 export function designCommand(rest) {
   const [op = 'help', ...args] = rest;
-  if(op==='workflow'){const {options}=flags(args,['request','out','generation-calcs','refinement-calcs','generation-limit','generation-screen','generation-seed'],[]);if(!options.request||!options.out)throw Error('design workflow requires --request and --out');const request=B.validateRequest(readJson(path.resolve(options.request)));B.assertSupportedCriteria(request);const result=workflow({request,out:options.out,generationCalcs:Number(options['generation-calcs']??600),refinementCalcs:Number(options['refinement-calcs']??24),localPrices:request.local_prices?importLocalQuotes(request.local_prices):null,generationLimit:Number(options['generation-limit']??3),generationScreen:Number(options['generation-screen']??6),generationSeed:workflowSeed(options),run:generate});return {status:result.status,selected:result.selected,prototype:result.prototype,certified:result.certified,stages:result.stages,report:path.join(options.out,'report.json'),guide:result.prototype?path.join(options.out,'guide-RU.md'):null};}
+  if(op==='workflow'){const {options}=flags(args,['request','out','generation-calcs','refinement-calcs','generation-limit','generation-screen','generation-seed'],['deliver']);if(!options.request||!options.out)throw Error('design workflow requires --request and --out');const request=B.validateRequest(readJson(path.resolve(options.request)));B.assertSupportedCriteria(request);const result=workflow({request,out:options.out,generationCalcs:Number(options['generation-calcs']??600),refinementCalcs:Number(options['refinement-calcs']??24),localPrices:request.local_prices?importLocalQuotes(request.local_prices):null,generationLimit:Number(options['generation-limit']??3),generationScreen:Number(options['generation-screen']??6),generationSeed:workflowSeed(options),run:generate});if(options.deliver){result.delivery=deliverWorkflowResult({result,request,out:options.out});atomicJson(path.join(path.resolve(options.out),'report.json'),result);}return {status:result.status,selected:result.selected,prototype:result.prototype,certified:result.certified,stages:result.stages,delivery:result.delivery??{status:'omitted',reason:'not_requested'},report:path.join(options.out,'report.json'),guide:result.prototype?path.join(options.out,'guide-RU.md'):null};}
   if (op === 'job') return jobCommand(args, (stage, job, out) => stage === 'candidates' ? (() => { if(job.request.local_base_xml)return {total:1,top:[{source:'local_base_xml'}],excluded:[]};const c=candidates(job.request); return {total:c.rows.length,top:c.rows.slice(0,job.limits.screen),excluded:c.excluded}; })() : (() => {
     const report=generate({request:job.request,budgetCalcs:job.limits.budget_calcs,limit:job.limits.limit,screen:job.limits.screen,out,lab:false,checkpoint:{stopped:()=>fs.existsSync(path.join(out,'..','stop')),stopFile:path.join(out,'..','stop'),wallTimeMs:job.limits.wall_time_ms??null}});
     for(const row of report.prototypes??[])if(row.xml){
@@ -1945,7 +1967,7 @@ export function designCommand(rest) {
 }
 
 export const designHelp = {
- 'design workflow --request file --out new-dir [--generation-calcs 600] [--refinement-calcs 24] [--generation-limit 1..3] [--generation-screen 1..24] [--generation-seed none|both|only]': 'Bounded generation, exact-state prototype handoff, refinement, quote requests and RU guide; unknown prices never certify delivery',
+ 'design workflow --request file --out new-dir [--generation-calcs 600] [--refinement-calcs 24] [--generation-limit 1..3] [--generation-screen 1..24] [--generation-seed none|both|only] [--deliver]': 'Bounded generation, exact-state prototype handoff, optional delivery package with XML, PoB code, ledger, legality and request progression, quote requests and RU guide; unknown prices never certify delivery',
   'design job create --request file [--budget-calcs 100] [--limit 1] [--screen 4]': 'Durable request with ID, generation checkpoints and optional --wall-time-ms at work-unit boundaries',
   'design job run|resume|status|stop|retry|result <id>': 'Resume completed work; stop at next unit boundary; retry clears stop/error, interrupted units remain omitted',
   'design search <xml> [--budget-calcs 64] [--width 4] [--rounds 4] [--mode beam|greedy] [--out dir] [--max-chaos N]':'Bounded whole-build PoB beam search: connected tree routes, masteries, support/item/jewel/cluster/flask/aura moves, compatible packages, Pareto candidates and flask-off validation; max-chaos omits paid edits without a complete price ledger',

@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {workflow,prototypeHandoff,robustnessMatches} from '../scripts/design-workflow.mjs';
+import {deliverWorkflowResult} from '../scripts/design-generate.mjs';
 import {REQUIRED_DELIVERY_CHECKS} from '../scripts/build-feasibility.mjs';
 import {deliveryGate} from '../scripts/build-feasibility.mjs';
 
@@ -46,6 +47,22 @@ test('prototype handoff rejects hard failures and edited XML, retains unknown bu
 test('workflow retains durable partial report on thrown stage and suppresses nested robustness',()=>{const out=fs.mkdtempSync(path.join(os.tmpdir(),'poe-flow-'));try{const r=workflow({request:{robustness:{budget_calcs:4}},out,run:args=>{assert.equal(args.request.robustness,undefined);fs.mkdirSync(args.out,{recursive:true});fs.writeFileSync(path.join(args.out,'report.json'),JSON.stringify({status:'partial',prototypes:[],calculations:{used:2}}));throw Error('deadline');}});assert.equal(r.stages[0].recovered,true);assert.equal(r.calculations.stages[0].used,2);assert.equal(r.certified,false);}finally{fs.rmSync(out,{recursive:true,force:true});}});
 
 test('workflow excludes competing operation before writing output',()=>{const out=fs.mkdtempSync(path.join(os.tmpdir(),'poe-flow-'));const release=operationLock();try{assert.throws(()=>workflow({request:{},out,run:()=>assert.fail('must not calculate')}),/locked/);assert.equal(fs.existsSync(path.join(out,'report.json')),false);}finally{release();fs.rmSync(out,{recursive:true,force:true});}});
+
+test('workflow delivery packages the exact prototype and carries progression options',()=>{
+ const out=fs.mkdtempSync(path.join(os.tmpdir(),'poe-flow-delivery-'));
+ try {
+  fs.writeFileSync(path.join(out,'prototype.xml'),'xml');
+  let received=null;
+  const result=deliverWorkflowResult({result:{prototype:'prototype.xml'},request:{progression:{enabled:true,mode:'plan',stages:'stages.json'}},out,deliverFn:options=>{received=options;return {steps:{code:{status:'pass'},progression:{status:'planned'}},files:{guide:'delivery/guide-RU.md'}}}});
+  assert.equal(result.status,'ready');
+  assert.equal(received.xml,path.join(out,'prototype.xml'));
+  assert.equal(received.out,path.join(out,'delivery'));
+  assert.equal(received.progression,true);
+  assert.equal(received.progressionPlan,true);
+  assert.equal(received.progressionStages,'stages.json');
+  assert.deepEqual(deliverWorkflowResult({result:{prototype:null},request:{},out}),{status:'omitted',reason:'no_prototype'});
+ } finally { fs.rmSync(out,{recursive:true,force:true}); }
+});
 
 test('workflow validates caps before dispatch and reports unknown totals honestly',()=>{const out=fs.mkdtempSync(path.join(os.tmpdir(),'poe-flow-'));try{assert.throws(()=>workflow({request:{},out,generationCalcs:1,run:()=>assert.fail()}),/stage limits/);const r=workflow({request:{},out,run:()=>({status:'partial',prototypes:[],calculations:{used:3}})});assert.equal(r.calculations.total_used,3);assert.equal(r.certified,false);}finally{fs.rmSync(out,{recursive:true,force:true});}});
 

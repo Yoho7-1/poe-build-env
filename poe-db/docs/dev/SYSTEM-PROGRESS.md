@@ -17,6 +17,12 @@
 
 - Offline `scoreboard run` on `jugg-ground-slam`, `necro-srs`, `occultist-essence-drain` and `saboteur-explosive-trap` completed in 2.03 minutes with 2,453 PoB calculations. Replay validity was 4/4, request-fit was 3 pass and 1 unknown on the budget, robustness was not checked, and certification was 0/4. Median yardstick ratio was 0.674. The artifact is `research/lab/acceptance-20261220-smoke/scoreboard.json`. This is a smoke measurement, not a full 10-task acceptance or proof of best-in-world strength.
 
+## 20.12.2026 — workflow delivery integration
+
+- `design workflow --deliver` now packages the exact workflow prototype into `<out>/delivery` through the same delivery function used by `design deliver`. The report records delivery status, files and step results. Request progression settings are forwarded, and no package is created when workflow has no verified prototype.
+- Added `deliverWorkflowResult` coverage for exact XML binding and progression forwarding. Targeted workflow, delivery and design tests pass 33/33. Full regression is still required after this code change.
+- Full regression after the integration passes 739/739. A real Juggernaut Ground Slam request with `--deliver` produced a ready package with verified PoB round trip, encounters, ledger, legality and `guide-RU.md`. Prices remain `unconfirmed` because no dated market quotes were supplied. Artifact report: `research/lab/acceptance-20261220-deliver-smoke/report.json`.
+
 ## Редакция 8 — аудит перед ускорением
 
 Последнее сохранённое табло board-s10a использовало ту же модель, лимиты и задачи, что board-s9k, но другой корпус и код. Из 10 replay прошли 10, request_fit 9, certified 0. Семь robustness без критериев. На девяти совпадающих камнях медианы К3 по фиксированным знаменателям s9k составили 0.490 → 0.880, по s10a — 0.522 → 0.946. У 6 из 10 в s10a слабая группа сравнения. В Cyclone есть предупреждение о стоимости четырёх utility.

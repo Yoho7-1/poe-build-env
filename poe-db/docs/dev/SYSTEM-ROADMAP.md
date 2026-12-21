@@ -21,7 +21,7 @@
 
 | Этап | Результат | Критерий завершения | Состояние |
 |---|---|---|---|
-| H1 | Held-out обобщение | 5 новых задач, минимум 4/5 request-fit, frozen requests и прогноз | следующий |
+| H1 | Held-out обобщение | 5 новых задач, минимум 4/5 request-fit, frozen requests и прогноз | измерено 3/5, требуется ремонт |
 | H2 | Полная доказательная приёмка | обязательные robustness criteria, минимум 8/10 certified при полном evidence | открыт |
 | H3 | Стоимость | каждая позиция confirmed, craft upper bound или честный отказ | открыт |
 | H4 | Ресурсы и utility | Cyclone payment warning разрешён, обязательные действия имеют источник и оплату | открыт |
@@ -30,6 +30,8 @@
 | H7 | Игровая выдача | progression, guide и один `observe` для финалиста | открыт |
 
 Понятие «лучший билд» на текущем этапе означает лучший найденный при зафиксированных request, бюджете, лимите PoB и доказательствах. Мировое превосходство не заявляется без H1–H7 и внешней игровой проверки.
+
+Замороженный контрольный прогон H1 выполнен в `research/lab/project-review/heldout-20261220-run2`. Ball Lightning of Orbiting, Summon Holy Relic of Conviction и Viper Strike of the Mamba прошли request-fit и robustness. Righteous Fire был отклонён из-за socket legality и resource payment. Dual Strike of Ambidexterity не получил viable candidate после раннего screening. Следующий ремонт должен улучшить раннее покрытие melee и сделать structural/resource repair обязательной частью выбора prototype.
 
 ## Исходная линия редакции 7 (история, 16–17.12.2026)
 

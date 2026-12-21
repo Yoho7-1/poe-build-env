@@ -2,6 +2,13 @@
 
 Новые записи сверху. Записи до 27.11.2026 — [archive/SYSTEM-PROGRESS-journal-20261127.md](archive/SYSTEM-PROGRESS-journal-20261127.md) и [archive/SYSTEM-PROGRESS-journal-20261125.md](archive/SYSTEM-PROGRESS-journal-20261125.md).
 
+## 20.12.2026 — held-out generalization audit
+
+- Выполнен замороженный прогон пяти независимых задач из `research/lab/project-review/heldout-20261220.json` на коде без изменений после фиксации плана. Условия: level 95, T16, minimum life 4000, generation 600, refinement 24, robustness 30, seed none.
+- Ball Lightning of Orbiting, Summon Holy Relic of Conviction и Viper Strike of the Mamba дали replay-valid package, request-fit pass и robustness pass.
+- Righteous Fire нашёл generation prototype, но выдача отклонена по `item_forbids_sockets` и resource payment fail. Dual Strike of Ambidexterity не получил viable candidate после 4 расчётов.
+- Итог 3/5 replay-valid и request-fit. Критерий held-out 4/5 не выполнен. Следующий технический приоритет — ранний screening melee-кандидатов и обязательный repair sockets/resources до выбора prototype. Артефакты находятся в `research/lab/project-review/heldout-20261220-run2`.
+
 ## 20.12.2026 — post-generation optimization и progression delivery
 
 - Сохранён commit `d5bb41b` как базовая точка B2a после полного набора 736/736 тестов.

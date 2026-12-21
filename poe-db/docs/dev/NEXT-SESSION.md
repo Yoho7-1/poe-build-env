@@ -19,6 +19,7 @@
 - Воспроизводимая проблема — поле balanced пропадает между generation и workflow. Проверить перестановки кандидатов, работу utility при дефиците Mana, различать replay и готовность. Детали и результаты изменений в SYSTEM-PROGRESS.md.
 - Повторный аудит 20.12.2026 сохранён в `research/lab/project-review/review-20261220.md`. Инженерная база готова, основные блокеры рабочего состояния — 184 unknown price positions, 7/10 robustness not_checked, payment warning у Cyclone, weak yardsticks и отсутствие held-out и игровой проверки.
 - Актуальный порядок работ — held-out 5 задач → обязательные robustness criteria → датированные цены и craft upper bounds → Cyclone resource resolution → 3–5 разнообразных архитектур → exhaustive micro-benchmarks → full progression → один игровой `observe`.
+- Held-out manifest уже заморожен в `research/lab/project-review/heldout-20261220.json`. Выбраны Ball Lightning of Orbiting, Righteous Fire, Summon Holy Relic of Conviction, Dual Strike of Ambidexterity и Viper Strike of the Mamba. До запуска этого набора генератор и policy не менять.
 - Воспроизводимая проблема с потерей balanced между generation и workflow проверена на сохранённых парах и устранена в handoff восстановлением старых отчётов. Остаточные продуктовые блокеры описаны в повторном аудите. Детали находятся в SYSTEM-PROGRESS.md.
 - Черновики волны 5 (R replay, A `craft-analytic.mjs`, G) не подключены: private `research/lab/wave5-20261209/`.
 

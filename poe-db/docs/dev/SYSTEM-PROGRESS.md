@@ -40,6 +40,7 @@
 - Повторно проверены `bootstrap`, `doctor --deep`, `project-review/check.mjs`, полный scoreboard artifact, delivery reports и optimizer gate. Инженерная база стабильна: 739/739 тестов, doctor ready, 10/10 replay-valid.
 - Зафиксирован новый аудит `research/lab/project-review/review-20261220.md`. Основные блокеры перехода от прототипов к действительно рабочим сильным билдам — held-out контроль, обязательные robustness criteria, 184 unknown price positions, Cyclone payment warning, слабые yardsticks и отсутствие игровой проверки.
 - Новый план H1–H7 добавлен в SYSTEM-ROADMAP и NEXT-SESSION. Следующее действие — выбрать и заморозить пять held-out задач, затем выполнить их на коде без настройки по результатам.
+- Пять held-out задач выбраны и заморожены в `research/lab/project-review/heldout-20261220.json`. Набор покрывает spell hit, self-sustain DoT, minion poison, dual-wield melee и poison attack. До прогона набора код и policy не менять.
 
 ## Редакция 8 — аудит перед ускорением
 

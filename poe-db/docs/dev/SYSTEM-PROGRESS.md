@@ -35,6 +35,12 @@
 - Yardstick median ratio is 0.902, strong-reference median ratio is 0.453, and no task is below 0.25. Unknown acquisition positions total 184. `slayer-cyclone` retains a payment warning. Strength warnings are informational and concern the baseline comparison for `jugg-ground-slam` and `slayer-cyclone`.
 - Artifact: `research/lab/acceptance-20261220-full/scoreboard.json`. This closes the ten-task smoke gate. Held-out five-task acceptance and in-game `observe` remain open.
 
+## 20.12.2026 — повторный аудит и план рабочего состояния
+
+- Повторно проверены `bootstrap`, `doctor --deep`, `project-review/check.mjs`, полный scoreboard artifact, delivery reports и optimizer gate. Инженерная база стабильна: 739/739 тестов, doctor ready, 10/10 replay-valid.
+- Зафиксирован новый аудит `research/lab/project-review/review-20261220.md`. Основные блокеры перехода от прототипов к действительно рабочим сильным билдам — held-out контроль, обязательные robustness criteria, 184 unknown price positions, Cyclone payment warning, слабые yardsticks и отсутствие игровой проверки.
+- Новый план H1–H7 добавлен в SYSTEM-ROADMAP и NEXT-SESSION. Следующее действие — выбрать и заморозить пять held-out задач, затем выполнить их на коде без настройки по результатам.
+
 ## Редакция 8 — аудит перед ускорением
 
 Последнее сохранённое табло board-s10a использовало ту же модель, лимиты и задачи, что board-s9k, но другой корпус и код. Из 10 replay прошли 10, request_fit 9, certified 0. Семь robustness без критериев. На девяти совпадающих камнях медианы К3 по фиксированным знаменателям s9k составили 0.490 → 0.880, по s10a — 0.522 → 0.946. У 6 из 10 в s10a слабая группа сравнения. В Cyclone есть предупреждение о стоимости четырёх utility.

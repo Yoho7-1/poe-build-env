@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { triageSeed, repairMoves, mergeChanges, screenVerdict, repairReserve, reserveLedger, supportsByWeakness, requirementNames } from '../scripts/design-seed-repair.mjs';
 import { baseSwapCandidates } from '../scripts/rare-replacement.mjs';
+import { screenResourceFailure } from '../scripts/design-generate.mjs';
 
 const gem = (name, extra = {}) => ({ id: name, name, is_support: false, types: [], minion_types: [], pob_known: true, eligibility: 'released_in_client', ...extra });
 const sup = (name, extra = {}) => gem(name, { is_support: true, support_gem: {}, ...extra });
@@ -63,6 +64,12 @@ test('screenVerdict: target must go, no new deficit', () => {
   const unmet = screenVerdict({ code: 'mana_not_sustained', run: run({}, ['You do not meet the Strength requirement of Pride']), before: { deficits: new Set(), unmet: new Set() } });
   assert.ok(unmet.reasons.includes('new_unmet:Pride'));
   assert.deepEqual(screenVerdict({ code: 'mana_not_sustained', run: { error: 'x' } }).reasons, ['pob_error']);
+});
+
+test('screenResourceFailure rejects physical socket overflow warnings', () => {
+  assert.equal(screenResourceFailure({ engine_warnings: ['You have too many gems in your Body Armour slot'] }), 'structural_or_payment_warning');
+  assert.equal(screenResourceFailure({ engine_warnings: ['This item has no sockets'] }), 'structural_or_payment_warning');
+  assert.equal(screenResourceFailure({ engine_warnings: [] }), null);
 });
 
 test('baseSwapCandidates: unreleased base -> released bases of the class, re-appraised', () => {

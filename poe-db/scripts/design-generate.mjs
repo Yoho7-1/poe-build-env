@@ -932,7 +932,10 @@ function finishPrototype({ id, dir, file, final, finalChanges, request, row, bud
     }catch(e){if(!charged)budget.take(cap);fs.writeFileSync(xml,originalXml);final=originalFinal;joint={error:e.message,used:charged||cap,limit:cap};}
   }
   let architectureRepair=null;
-  if(authorItems&&budget.left()>=4){
+  // Architecture repair is a delivery safeguard for every prototype. Scratch builds can
+  // select a unique such as Kaom's Heart and then discover that planned groups do not fit
+  // its physical sockets. The same PoB validation gate still decides eligibility.
+  if(budget.left()>=4){
     const original=fs.readFileSync(xml,'utf8'),gems=loadGems();
     const required=Object.values(request.minimum_requirements??{}).some(v=>v!=null)||Object.values(request.mandatory??{}).some(v=>v===true);
     const model=resourceModel(final.output),deficit=['mana','life','es'].some(k=>model[k]?.cost_per_s>0&&model[k].net<0);
@@ -1356,7 +1359,7 @@ export function screenQuota(pool, ascendancies, screen, keyOf) {
 }
 export function screenResourceFailure(run) {
   if (!run || run.error) return 'pob_error';
-  if ((run.engine_warnings ?? []).some(w => /not (?:have )?enough (?:Mana|Life|Energy Shield)|cannot afford|unable to pay|requirements? not met|do not meet the requirements/i.test(String(w)))) return 'structural_or_payment_warning';
+  if ((run.engine_warnings ?? []).some(w => /not (?:have )?enough (?:Mana|Life|Energy Shield)|cannot afford|unable to pay|requirements? not met|do not meet the requirements|too many gems in .* slot|item has no sockets|cannot have sockets/i.test(String(w)))) return 'structural_or_payment_warning';
   return null;
 }
 export const JOB_WEIGHT = { scratch: 4, seed: 1 };

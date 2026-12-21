@@ -46,3 +46,17 @@ test('a Mana pass cannot hide an unpaid ES or Life stream',()=>{
  const none=evidenceChecks({xml,run:{...base,output:{...degen,TotalBuildDegen:undefined}},scenario:'sustained',context:{}});
  assert.equal(none.resources.self_degen_resource,undefined);
 });
+
+test('socket-forbid failures produce a legal item alternative even without author item lines',()=>{
+ const xml=fs.readFileSync(path.join(dbRoot,'fixtures/fireball-control.xml'),'utf8');
+ const raw=pobUniques().get("Kaom's Heart")[0];
+ const target=path.join(dbRoot,'cache','architecture-repair-kaom.xml');
+ try {
+  const seeded=runPob({input:xml,scenario:'sustained',changes:{replace_items:[{slot:'Body Armour',text:uniqueItemText(raw.raw,raw.current?.[0]?.index??null)}]},saveXml:target,full:true});
+  const exact=fs.readFileSync(target,'utf8');
+  const gem=[...loadGems().values()].find(g=>g.name==='Fireball'&&!g.is_support);
+  const alternative=modelledItemAlternative({xml:exact,run:seeded,gem});
+  assert.ok(alternative?.replace_items.some(i=>i.slot==='Body Armour'));
+  assert.ok(alternative.replace_items.every(i=>!i.text.includes("Kaom's Heart")));
+ } finally { if(fs.existsSync(target))fs.rmSync(target); }
+});

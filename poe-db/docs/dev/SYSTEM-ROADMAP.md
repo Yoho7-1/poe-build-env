@@ -35,6 +35,8 @@
 
 Следующий независимый контрольный набор для H1b предложен, но ещё не заморожен. Кандидаты из held-out cards: `Ice Shot of Penetration` / Elementalist, `Creeping Frost of Floes` / Elementalist, `Lacerate` / Gladiator, `Exsanguinate` / Trickster и `Summon Raging Spirit of Enormity` / Necromancer. Перед любым кодовым ремонтом нужно сохранить их card IDs, requests, обязательные scenarios и прогнозы. Критерий H1b остаётся 5/5 replay-valid и не менее 4/5 request-fit при 600/24/30 calculations.
 
+Пакет socket/resource repair 21.12.2026 исправил раннее распознавание физических socket warnings и распространил architecture repair на scratch-прототипы. На frozen RF request socket replacement был создан и проверен отдельным PoB run, но Life self-degen остался `-7/s`, поэтому prototype и delivery gate сохранили `rejected`. Это evidence partial repair, H1 не закрывает.
+
 ## Исходная линия редакции 7 (история, 16–17.12.2026)
 
 Ниже сохранены исходные пороги и детали прежних этапов. Приоритеты выше заменяют старую последовательность. В журнале приведены результаты последующего прогона board-s10a.

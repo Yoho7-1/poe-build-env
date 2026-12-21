@@ -2,6 +2,14 @@
 
 Новые записи сверху. Записи до 27.11.2026 — [archive/SYSTEM-PROGRESS-journal-20261127.md](archive/SYSTEM-PROGRESS-journal-20261127.md) и [archive/SYSTEM-PROGRESS-journal-20261125.md](archive/SYSTEM-PROGRESS-journal-20261125.md).
 
+## 21.12.2026 — аудит проекта и общий socket/resource repair
+
+- Зафиксировано исходное состояние ветки `wp2-wp9-corpus-generator` на commit `57350c1`. `doctor --deep` прошёл (`ready: true`), bootstrap подтвердил PoE 3.30 / Softcore, PoB 2.68.1, snapshots `bf5a79128fcb29d2` и `dee8dc5b9a88dc07`. Основной build `main` и глобальные настройки не менялись.
+- Полный regression после правок зелёный: **743/743**. Targeted socket/screen/architecture tests — **12/12**. Добавлены проверки предупреждений `too many gems`/`no sockets` и scratch architecture repair для unique, запрещающего sockets.
+- Исправлено: `screenResourceFailure` теперь отбрасывает физические socket/payment warnings на screening. `architectureRepairPlans` запускается для scratch и seed, а socket issues из feasibility становятся repair inputs даже когда item legality сама по себе pass. Self-degen Life теперь получает recovery plans с Hearty, Vitality и life-regeneration intents.
+- End-to-end RF smoke на исходном frozen request сохранён в `research/lab/project-review/repair-20261221-rf9`. Socket replacement был предложен и проверен новым PoB run, но prototype остался `rejected`: life balance улучшился с примерно `-992/s` до `-7/s`, delivery gate не прошёл. Это частичный repair result, не certification и не request-fit pass.
+- H1 остаётся открытым. Следующий измеряемый шаг — отдельный H1b manifest и прогнозы до запуска, затем проверка melee screening и достижимости полноценного self-degen repair. Unknown и conditional resource evidence не объявлялись pass.
+
 ## 21.12.2026 — held-out run3 и regression closure
 
 - До запуска записан прогноз для всех пяти замороженных задач в `research/lab/project-review/heldout-20261220-run3/forecast.json`. Run3 выполнен на commit `587cf50` без изменения manifest, с level 95, T16, minimum life 4000, generation 600, refinement 24, robustness 30 и seed none.

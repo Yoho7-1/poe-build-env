@@ -12,7 +12,7 @@ export function requestScore(request,state,start){
  // Bounded preference reward cannot outweigh a complete known requirement deficit.
  let score=known?Math.atan((priority==='cost'?-1:1)*(v[preferenceKey]-(b[preferenceKey]??0))/base)/Math.PI:-1;
  for(const [name,min] of Object.entries(request.minimum_requirements??{})){
-  if(min==null)continue;const value=v[keys[name]];
+  if(min==null)continue;const value=v[keys[name]??name];
   // Unsupported encounter metrics remain unknown, never inferred as satisfied.
   score-=!Number.isFinite(value)?2:Math.max(0,Math.min(2,(min-value)/Math.max(1,Math.abs(min))));
  }

@@ -1,3 +1,4 @@
+import {components} from './design-objectives.mjs';
 import * as B from './design-blueprint.mjs';
 import {metrics as coreMetrics,resourceModel} from './analysis-core.mjs';
 import {damageOf} from './analysis-encounter.mjs';
@@ -9,6 +10,15 @@ export {kitUnparsed,splitUnparsed};
 // authorItems: see splitUnparsed (false = every line is ours; true = all author; array = the seed's own lines, delta).
 // Plan revision 5: the default priority "balanced" = geometric mean of boss DPS and EHP (both must be known).
 export const balancedScore = (dps, ehp) => Number.isFinite(dps) && Number.isFinite(ehp) && dps > 0 && ehp > 0 ? Math.round(Math.sqrt(dps * ehp)) : null;
+// These are declared inputs, not evidence that the effect can be kept up.
+export function targetConditions(run) {
+  const config=run.config??{};
+  const active=Object.entries(config).filter(([k,v])=>v!==false&&v!=null&&v!==0&&v!==''&&
+    /stage|charge|onkill|recently|shock|scorch|ash|exposure|curse|wither|^buff/i.test(k));
+  return {scenario:run.scenario??null,declared:Object.fromEntries(active),
+    custom_modifiers:!!String(config.customMods??'').trim()||!!run.unparsed_custom_mods?.length,
+    utility_cycle:'not_modelled',flask_uptime:'unknown',gameplay_sustain:'unknown'};
+}
 export function summarise(final, boss, rare, gem, groups, { authorItems = false } = {}) {
   const o = final.output ?? {};
   const unparsed = splitUnparsed(final.unparsed_item_modifiers, authorItems);
@@ -17,10 +27,11 @@ export function summarise(final, boss, rare, gem, groups, { authorItems = false 
   const buttons = B.countButtons(groups);
   const res = ['FireResist', 'ColdResist', 'LightningResist'].map(k => o[k] ?? null);
   return {
+    target_conditions:targetConditions(final), ...components(o), target_config:{enemyIsBoss:final.config?.enemyIsBoss??null,presetBossSkills:final.config?.presetBossSkills??null},
     dps: round(bestDps(final)), boss_dps: round(boss?.damage?.best_dps), rare_dps: round(rare?.damage?.best_dps), dps_scope: boss?.damage?.scope ?? null, dps_basis: boss?.damage?.dps_basis ?? null,
     boss_ttk_s: boss?.damage?.time_to_kill_s ?? null, boss_ttk_range_s: boss?.damage?.time_to_kill_range_s ?? null,
     weakest_max_hit: rare ? Math.min(...Object.values(rare.defence.max_hit).filter(v => v != null)) : null, weakest_type: rare?.defence?.weakest_type ?? null,
-    max_hit: rare?.defence?.max_hit ?? null, ehp: round(o.TotalEHP), balanced: balancedScore(boss?.damage?.best_dps, o.TotalEHP), hits_to_die_rare: rare?.defence?.hits_to_die ?? null, hits_to_die_boss: boss?.defence?.hits_to_die ?? null,
+    max_hit: rare?.defence?.max_hit ?? null, ehp: Number.isFinite(o.TotalEHP)?o.TotalEHP:null, balanced: balancedScore(boss?.damage?.best_dps, o.TotalEHP), hits_to_die_rare: rare?.defence?.hits_to_die ?? null, hits_to_die_boss: boss?.defence?.hits_to_die ?? null,
     life: o.Life ?? null, energy_shield: o.EnergyShield ?? null, life_unreserved: o.LifeUnreserved ?? null,
     resists: { fire: res[0], cold: res[1], lightning: res[2], chaos: o.ChaosResist ?? null }, resists_capped: Math.min(...res.map(v => v ?? -100)),
     mana_cost: o.ManaCost ?? null, mana_unreserved: o.ManaUnreserved ?? null, mana_payable_pool: o.ManaCostPayablePool ?? null, mana_sustain: round(coreMetrics.mana_sustain.read(o), 1),

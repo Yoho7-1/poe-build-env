@@ -13,7 +13,8 @@ import {splitUnparsed} from './design-metrics.mjs';
 import {atomicJson} from './workspace.mjs';
 import {currentCalculationControl} from './calculation-control.mjs';
 
-const explorationValues=run=>({...valuesOf(run.output,run.minion_output),life:run.output?.Life??null,...Object.fromEntries(['Fire','Cold','Lightning'].flatMap(t=>[t+'Resist',t+'ResistMax']).map(k=>[k,run.output?.[k]??null]))});
+import {components,targetConfig} from './design-objectives.mjs';
+const explorationValues=run=>({...components(run.output),...valuesOf(run.output,run.minion_output),life:run.output?.Life??null,...Object.fromEntries(['Fire','Cold','Lightning'].flatMap(t=>[t+'Resist',t+'ResistMax']).map(k=>[k,run.output?.[k]??null]))});
 // Price-aware allocation of the per-parent quota between move categories. It
 // only orders proposals; every chosen move is still calculated by PoB and the
 // complete-kit finalizer decides affordability. Over budget favours cheaper
@@ -55,7 +56,7 @@ export function automaticLocalSearch({request,quotes,dir,budgetCalcs,gems}) {
   prepare:(parent,move)=>parent?{...move,changes:normaliseChanges(parent.file,move.changes,gems,{preservePhysicalSockets:true})}:move,
   evaluate:(parent,move,n)=>{
    const input=parent?.file??move.file,file=path.join(searchDir,`${attempt}-state-${n}.xml`);
-   const changes=parent?move.changes:{};
+   const changes=parent?move.changes:request.target_scenario?{config:targetConfig(request)}:{};
    const trajectory=trajectoryBefore({parent,move:{...move,changes},input:fs.readFileSync(input,'utf8'),request});coverage.trajectories.push(trajectory);save();
    let run;try{run=runPob({input:fs.readFileSync(input),changes,scenario:'sustained',saveXml:file});}catch(e){Object.assign(trajectory,{status:e.stopped?'partial':'failed',error:{message:e.message,code:e.code??null}});save();throw e;}
    if(!parent)rootUnparsed=run.unparsed_item_modifiers??[];

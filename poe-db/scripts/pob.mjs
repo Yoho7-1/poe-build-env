@@ -291,6 +291,7 @@ function evaluatePob({ input = null, scenario = 'imported', changes = {}, saveXm
     if(!full&&answer.minion_output)answer.minion_output=Object.fromEntries(selectedStats.filter(key=>answer.minion_output[key]!==undefined).map(key=>[key,answer.minion_output[key]]));
     if(!full&&answer.migration)answer.migration={...answer.migration,detail:'Full node deltas are available with --full and in the cached result.',trees:answer.migration.trees.map(t=>({index:t.index,title:t.title,before_version:t.before_version,after_version:t.after_version,removed_nodes:t.removed.length,added_nodes:t.added.length,changed_nodes:t.changed.length}))};
     answer.cache_hit = wasCached;
+    control?.observe?.(answer);
     if (saveXml) {
       fs.mkdirSync(path.dirname(path.resolve(saveXml)),{recursive:true});
       try { fs.copyFileSync(`${cache}.xml`,path.resolve(saveXml),fs.constants.COPYFILE_EXCL); }

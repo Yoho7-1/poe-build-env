@@ -55,6 +55,7 @@ export const INTENTS = {
   spell_type: c => [exact('(TwoHand)?' + c.T + 'DamageWeaponPrefix'), /^(TwoHand)?WeaponSpellDamage$/],
   spell_gem: c => [exact('GlobalIncrease' + c.T + 'SpellSkillGemLevel'), /^GlobalIncreaseSpellSkillGemLevel$/],
   spell_added: c => [exact('SpellAdded' + c.T + 'Damage(TwoHand)?')], cast_speed: [/^IncreasedCastSpeed$/], spell_crit: [/^SpellCriticalStrikeChance$/], crit_multi: [/^CriticalStrikeMultiplier$/],
+  dot_attack: [/^GlobalDamageOverTimeMultiplierWithAttacks$/],
   dot_type: c => [exact(c.T + 'DamageOverTimeMultiplier'), /^GlobalDamageOverTimeMultiplier$/], dot_global: [/^GlobalDamageOverTimeMultiplier$/],
   minion_damage: [/^MinionDamageOnWeapon$/], minion_gem: [/^GlobalIncreaseMinionSpellSkillGemLevel$/], minion_speed: [/^MinionAttackSpeedAndCastSpeed$/], minion_crit: [/^MinionCriticalStrikeMultiplier$/], minion_life: [/^MinionLife$/],
   phys_pct: [/^LocalPhysicalDamagePercent$/, /^LocalIncreasedPhysicalDamagePercentAndAccuracyRating$/], phys_added: [/^LocalPhysicalDamage(TwoHand(ed)?)?$/],
@@ -122,7 +123,7 @@ function resolveBase(cat, name) {
 
 // Pure: slot plan [slot, base name, intents, sockets?] for a kit. needAttrs (attributes PoB reported as unmet)
 // take the attribute suffixes of the jewellery.
-export function kitPlan({ attr, family, form, needAttrs = [], manaRegen = false, manaLeech = false }) {
+export function kitPlan({ attackDot = false, attr, family, form, needAttrs = [], manaRegen = false, manaLeech = false }) {
   // Unmet attributes: armour of the first missing attribute, each armour piece adds that attribute as a suffix.
   const armour = ARMOUR[needAttrs[0] ?? attr] ?? ARMOUR.int;
   const na = needAttrs[0] ? ['attr_' + needAttrs[0]] : [];
@@ -149,7 +150,7 @@ export function kitPlan({ attr, family, form, needAttrs = [], manaRegen = false,
     const base = WEAPON_BASES[family];
     if (!base) throw new Error(`No weapon kit for ${family}`);
     spec.push(['Weapon 1', base, ['phys_pct', 'type_added', 'phys_added', 'attack_speed', 'attack_crit', manaLeech ? 'mana_leech_local' : 'crit_multi']]);
-    if (family === 'Bow') spec.push(['Weapon 2', 'Spike-Point Arrow Quiver', ['life', 'res_fire', 'res_cold', 'crit_multi']]);
+    if (family === 'Bow') spec.push(['Weapon 2', 'Spike-Point Arrow Quiver', ['life', ...(attackDot?['dot_attack']:[]), 'res_fire', 'res_cold', 'crit_multi']]);
     else if (!/^(Two Hand|Staff)/.test(family)) spec.push(['Weapon 2', attr === 'int' ? 'Titanium Spirit Shield' : attr === 'dex' ? 'Imperial Buckler' : 'Pinnacle Tower Shield', ['life', 'res_fire', 'res_cold', 'res_lightning']]);
   }
   return spec;
@@ -241,7 +242,7 @@ export function itemKit({ attr, family, damageTypes, form, needAttrs = [], manaR
   const cat = itemCatalog(), notes = [];
   const ctx = kitContext({ attr, damageTypes });
   const replace_items = [], bases = [], need = first.map(x => ({ ...x })), crafts = bench.map(x => ({ ...x })), lv = levelOf(level);
-  for (const [slot, name, intents, sockets] of kitPlan({ attr, family, form, needAttrs, manaRegen, manaLeech })) {
+  for (const [slot, name, intents, sockets] of kitPlan({ attackDot:axes?.some(a=>/^target:(ignite|bleed|poison|total_dot)_dps$/.test(a.axis)), attr, family, form, needAttrs, manaRegen, manaLeech })) {
     const base = resolveBase(cat, name);
     let types = kitTypes(cat, base).filter(t => !lv.banned?.test(t.type));
     let mods, missing, r, implicits, craft = BENCH_SLOTS.has(slot) ? crafts.map(b => b.count > 0 ? benchMod(cat, cat.bases.get(base).item_class, b.type) : null).find(Boolean) ?? null : null;

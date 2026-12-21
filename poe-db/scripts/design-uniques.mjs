@@ -44,8 +44,33 @@ export function affordable(floor, budgetChaosValue) {
 export const uniqueUnparsed = (run, slots) => (run?.unparsed_item_modifiers ?? []).filter(u => slots.includes(u.slot)).map(u => ({ slot: u.slot, line: u.line }));
 // A unique is worn at 20% quality like the rares; text without a quality line gets one before its implicit count.
 export const withQuality = text => /^Quality: /m.test(text) ? text.replace(/^Quality: \+?(\d+)%?/m, (m, q) => Number(q) < 20 ? 'Quality: 20' : m) : text.replace(/^(Implicits: \d+)/m, 'Quality: 20\n$1');
+// Optional cold start. Only fixed text is a retrieval signal. The candidate
+// generator checks current variants and the trial still pays the displaced slot.
+export function catalogTargets(rows,axes,family,limit=8){
+  const slots={Bow:'Weapon 1',Quiver:'Weapon 2',Amulet:'Amulet',Ring:'Ring 1',Belt:'Belt',
+    Helmet:'Helmet',Gloves:'Gloves',Boots:'Boots','Body Armour':'Body Armour'};
+  const candidates=[];
+  for(const item of rows){
+    const slot=slots[item.item_class],text=item.effects?.explicit_fixed;
+    if(!slot||!text||item.availability?.status!=='source_asserted_obtainable')continue;
+    if(slot.startsWith('Weapon')&&family!=='Bow')continue;
+    if(/has no sockets|cannot have sockets/i.test(text))continue;
+    const matches=axes.filter(a=>a.pattern.test(text));
+    const quiver=family==='Bow'&&item.item_class==='Bow'&&/bonuses gained from.*quiver/i.test(text);
+    if(!quiver&&!matches.some(a=>a.axis.startsWith('target:')))continue;
+    candidates.push({name:item.name,slot,source:'fixed_catalog_text',axes:matches.map(a=>a.axis),
+      score:(quiver?10:0)+matches.reduce((v,a)=>v+a.weight,0)});
+  }
+  const picked=[];
+  for(const c of candidates.sort((a,b)=>b.score-a.score||a.name.localeCompare(b.name))){
+    if(picked.length>=limit)break;
+    if(!picked.some(x=>x.name===c.name)&&picked.filter(x=>x.slot===c.slot).length<2)picked.push(c);
+  }
+  return picked;
+}
 export function probeHintUniques({ ctx, file, final, finalChanges, row, request, budget, proto = null, gems = null }) {
-  const targets = hintUniqueTargets(row.hints);
+  const targets = request.constraints?.uniques==='catalog'
+    ?catalogTargets(uniquesCatalog(),proto?.kitArgs?.axes??[],row.family):hintUniqueTargets(row.hints);
   if (!targets.length) return { final, finalChanges, layers: [layerRecord('uniques', false, null, 'generated rare kit', 'no unique used by corpus builds of the skill', { decided_by: 'no_option' })] };
   const cap = budgetChaos(request).chaos ?? null;
   const prices = (() => { try { return uniqueFloorLookup(); } catch { return null; } })();
@@ -60,7 +85,7 @@ export function probeHintUniques({ ctx, file, final, finalChanges, row, request,
       if (!cands.length) { skipped.push({ ...t, reason: 'no 3.30 obtainable variant with PoB text' }); continue; }
       const floor = prices?.floor(t.name) ?? null, fit = affordable(floor, cap);
       if (!fit.ok) { skipped.push({ ...t, floor, reason: fit.reason }); continue; }
-      const twoHanded = slot === 'Weapon 1' && catalog.some(r => r.name === t.name && TWO_HANDED.test(r.item_class ?? ''));
+      const twoHanded = slot === 'Weapon 1' && row.family!=='Bow' && catalog.some(r => r.name === t.name && TWO_HANDED.test(r.item_class ?? ''));
       for (const c of cands) {
         const raw = c.changes.replace_items[0], text0 = QUALITY_SLOTS.has(slot) ? withQuality(raw.text) : raw.text;
         // The kit amulet's anoint (any, the second-curse slot included) moves to a unique amulet.

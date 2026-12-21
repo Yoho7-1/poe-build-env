@@ -1,3 +1,4 @@
+import {probePackages} from './design-packages.mjs';
 import {requestScore} from './design-search-context.mjs';
 import {valuesOf} from './design-optimize.mjs';
 import {workflow} from './design-workflow.mjs';
@@ -33,6 +34,8 @@ import {replacementCraftOptions,craftPriceFor,withCraftPrices} from './rare-craf
 //   evaluation : final prototype + analyze encounter (map boss, rare) at the requested tier
 // Results go to research/lab/designs/<run>/; rejected prototypes become lab `failure` records.
 import fs from 'node:fs';
+import {components,targetConfig,targetDamage,searchDamage,goalProgress,componentKeys} from './design-objectives.mjs';
+import {directedAxes,gemEdges,directedSupports,diverseStarts} from './design-directions.mjs';
 import { generationCheckpoint } from './design-checkpoint.mjs';
 import { calculationControl, withCalculationControl, architectureProgress } from './calculation-control.mjs';
 import { jobCommand } from './design-jobs.mjs';
@@ -88,6 +91,7 @@ export function loadGems() {
       const p = pob.get(r.id);
       out.set(r.id, { id: r.id, name: p?.name ?? d.display_name ?? r.name, pob_known: !!p, pob_tags: p?.tags ?? {}, eligibility: r.eligibility,
         is_support: !!d.is_support, colour: d.color ?? null, tags: d.tags ?? [], types: a.types ?? [], minion_types: a.minion_types ?? [],
+        edges:gemEdges(d),modText:Object.values(d.static?.stat_text??{}),
         weapon_restrictions: a.weapon_restrictions ?? [], description: a.description ?? '', support_gem: d.support_gem ?? null,
         release: d.base_item?.release_state ?? null, natural_max_level: p?.naturalMaxLevel ?? 20 });
     }
@@ -105,7 +109,7 @@ export function growTree(t, cls, { ascendancy = null, valueOf, budget, start = n
   const picks = [];
   let left = budget;
   const pool = [...t.nodes.values()].filter(n => n.eligibility === 'tree_defined' && n.group != null && !n.proxy
-    && (ascendancy ? n.ascendancy === ascendancy : !n.ascendancy) && ['notable', 'normal'].includes(n.type));
+    && !n.multiple_choice_option && (ascendancy ? n.ascendancy === ascendancy : !n.ascendancy) && ['notable', 'normal'].includes(n.type));
   const value = new Map(pool.map(n => [n.id, valueOf(n)]).filter(([, v]) => v.value > 0));
   while (left > 0 && value.size) {
     const routes=allocationRoutes(t,rootsFor(t,cls,allocated,ascendancy),allocated),dist=routes.dist;
@@ -126,6 +130,18 @@ export function growTree(t, cls, { ascendancy = null, valueOf, budget, start = n
     const n = t.nodes.get(best.id);
     if (n.type === 'notable') picks.push({ id: n.id, name: n.name, points: step.added.length, axes: best.v.axes, value: round(best.v.value, 2), reqs: best.v.reqs ?? [] });
     value.delete(best.id);
+  }
+  // PoB PassiveSpec:CountAllocNodes excludes multiple-choice options.
+  // Choose exactly one sibling per allocated parent, without spending another point.
+  if(ascendancy)for(const parent of [...allocated]){
+    const options=[...t.nodes.get(parent).links].map(id=>t.nodes.get(id))
+      .filter(n=>n?.multiple_choice_option&&n.ascendancy===ascendancy&&n.eligibility==='tree_defined')
+      .map(n=>({n,v:valueOf(n)})).filter(x=>x.v.value>0)
+      .sort((a,b)=>b.v.value-a.v.value||a.n.id-b.n.id);
+    if(!options.length)continue;
+    const {n,v}=options[0];
+    allocated.add(n.id);
+    picks.push({id:n.id,name:n.name,points:0,axes:v.axes,value:v.value,reqs:v.reqs??[]});
   }
   const added = [...allocated].filter(id => id !== cls.start && !(start ?? []).includes(id) && t.nodes.get(id).type !== 'ascendancy_start');
   return { allocate: added, picks, unspent: left };
@@ -155,9 +171,9 @@ function treeFor(t, gem, clsName, ascendancy, request, points, treeAttrs = [], f
   for (const id of force) { const step = connectOne(t, cls, forced, Number(id), null); if (step) step.added.forEach(x => forced.add(x)); }
   const forcedPath = [...forced].filter(id => id !== cls.start);
   // Flask-free mana: self-cast/attack skills also value mana regeneration/cost nodes (resource axis).
-  const axes = [...B.axesFor(gem), ...(request.constraints?.no_mana_flask && B.damageFormOf(gem) !== 'minion' ? [B.RESOURCE_AXIS] : []), ...treeAttrs.map(B.attributeAxis)];
+  const axes = [...B.axesFor(gem), ...directedAxes(gem,request,strategy), ...(request.constraints?.no_mana_flask && B.damageFormOf(gem) !== 'minion' ? [B.RESOURCE_AXIS] : []), ...treeAttrs.map(B.attributeAxis)];
   const themes = B.skillThemes(gem);
-  const main = growTree(t, cls, { strategy,budget: points - forcedPath.length, start: [...forced], valueOf: n => { const v = B.nodeValue(n.stats, axes, { family }); const h = hintBonus(n); return { ...v, value: v.value * (n.type === 'normal' ? 0.3 : 1) + h, axes: h ? [...v.axes, 'hint:corpus'] : v.axes }; } });
+  const growMain = extra => growTree(t, cls, { strategy,budget: points + extra - forcedPath.length, start: [...forced], valueOf: n => { const v = B.nodeValue(n.stats, axes, { family }); const h = hintBonus(n); return { ...v, value: v.value * (n.type === 'normal' ? 0.3 : 1) + h, axes: h ? [...v.axes, 'hint:corpus'] : v.axes }; } });
   // Ascendancy: axis value + 2 per requested theme the node provides; nodes whose condition the skill cannot meet
   // (and no generator enabler exists) are worth nothing. Remaining points go to the nearest notable (filler).
   const ascValue = n => {
@@ -168,10 +184,16 @@ function treeFor(t, gem, clsName, ascendancy, request, points, treeAttrs = [], f
     const text = n.stats.join('\n');
     const th = (request.themes ?? []).filter(k => B.THEMES[k].node.test(text));
     const generic = n.type === 'notable' ? 0.2 : 0.05;
+    // A display's best child contributes to the branch value only once.
+    const child = !n.multiple_choice_option ? Math.max(0,...[...n.links].map(id=>t.nodes.get(id))
+      .filter(x=>x?.multiple_choice_option&&x.ascendancy===ascendancy).map(x=>ascValue(x).value)) : 0;
     const h = hintBonus(n);
-    return { value: v.value + 2 * th.length + generic + h, axes: [...v.axes, ...th.map(k => `theme:${k}`), ...(h ? ['hint:corpus'] : [])], reqs };
+    const equipmentAxis=strategy==='reach'&&targetDamage(request)&&/per Corrupted Item Equipped|for each Corrupted Item Equipped/i.test(text)&&v.value>0?8:0;
+    return { value: v.value + equipmentAxis + 2 * th.length + generic + h + child, axes: [...v.axes, ...th.map(k => `theme:${k}`), ...(h ? ['hint:corpus'] : [])], reqs };
   };
   const asc = growTree(t, cls, { ascendancy, budget: 8, valueOf: ascValue });
+  const extra=asc.allocate.reduce((s,id)=>s+(t.nodes.get(id)?.granted_points??0),0);
+  const main=growMain(extra);
   const enablers = [...new Set(asc.picks.flatMap(p => B.requirementsMet(p.reqs, themes).enablers))];
   return { strategy,allocate: [...forcedPath, ...main.allocate, ...asc.allocate], forced: forcedPath, required_missing: required.missing, main_picks: main.picks, ascendancy_picks: asc.picks, unspent: main.unspent + asc.unspent, enablers, axes };
 }
@@ -234,13 +256,13 @@ function batch(file, changesList, budget, concurrency) {
 const baseFiles = new Map();
 function classBase(dir, cls, asc, level) {
   const key = `${asc}-${level}`;
-  if (baseFiles.has(key)) return baseFiles.get(key);
+  if (baseFiles.has(path.join(dir,key))) return baseFiles.get(path.join(dir,key));
   const file = path.join(dir, 'bases', `${key}.xml`);
   if (!fs.existsSync(file)) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     newPob({ className: cls, ascendancy: asc, level, changes: {}, saveXml: file });
   }
-  baseFiles.set(key, file);
+  baseFiles.set(path.join(dir,key), file);
   return file;
 }
 const withGroup = (changes, group) => ({ ...changes, skills: { add_groups: [...(changes.skills?.add_groups ?? []), group] } });
@@ -299,7 +321,7 @@ function probeMainVariant({ file, final, finalChanges, row, proto, request, gems
 }
 
 // Prototype changes for one architecture (without supports/auras/enablers).
-function prototypeChanges(row, request, t, gems, { needAttrs = [], treeAttrs = [], reserve = 0, force = [], mana = {} } = {}) {
+export function prototypeChanges(row, request, t, gems, { needAttrs = row.initial_attributes??[], treeAttrs = [], reserve = 0, force = [], mana = row.initial_mana??{} } = {}) {
   const g = gems.get(row.gem);
   // PoB: level-1 + quest points (23 incl. bandits off); exact budget re-read from the engine. `reserve` points are
   // left for masteries (WP5b: corpus norm median), spent by probeMasteries.
@@ -310,7 +332,7 @@ function prototypeChanges(row, request, t, gems, { needAttrs = [], treeAttrs = [
   // mana: kit mana affixes chosen by the WP11 mana repair ({regen, leech}); the flask-free constraint keeps regen on.
   const kitArgs = { attr, family: row.family, damageTypes: row.damage_types, form: row.form, needAttrs, manaRegen: (!!request.constraints?.no_mana_flask && row.form !== 'minion') || !!mana.regen, manaLeech: !!mana.leech, axes: tree.axes, level: kitLevelOf(request), ...(row.kit_fill?.length ? { fill: row.kit_fill } : {}), ...(row.kit_first?.length ? { first: row.kit_first } : {}) };
   const kit = itemKit(kitArgs);
-  const changes = { tree: { allocate: tree.allocate, ascendancy_points: 8 }, replace_items: kit.replace_items,
+  const changes = { ...(request.target_scenario?{config:targetConfig(request)}:{}), tree: { allocate: tree.allocate, ascendancy_points: 8 }, replace_items: kit.replace_items,
     skills: { add_groups: [{ label: 'Main', slot: 'Body Armour', main: true, gems: [gemSpec(g)] }] } };
   return { changes, tree, kit, kitArgs, gem: g, force, mana };
 }
@@ -333,7 +355,7 @@ export function pickMasteries(rows, count) {
   }
   return chosen;
 }
-function probeMasteries({ file, base, t, budget, concurrency, count, cap = 120 }) {
+function probeMasteries({ file, base, request={}, t, budget, concurrency, count, cap = 120 }) {
   if (count <= 0) return { chosen: [], probes: 0, reason: 'no mastery reserve' };
   const allocated = new Set((base.tree?.allocate ?? []).map(String));
   const cands = masteryCandidates(t, allocated).slice(0, cap);
@@ -341,11 +363,12 @@ function probeMasteries({ file, base, t, budget, concurrency, count, cap = 120 }
   const mk = c => ({ ...base, tree: { ...base.tree, masteries: [...(base.tree.masteries ?? []), { node: c.node, effect: c.effect }] } });
   const res = batch(file, [base, ...cands.map(mk)], budget, concurrency);
   if (!res.get) return { chosen: [], probes: 0, reason: 'budget' };
-  const r0 = res.get(base), d0 = bestDps(r0), e0 = r0?.output?.TotalEHP ?? 0, s0 = sustainOf(r0), u0 = unmetAttrs(r0).length;
+  const damage=r=>targetDamage(request)?searchDamage(request,r)??0:bestDps(r);
+  const r0 = res.get(base), d0 = damage(r0), e0 = r0?.output?.TotalEHP ?? 0, s0 = sustainOf(r0), u0 = unmetAttrs(r0).length;
   const rows = cands.map(c => {
     const r = res.get(mk(c));
     if (!r || r.error) return null;
-    const dg = d0 > 0 ? (bestDps(r) / d0 - 1) * 100 : 0, eg = e0 > 0 ? ((r.output?.TotalEHP ?? 0) / e0 - 1) * 100 : 0;
+    const dg = d0 > 0 ? (damage(r) / d0 - 1) * 100 : 0, eg = e0 > 0 ? ((r.output?.TotalEHP ?? 0) / e0 - 1) * 100 : 0;
     const manaFix = s0 < 0 && sustainOf(r) >= 0 ? 25 : s0 < 0 && sustainOf(r) > s0 ? 10 * Math.min(1, (sustainOf(r) - s0) / -s0) : 0;
     const attrFix = u0 > unmetAttrs(r).length ? 15 : 0;
     return { ...c, dps_gain_pct: round(dg, 1), ehp_gain_pct: round(eg, 1), mana_fix: round(manaFix, 1), value: round(dg + eg + manaFix + attrFix, 2) };
@@ -475,6 +498,11 @@ export function hintSupportOrder(pool, hints) {
 function probeSupports({ file, base, g, request, gems, budget, concurrency, links, cap = 40, prior = null, hints = null }) {
   const all = supportPool(g, request, gems, hints), excluded = all.excluded;
   const split = hintSupportOrder(all.pool, hints);
+  const component=targetDamage(request);
+  // Preserve the component shortlist through the generic tag cap.
+  const preferred=directedSupports(split.rest,request).filter(s=>!split.hinted.includes(s)).slice(0,Math.max(0,Math.min(14,cap-split.hinted.length)));
+  split.hinted.push(...preferred);
+  split.rest=split.rest.filter(s=>!preferred.includes(s));
   const capRest = capSupports(split.rest, g, Math.max(0, cap - split.hinted.length), {main_skill:g.name,ascendancy:request.ascendancy??null});
   const pool = [...split.hinted, ...capRest.pool], capped = capRest.capped;
   if (capped) excluded.capped_low_tag_overlap = capped;
@@ -482,12 +510,15 @@ function probeSupports({ file, base, g, request, gems, budget, concurrency, link
   // Reserve bounded verification from this existing quota, never add an unbounded probe phase.
   const initialQuota=budget.left();
   // Opt-in coverage tradeoff is explicit. Default shortlist is unchanged.
-  const verificationReserve=request.support_joint_search===true&&initialQuota>=24?7:prior?1:0;
+  const jointEnabled=request.support_joint_search??(!!component&&request.joint_search!==false);
+  const verificationReserve=jointEnabled&&initialQuota>=24?7:prior?1:0;
   const res = batch(file, [base, ...pool.map(mk)], budget.sub(budget.left()-verificationReserve), concurrency);
   if (!res.get) return { chosen: prior?.gems.filter(x=>[...gems.values()].some(g=>g.is_support&&g.name===x.name)).map(x=>x.name)??[], chosen_gems:prior?.gems??null, probes: [], excluded, truncated: res.truncated, joint_replacements:[{status:'omitted_budget'}] };
-  const b0 = bestDps(res.get(base));
+  const focused=component&&pool.some(s=>searchDamage(request,res.get(mk(s)))>0);
+  const damage=r=>focused?(searchDamage(request,r)??0):bestDps(r);
+  const b0 = damage(res.get(base));
   // E2: a support whose PoB gain ignores a cost the rules can judge (Sacrifice life) is vetoed, with the reason kept.
-  const probes = pool.map(s => { const r = res.get(mk(s)), veto = r && !r.error ? supportProbeVeto(s.name, r) : null; return { name: s.name, applied: !!r && !r.error && (r.applied_supports ?? []).some(a => a.name === s.name), dps: bestDps(r), error: r?.error ?? null, ...(veto ? { vetoed: veto.id, veto_evidence: veto.evidence } : {}) }; })
+  const probes = pool.map(s => { const r = res.get(mk(s)), veto = r && !r.error ? supportProbeVeto(s.name, r) : null; return { name: s.name, applied: !!r && !r.error && (r.applied_supports ?? []).some(a => a.name === s.name), dps: damage(r), error: r?.error ?? null, ...(veto ? { vetoed: veto.id, veto_evidence: veto.evidence } : {}) }; })
     .filter(p => p.applied).map(p => ({ ...p, gain_pct: b0 > 0 ? round((p.dps / b0 - 1) * 100, 1) : null })).sort((a, b) => b.dps - a.dps);
   const chosen = prior ? prior.gems.filter(x=>[...gems.values()].some(g=>g.is_support&&g.name===x.name)).map(x=>x.name) : [];
   const priorNames=[...chosen];
@@ -512,19 +543,19 @@ function probeSupports({ file, base, g, request, gems, budget, concurrency, link
   const proposals=[];
   for(let i=chosen.length-1;i>=0&&proposals.length<4;i--)for(const a of alternatives){const names=chosen.map((n,j)=>i===j?a.name:n);if(new Set(names).size===names.length)proposals.push(names);if(proposals.length>=4)break;}
   if(chosen.length>=2&&alternatives.length===2)proposals.push([...chosen.slice(0,-2),...alternatives.map(p=>p.name)]);
-  const changes=request.support_joint_search===true&&verificationReserve>=7?proposals.map(names=>combination(names)):[];
-  if(request.support_joint_search===true&&verificationReserve<7)jointEvidence.push({status:'omitted_budget',reason:'joint requires 24 calls for bounded shortlist and verification',limit:initialQuota});
+  const changes=jointEnabled&&verificationReserve>=7?proposals.map(names=>combination(names)):[];
+  if(jointEnabled&&verificationReserve<7)jointEvidence.push({status:'omitted_budget',reason:'joint requires 24 calls for bounded shortlist and verification',limit:initialQuota});
   const compared=batch(file,changes,budget.sub(Math.min(5,Math.max(0,budget.left()-1))),concurrency);
   for(let i=0;i<changes.length;i++){
     const r=compared.get?.(changes[i]),names=proposals[i],applied=new Set((r?.applied_supports??[]).map(s=>s.name));
     const valid=!!r&&!r.error&&!!wholeRun&&!wholeRun.error&&names.every(n=>applied.has(n)&&!supportProbeVeto(n,r))&&sustainOf(r)>=Math.min(0,sustainOf(wholeRun));
-    const replay=valid&&bestDps(r)>bestDps(wholeRun)*1.01&&budget.left()>0?batch(file,[changes[i]],budget.sub(1),concurrency).get?.(changes[i]):null;
-    const accepted=!!replay&&!replay.error&&bestDps(replay)>bestDps(wholeRun)*1.01;
+    const replay=valid&&damage(r)>damage(wholeRun)*1.01&&budget.left()>0?batch(file,[changes[i]],budget.sub(1),concurrency).get?.(changes[i]):null;
+    const accepted=!!replay&&!replay.error&&damage(replay)>damage(wholeRun)*1.01;
     jointEvidence.push({supports:names,status:r?(accepted?'accepted':valid?'no_meaningful_gain':'constraints_or_measurement_unknown'):'omitted_budget',selected_damage:r?selectedDamage(r):null,calculation_id:r?.calculation_id??null});
     if(accepted){chosen.splice(0,chosen.length,...names);whole=changes[i];wholeRun=replay;}
   }
   let refined=[];
-  if(!prior&&wholeRun&&!wholeRun.error&&chosen.length>1&&budget.left()>chosen.length*2+4){
+  if(!focused&&!prior&&wholeRun&&!wholeRun.error&&chosen.length>1&&budget.left()>chosen.length*2+4){
     const ranked=[...new Set([...probes.filter(p=>p.dps>b0&&!p.vetoed).map(p=>p.name),...probes.filter(p=>!p.vetoed).map(p=>p.name)])];
     const limit=budget.sub(budget.left()-chosen.length),out=refineLink({batchOf:l=>batch(file,l,limit,concurrency),changes:whole,run:wholeRun,candidates:ranked,specOf:n=>gemSpec([...gems.values()].find(x=>x.name===n&&x.is_support)),budget:limit,accept:(n,r)=>!supportProbeVeto(n,r)});
     refined=out.steps;whole=out.changes;wholeRun=out.run;chosen.splice(0,chosen.length,...whole.skills.add_groups[0].gems.slice(1).map(x=>x.name));
@@ -553,11 +584,12 @@ function probeUtility({ file, base, request, gems, budget, concurrency, needCurs
   const hexChanges = needCurse ? hexes.map(h => ({ h, c: withGroup(base, { label: 'Curse aura', slot: 'Helmet', gems: [gemSpec(h), ...(blasphemy ? [gemSpec(blasphemy)] : [])] }) })) : [];
   const res = batch(file, [base, ...auraChanges.map(x => x.c), ...hexChanges.map(x => x.c)], budget, concurrency);
   if (!res.get) return { auras: [], curse: null, truncated: res.truncated };
-  const r0 = res.get(base), d0 = bestDps(r0), e0 = r0?.output?.TotalEHP ?? 0;
-  const auraRows = auraChanges.map(({ a, c }) => { const r = res.get(c); return { name: a.name, dps: bestDps(r), ehp: r?.output?.TotalEHP ?? 0, ok: !!r && !r.error }; }).filter(x => x.ok);
+  const damage=r=>targetDamage(request)?searchDamage(request,r)??0:bestDps(r);
+  const r0 = res.get(base), d0 = damage(r0), e0 = r0?.output?.TotalEHP ?? 0;
+  const auraRows = auraChanges.map(({ a, c }) => { const r = res.get(c); return { name: a.name, dps: damage(r), ehp: r?.output?.TotalEHP ?? 0, ok: !!r && !r.error }; }).filter(x => x.ok);
   const offence = auraRows.filter(x => x.dps > d0 * 1.02).sort((a, b) => b.dps - a.dps)[0] ?? null;
   const defence = auraRows.filter(x => x.name !== offence?.name && x.ehp > e0 * 1.02).sort((a, b) => b.ehp - a.ehp)[0] ?? null;
-  const hexRows = hexChanges.map(({ h, c }) => { const r = res.get(c); return { name: h.name, dps: bestDps(r), ok: !!r && !r.error }; }).filter(x => x.ok).sort((a, b) => b.dps - a.dps);
+  const hexRows = hexChanges.map(({ h, c }) => { const r = res.get(c); return { name: h.name, dps: damage(r), ok: !!r && !r.error }; }).filter(x => x.ok).sort((a, b) => b.dps - a.dps);
   return { base_dps: round(d0), base_ehp: round(e0), offence: offence && { ...offence, gain_pct: round((offence.dps / d0 - 1) * 100, 1) }, defence: defence && { ...defence, gain_pct: round((defence.ehp / e0 - 1) * 100, 1) },
     curse: needCurse ? (hexRows[0] ? { name: hexRows[0].name, with: blasphemy ? 'Blasphemy' : null, gain_pct: d0 > 0 ? round((hexRows[0].dps / d0 - 1) * 100, 1) : null } : null) : undefined,
     aura_candidates: auraRows.length, hex_candidates: hexRows.length, truncated: res.truncated };
@@ -680,7 +712,9 @@ function evaluateArchitecture({ dir, row, request, t, gems, budget, concurrency,
   // WP11: the prototype's budget share is split into step caps; what a step leaves stays for the next steps/prototypes.
   // The tail keeps SCRATCH_TAIL_CALCS for finishPrototype: socket layout run, saved run, export replay, boss + rare
   // encounters (S1: a tail of 3 left a passed prototype without boss/rare metrics).
-  const tailBudget=budget; budget=budget.sub(Math.max(0,budget.left()-SCRATCH_TAIL_CALCS));
+  const tailBudget=budget;
+  const repairReserve=targetDamage(request)&&budget.left()>=160?14:0;
+  budget=budget.sub(Math.max(0,budget.left()-SCRATCH_TAIL_CALCS-repairReserve));
   const S = budget.max;
   // design-budget.mjs: each step may spend what is left except the guaranteed share of the steps after it.
   const plan = stepPlan(S), part = id => budget.sub(plan.cap(id, budget.left()));
@@ -719,7 +753,7 @@ function evaluateArchitecture({ dir, row, request, t, gems, budget, concurrency,
   // WP5b: spend the mastery reserve on PoB-probed mastery effects (after auras: mana sustain depends on them).
   // Two calculations of the step are kept for confirming the set and for the alternative tree.
   const masteryBudget = part('masteries');
-  const masteries = probeMasteries({ file, base: finalChanges, t, budget: masteryBudget.sub(masteryBudget.left() - 2), concurrency, count: masteryReserve });
+  const masteries = probeMasteries({ file, base: finalChanges, request, t, budget: masteryBudget.sub(masteryBudget.left() - 2), concurrency, count: masteryReserve });
   if (masteries.chosen.length && masteryBudget.left() > 0) {
     const c = withMasteries(finalChanges, masteries.chosen);
     const r = runPob({ input: fs.readFileSync(file), scenario: 'sustained', changes: c });
@@ -775,7 +809,7 @@ function evaluateArchitecture({ dir, row, request, t, gems, budget, concurrency,
   ({ final, finalChanges } = kit);
   layers.push(...kit.layers);
   // Plan revision 5: uniques corpus builds of the skill wear, each against the kit item of its slot (design-uniques).
-  if (request.constraints?.uniques !== 'none' && row.hints) {
+  if (request.constraints?.uniques !== 'none' && (row.hints||request.constraints?.uniques==='catalog')) {
     const u = probeHintUniques({ ctx, file, final, finalChanges, row, request, budget: part('uniques'), proto, gems });
     ({ final, finalChanges } = u);
     proto.uniqueLines = u.unparsed ?? [];
@@ -802,7 +836,7 @@ function evaluateArchitecture({ dir, row, request, t, gems, budget, concurrency,
     ({ final, finalChanges } = swap); if (swap.layer) layers.push(swap.layer);
     const tree = polishTree({ ctx: { ...ctx, masteryCandidates }, file, final, finalChanges, t, row, proto, budget: polish.sub(Math.ceil(polish.left() * 0.6)) });
     ({ final, finalChanges } = tree); layers.push(...tree.layers);
-    const link = refineLink({ batchOf: l => batch(file, l, polish, concurrency), changes: finalChanges, run: final, candidates: sup.ranked ?? [], specOf: n => gemSpec([...gems.values()].find(x => x.name === n && x.is_support)), budget: polish, accept: (n, r) => !supportProbeVeto(n, r), width: 10 });
+    const link = refineLink({ measure:r=>{const v=valueOf(r);return targetDamage(request)?{...v,dps:searchDamage(request,r)??0}:v;}, batchOf: l => batch(file, l, polish, concurrency), changes: finalChanges, run: final, candidates: sup.ranked ?? [], specOf: n => gemSpec([...gems.values()].find(x => x.name === n && x.is_support)), budget: polish, accept: (n, r) => !supportProbeVeto(n, r), width: 10 });
     const gain = layerGain(valueOf(link.run), valueOf(final)); final = link.run; finalChanges = link.changes;
     layers.push(layerRecord('link_polish', link.steps.length > 0, gain, 'the link chosen before the gear', link.steps.map(x => `${x.by} instead of ${x.replaced} (+${x.gain.total}%)`).join(', ') || 'no exchange gains on the finished build', { steps: link.steps }));
     proto.tree.main_picks = finalChanges.tree.allocate.map(id => t.nodes.get(Number(id))).filter(n => n && !n.ascendancy && n.type === 'notable').map(n => ({ name: n.name, ...B.nodeValue(n.stats, proto.tree.axes, { family: row.family }) }));
@@ -821,9 +855,20 @@ function evaluateArchitecture({ dir, row, request, t, gems, budget, concurrency,
   // Mana is paid for last: every step above chose by strength (a layer never turns a sustained build into a deficit).
   const mana = repairManaLast({ ctx: { ...ctx, masteryCandidates }, file, row, request, t, gems, proto, budget, final, finalChanges, cards, startRun: manaStart });
   ({ final, finalChanges } = mana); repairs.steps.push(...mana.steps);
+  const reserve=Math.min(request.equipment_pairs?24:14,tailBudget.left()-SCRATCH_TAIL_CALCS);
+  if(reserve>0&&request.joint_search!==false){
+    const packages=probePackages({file,changes:finalChanges,run:final,gems,t,request,limit:reserve,
+      batch:list=>batch(file,list,tailBudget.sub(reserve),concurrency)});
+    if(packages){
+      final=packages.run;finalChanges=packages.changes;
+      repairs.steps.push({step:'joint_packages',...packages.evidence});
+    }
+  }
   sup.chosen = finalChanges.skills.add_groups[0].gems.slice(1).map(x => x.name);
   for (const [key, label] of [['offence', 'Aura'], ['defence', 'Aura 2']]) { const g = finalChanges.skills.add_groups.find(x => x.label === label); if (util[key] && g?.gems[0].name === 'Clarity') util[key] = { name: 'Clarity', gain_pct: null, purpose: 'mana sustain repair' }; }
   { const c = manaCondition(sustainOf(final), mana.rounds); if (c) repairs.conditions.push(c); }
+  const activeNames=new Set(finalChanges.skills.add_groups.flatMap(g=>g.gems.map(x=>x.name)));
+  for(const name of ['offence','defence','curse'])if(util[name]&&!activeNames.has(util[name].name))util[name]=null;
   const finalGroups = finalChanges.skills.add_groups.map(gr => typedGroup(gr, gems));
   proto.supportState=sup;proto.corpusCards=cards;
   const done = finishPrototype({ id: row.id, dir, file, final, finalChanges, request, row, budget:tailBudget, concurrency, proto, finalGroups, layers, links });
@@ -922,14 +967,14 @@ function finishPrototype({ id, dir, file, final, finalChanges, request, row, bud
   }
   let joint=null,refinementFallback=null;
   // Joint search is on by default since the S7 equal-limit comparison of 25.11.2026 (improved, no regressions); request.joint_search:false or --no-joint-search turns it off.
-  if(request.joint_search!==false&&budget.left()>=15){
-    const cap=Math.min(32,budget.left()-5);
+  if(request.joint_search!==false&&budget.left()>=((cannotPay(final)||sustainOf(final)<0)?21:15)){
+    const cap=Math.min(32,budget.left()-((cannotPay(final)||sustainOf(final)<0)?11:5));
     const originalXml=fs.readFileSync(xml,'utf8'),originalFinal=final;let charged=0;
     try{
       const result=searchBuild({file:xml,out:path.join(dir,'joint-search',id),budgetCalcs:cap,width:3,rounds:3,gems:loadGems(),cards:proto.corpusCards??readCards(),...(proto.tree?.axes?{axes:proto.tree.axes}:{}),maxChaos:Number.isFinite(request.budget?.amount)?0:null});
       budget.take(result.budget.used);charged=result.budget.used;joint={gain:result.gain,used:result.budget.used,limit:cap,pareto:result.pareto,report:path.relative(projectRoot,path.join(dir,'joint-search',id,'report.json'))};
-      if(result.gain>0&&result.result_valid){refinementFallback={final:originalFinal,groups:structuredClone(finalGroups)};fs.copyFileSync(path.join(projectRoot,result.result_xml),xml);final=result.resultRun;const now=readBuild(xml);finalGroups.splice(0,finalGroups.length,...now.groups.filter(g=>g.enabled&&!g.source).map(g=>typedGroup({...g,main:g.index===now.main_socket_group,gems:g.gems.filter(x=>x.enabled)},loadGems())));}
-    }catch(e){if(!charged)budget.take(cap);fs.writeFileSync(xml,originalXml);final=originalFinal;joint={error:e.message,used:charged||cap,limit:cap};}
+      if(result.gain>0&&result.result_valid&&(!targetDamage(request)||(searchDamage(request,result.resultRun)??-1)>=(searchDamage(request,final)??0))){refinementFallback={final:originalFinal,groups:structuredClone(finalGroups)};fs.copyFileSync(path.join(projectRoot,result.result_xml),xml);final=result.resultRun;const now=readBuild(xml);finalGroups.splice(0,finalGroups.length,...now.groups.filter(g=>g.enabled&&!g.source).map(g=>typedGroup({...g,main:g.index===now.main_socket_group,gems:g.gems.filter(x=>x.enabled)},loadGems())));}
+    }catch(e){if(e.stopped)throw e;if(!charged)budget.take(cap);fs.writeFileSync(xml,originalXml);final=originalFinal;joint={error:e.message,used:charged||cap,limit:cap};}
   }
   let architectureRepair=null;
   // Architecture repair is a delivery safeguard for every prototype. Scratch builds can
@@ -951,11 +996,12 @@ function finishPrototype({ id, dir, file, final, finalChanges, request, row, bud
           const m=resourceModel(run.output),knownMin={life:run.output.Life,weakest_max_hit:Math.min(...['Physical','Fire','Cold','Lightning','Chaos'].map(k=>run.output[k+'MaximumHitTaken']??-Infinity))};
           const eligible=state.validation.valid&&state.checks.resources.status==='pass'&&['mana','life','es'].every(k=>!(m[k].cost_per_s>0&&m[k].net<0))&&Object.entries(request.minimum_requirements??{}).filter(([k])=>k in knownMin).every(([k,v])=>v==null||knownMin[k]>=v)&&selectedDamage(run).value>0;
           attempts.push({...plan,target,run,state,eligible});
-        }catch(e){attempts.push({...plan,target,error:e.message,eligible:false});}
+        }catch(e){if(e.stopped)throw e;attempts.push({...plan,target,error:e.message,eligible:false});}
       }
       const priority=request.preferences?.priority??'balanced';
       const val=a=>priority==='balanced'?balancedScore(selectedDamage(a.run).value,a.run.output.TotalEHP)??0:priority==='ehp'?a.run.output.TotalEHP:priority==='weakest_max_hit'?Math.min(...['Physical','Fire','Cold','Lightning','Chaos'].map(k=>a.run.output[k+'MaximumHitTaken']??0)):selectedDamage(a.run).value;
-      const pick=attempts.filter(a=>a.eligible).sort((a,b)=>val(b)-val(a))[0];
+      const pick=attempts.filter(a=>a.eligible).sort((a,b)=>
+        (searchDamage(request,b.run)??0)-(searchDamage(request,a.run)??0)||val(b)-val(a))[0];
       if(pick){fs.copyFileSync(pick.target,xml);final=pick.run;authorItems=false;const now=readBuild(xml);finalGroups.splice(0,finalGroups.length,...now.groups.filter(g=>g.enabled&&!g.source).map(g=>typedGroup({...g,main:g.index===now.main_socket_group,gems:g.gems.filter(x=>x.enabled)},gems)));}
       architectureRepair={selected:pick?.kind??null,attempts:attempts.map(a=>({kind:a.kind,changes:a.changes,xml:path.relative(projectRoot,a.target),calculation_id:a.run?.calculation_id??null,state_key:a.state?.key??null,eligible:a.eligible,failures:a.state?.validation.failures??null,resources:a.state?.checks.resources??null,error:a.error??null})),basis:'legal item pool, exact tree/resource alternatives; main damage link preserved, no cadence assumption'};
     }
@@ -1021,7 +1067,7 @@ function finishPrototype({ id, dir, file, final, finalChanges, request, row, bud
   if(refinementFallback&&!failures.length){
     const current=readBuild(xml),supportNames=new Set([...loadGems().values()].filter(g=>g.is_support).map(g=>g.name));
     if(proto.supportState)proto.supportState.chosen=(finalGroups.find(g=>g.main)?.gems??[]).filter(g=>supportNames.has(g.name)).map(g=>g.name);
-    if(proto.tree){const nodes=[...current.allocated].map(id=>loadTree().nodes.get(Number(id))).filter(Boolean);proto.tree.main_picks=nodes.filter(n=>!n.ascendancy&&n.type==='notable').map(n=>({name:n.name,axes:[],reqs:[]}));proto.tree.ascendancy_picks=nodes.filter(n=>n.ascendancy&&n.type==='notable').map(n=>({name:n.name,axes:[],reqs:[]}));proto.tree.unspent=Math.max(0,(final.budget?.passive_available??0)-(final.budget?.passive_used??0));}
+    if(proto.tree){const nodes=[...current.allocated].map(id=>loadTree().nodes.get(Number(id))).filter(Boolean);proto.tree.main_picks=nodes.filter(n=>!n.ascendancy&&n.type==='notable').map(n=>({name:n.name,axes:[],reqs:[]}));proto.tree.ascendancy_picks=nodes.filter(n=>n.ascendancy&&(n.type==='notable'||n.multiple_choice_option)).map(n=>({name:n.name,axes:[],reqs:[]}));proto.tree.unspent=Math.max(0,(final.budget?.passive_available??0)-(final.budget?.passive_used??0));}
   }
   // WP5b: build basics vs corpus norms of the ascendancy (warnings only; norms describe guides, not the optimum).
   let foundation = null;
@@ -1120,7 +1166,7 @@ function evaluateSeeded({ dir, row, request, gems, budget, concurrency, links, s
   if(repairReserve&&budget.left()>=SEED_TAIL_CALCS+2)budget=budget.sub(budget.left()-2);
   const actionIdentity=authorActionIdentity(grp,g,authorRun);
   const nc = neutralConfig(author, defaults, Object.keys(scenarios.sustained.config), pobConfigVars(), { sameAction: actionIdentity.same_action });
-  const config = {...nc.config,customMods:''};
+  const config = {...nc.config,...targetConfig(request),customMods:''};
   // Roadmap 3: author rares with a line the 3.30 data proves unavailable (legacy base implicit range, Synthesis,
   // zero-weight Eldritch) are legalized from pinned data before any probe, so every later run measures the legal
   // item; what cannot be legalized goes to the PoB-gated replacement in finishPrototype.
@@ -1365,6 +1411,16 @@ export function screenResourceFailure(run) {
 export const JOB_WEIGHT = { scratch: 4, seed: 1 };
 // EHP note: PoB TotalEHP averages hits over avoidance (block, evasion, suppression); when it exceeds the weakest
 // max hit by far, the pool against one big hit is what the weakest max hit says, not EHP.
+export function terminationReason(results,used,limit){
+  const found=results.some(r=>r.status==='passed');
+  const errors=results.filter(r=>r.status==='error').length;
+  const omitted=results.filter(r=>r.status==='not_evaluated').length;
+  const reason=used>=limit?'calculation_limit':errors?'technical_error':found?'valid_candidate':
+    !results.length||omitted?'insufficient_coverage':
+    results.some(r=>r.architecture_repair?.attempts?.length&&!r.architecture_repair.selected)?
+      'bounded_repairs_exhausted':'candidate_pool_exhausted';
+  return {reason,remaining:Math.max(0,limit-used),found,errors,omitted,incompatibility_proven:false};
+}
 export function prototypeFlags(m) {
   const flags = [];
   if (m?.ehp != null && m?.weakest_max_hit > 0 && m.ehp / m.weakest_max_hit > 20)
@@ -1446,8 +1502,21 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
     const res = batch(file, okRows.map(x => x.p.changes), screenBudget, concurrency);
     for (const x of protos) {
       if (x.error) { screened.push({ ...x.r, screen_dps: null, screen_error: x.error }); continue; }
-      const r = res.get?.(x.p.changes);
-      screened.push({ ...x.r, screen_dps: r ? round(bestDps(r)) : null, screen_quality:r&&!r.error?requestScore(request,{values:{...valuesOf(r.output,r.minion_output),life:r.output?.Life??null,...Object.fromEntries(['FireResist','FireResistMax','ColdResist','ColdResistMax','LightningResist','LightningResistMax'].map(k=>[k,r.output?.[k]??null]))}},{values:{}}):-Infinity,screen_error: r?.error ?? (r ? null : 'not_run_budget'), screen_failure: screenResourceFailure(r), screen_warnings: (r?.engine_warnings ?? []).filter(w => /do not meet|disabled/i.test(w)) });
+      let r = res.get?.(x.p.changes);
+      if(r&&!r.error&&screenResourceFailure(r)&&screenBudget.left()>0&&seed!=='only'){
+        const attrs=unmetAttrs(r),payment=cannotPay(r)||sustainOf(r)<0;
+        if(attrs.length||payment){
+          const retry={...x.r,initial_attributes:attrs,initial_mana:{regen:payment,leech:payment&&x.r.form==='attack_hit'}};
+          try{
+            const c=prototypeChanges(retry,request,t,gems).changes;
+            const fixed=batch(file,[c],screenBudget,concurrency).get?.(c);
+            const ok=!!fixed&&!screenResourceFailure(fixed)&&bestDps(fixed)>0;
+            x.r={...(ok?retry:x.r),screen_repair:{attrs,payment,ok,before:r.calculation_id,after:fixed?.calculation_id??null,warnings:r.engine_warnings}};
+            if(ok)r=fixed;
+          }catch(e){if(e.stopped)throw e;x.r.screen_repair={attrs,payment,ok:false,error:e.message};}
+        }
+      }
+      screened.push({ ...x.r, screen_dps: r ? round(bestDps(r)) : null, screen_quality:r&&!r.error?requestScore(request,{values:{...valuesOf(r.output,r.minion_output),...components(r.output),life:r.output?.Life??null,...Object.fromEntries(['FireResist','FireResistMax','ColdResist','ColdResistMax','LightningResist','LightningResistMax'].map(k=>[k,r.output?.[k]??null]))}},{values:{}}):-Infinity,screen_error: r?.error ?? (r ? null : 'not_run_budget'), screen_failure: screenResourceFailure(r), screen_warnings: (r?.engine_warnings ?? []).filter(w => /do not meet|disabled/i.test(w)) });
     }
     return screened;
     };
@@ -1465,12 +1534,13 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
   // 3. architectures. WP11 coverage: jobs in round-robin order over ascendancies; each job gets a share of what is
   // left, weighted by its kind (a scratch prototype probes ~4x more than a seed), so every chosen row is evaluated.
   // Corpus cards are read once (norms, seeds, mana candidates).
-  const cards = seedCards() ?? (() => { try { return readCards(); } catch { return null; } })();
+  const cards = request.corpus_hints===false&&seed==='none'?[]:seedCards() ?? (() => { try { return readCards(); } catch { return null; } })();
   // Confirmed WP7 principles as priors (read-only ledger; an inactive or missing record switches its rule off).
   const priors = (() => { try { return loadPriors(); } catch { return []; } })();
   const jobs = [];
-  for (const row of chosen) {
-    const candidate = { score: row.score, themes_met: row.themes_met, reasons: row.reasons };
+  const starts=seed==='none'&&targetDamage(request)?diverseStarts(chosen,screened,limit,budget.left()):chosen;
+  for (const row of starts) {
+    const candidate = { strategy:row.tree_strategy, edges:gems.get(row.gem)?.edges, score: row.score, themes_met: row.themes_met, reasons: row.reasons };
     // F8: a skill that only works with another skill's entity (Blade Blast <- Lingering Blade) cannot be built by scratch,
     // which has one main group; its share goes to the remaining jobs (seeds may carry the author's source).
     const blocker = seed !== 'only' ? (() => { try { return B.scratchSkillBlocker(externalSourceNeeds(row.skill)); } catch { return null; } })() : null;
@@ -1742,22 +1812,23 @@ export function generate({ request, limit = 6, screen = 24, budgetCalcs = 1000, 
     game: 'poe1', patch: '3.30', status:'done', learning_model: modelProvenance(), analysis: 'design_generate', run: runId, dir: path.relative(projectRoot, dir), request,
     stages: { candidates: cand.rows.length, theme_filter: themeFilter, screened: screened.length, viable: viable.length, architectures: results.length, passed: passed.length },
     excluded_skills: cand.excluded,
-    screen: screened.map(r => ({ id: r.id, skill: r.skill, ascendancy: r.ascendancy, form: r.form, damage: r.damage_types, score: r.score, themes_met: r.themes_met.map(x => `${x.theme}:${x.by}`), screen_dps: r.screen_dps, exploration_score:r.screen_quality, exploration_dps_scope:'generic preference proxy; encounter constraints unknown', error: r.screen_error ?? undefined, warnings: r.screen_warnings?.length ? r.screen_warnings : undefined })),
+    screen: screened.map(r => ({ strategy:r.tree_strategy, repair:r.screen_repair, failure:r.screen_failure??null, id: r.id, skill: r.skill, ascendancy: r.ascendancy, form: r.form, damage: r.damage_types, score: r.score, themes_met: r.themes_met.map(x => `${x.theme}:${x.by}`), screen_dps: r.screen_dps, exploration_score:r.screen_quality, exploration_dps_scope:'generic preference proxy; encounter constraints unknown', error: r.screen_error ?? undefined, warnings: r.screen_warnings?.length ? r.screen_warnings : undefined })),
     prototypes: results.map(r => r.status === 'passed' || r.status === 'rejected' ? {
-      id: r.id, status: r.status, failures: r.failures, seed_repair:r.seed_repair??undefined, architecture_repair:r.architecture_repair,seed_action:r.candidate?.seed_action,item_repair:r.item_repair,item_legality:r.item_legality,rare_replacement:r.rare_replacement,inactive_item_sets:r.inactive_item_sets??null,final_support_evidence:r.final_support_evidence??null,joint_search:r.joint_search,curse_repair:r.curse_repair,skill: r.blueprint.damage_chain.source.skill, main_variant_of: r.main_variant_of ?? undefined, ascendancy: r.blueprint.ascendancy, form: r.blueprint.damage_chain.form, damage: r.blueprint.damage_chain.damage_types,
+      id: r.id, status: r.status, failures: r.failures, direction:{strategy:r.candidate?.strategy, edges:r.candidate?.edges,target:targetDamage(request),progress:goalProgress(r.metrics,request.minimum_requirements)}, seed_repair:r.seed_repair??undefined, architecture_repair:r.architecture_repair,seed_action:r.candidate?.seed_action,item_repair:r.item_repair,item_legality:r.item_legality,rare_replacement:r.rare_replacement,inactive_item_sets:r.inactive_item_sets??null,final_support_evidence:r.final_support_evidence??null,joint_search:r.joint_search,curse_repair:r.curse_repair,skill: r.blueprint.damage_chain.source.skill, main_variant_of: r.main_variant_of ?? undefined, ascendancy: r.blueprint.ascendancy, form: r.blueprint.damage_chain.form, damage: r.blueprint.damage_chain.damage_types,
       origin: r.seed ? 'corpus_seed' : 'scratch', novelty: r.novelty ?? null, seed: r.seed ? { file: r.seed.file, main_skill: r.seed.main_skill, score: r.seed.score, reasons: r.seed.reasons, source: r.seed.source } : undefined,
       foundation: r.foundation?.error ? r.foundation : r.foundation ? { status: r.foundation.status, counts: r.foundation.counts, warnings: r.foundation.warnings?.map(w => `${w.code}: ${w.detail}`),
         layer_decisions: r.foundation.layer_decisions?.map(d => `${d.code} (${d.detail}): ${d.decision}`) } : null,
       supports: r.supports.chosen, auras: r.blueprint.resources.reservation, utility_groups: r.blueprint.resources.utility ?? [], layers: r.layers ?? [], flags: prototypeFlags(r.metrics), conditions: r.conditions?.length ? r.conditions : undefined, config_reset: r.config_reset ? { reset: r.config_reset.reset, kept: r.config_reset.kept } : undefined, budget_share: r.budget_share, budget: r.budget, ascendancy_nodes: r.tree.ascendancy, repairs: r.repairs, mechanics: r.mechanics, export_verification:r.export_verification, delivery_gate:r.delivery_gate,certified:r.certified===true, packages:r.packages,xml: r.xml,
-      metrics: { balanced: r.metrics.balanced ?? balancedScore(r.metrics.boss_dps, r.metrics.ehp),
+      metrics: { ...Object.fromEntries(componentKeys.map(k=>[k,r.metrics[k]??null])),target_config:r.metrics.target_config, target_conditions:r.metrics.target_conditions, balanced: r.metrics.balanced ?? balancedScore(r.metrics.boss_dps, r.metrics.ehp),
         boss_dps: r.metrics.boss_dps, rare_dps: r.metrics.rare_dps, dps_scope: r.metrics.dps_scope, boss_ttk_s: r.metrics.boss_ttk_s ?? r.metrics.boss_ttk_range_s, weakest_max_hit: r.metrics.weakest_max_hit, weakest_type: r.metrics.weakest_type, ehp: r.metrics.ehp, hits_to_die_rare: r.metrics.hits_to_die_rare,
         life: r.metrics.life, energy_shield:r.metrics.energy_shield,max_hit:r.metrics.max_hit,hits_to_die_boss:r.metrics.hits_to_die_boss,dps_basis:r.metrics.dps_basis,mana_cost:r.metrics.mana_cost,mana_unreserved:r.metrics.mana_unreserved,mana_payable_pool:r.metrics.mana_payable_pool,resource_use_rate:r.metrics.resource_use_rate,mana_sustain_continuous:r.metrics.mana_sustain_continuous,life_cost_sustain:r.metrics.life_cost_sustain,es_cost_sustain:r.metrics.es_cost_sustain, resists: r.metrics.resists, mana_sustain: r.metrics.mana_sustain, buttons: r.metrics.buttons, clear_score: r.metrics.clear_score, explosions: r.metrics.explosions.map(explosionText) } } : r),
     coverage: request.classes.map(c => ({ ascendancy: c.ascendancy, screened: screened.filter(r => r.ascendancy === c.ascendancy).length, viable: viable.filter(r => r.ascendancy === c.ascendancy).length,
       evaluated: results.filter(r => r.metrics && r.blueprint?.ascendancy === c.ascendancy).length, not_evaluated: results.filter(r => !r.metrics && r.id.includes('--' + slug(c.ascendancy))).length })),
     front: front.front.map(r => r.id), dominated: front.dominated, objectives, price_tie_break: priceTie, lab_failures: labRecords, seed_repairs: seedRepairs,
     priors: priors.map(p => ({ id: p.id, kind: p.kind, status: p.status, active: p.active, node: p.node ?? p.slot ?? null })),
+    termination: terminationReason(results,control.used,budgetCalcs),
     pricing: { budget: budgetReq, mode: budgetReq ? 'budget' : 'unpriced_comparison', note: budgetReq ? 'Selection by gain per chaos inside the request budget; exact and estimated costs kept apart; unknown prices listed, never free.' : 'Request without budget: variants compared by gain only, prices attached for information (explicitly unpriced).' },
-    calculations: { used: control.used, budget: budgetCalcs, final_budget_checks: finalBudget.used, accounting:'reserved PoB evaluations including cache lookups, auxiliary calls and explicit variants; batch reservations retained on interruption', legacy_stage_used:budget.used+finalBudget.used }, timing_s: round((Date.now() - started) / 1000),
+    calculations: { used: control.used, observations:control.observations, budget: budgetCalcs, final_budget_checks: finalBudget.used, accounting:'reserved PoB evaluations including cache lookups, auxiliary calls and explicit variants; batch reservations retained on interruption', legacy_stage_used:budget.used+finalBudget.used }, timing_s: round((Date.now() - started) / 1000),
     disclaimer
   };
   // Optional S6 stage on the best front prototypes (front order), each with its own limit outside the search budget.

@@ -66,11 +66,12 @@ export function requestCriteria(request) {
 // Metrics of one scenario: the baseline summary with every enemy- or mod-dependent value taken from the scenario row.
 // Player-side values the encounter row does not report (mana sustain) are carried only when the scenario changes
 // nothing on the player; otherwise they become null (unknown).
+import {components} from './design-objectives.mjs';
 export function scenarioMetrics(base, row, { kind, playerChanged }) {
   const d = row.defence, dmg = row.damage;
   const res = [d.resists?.fire, d.resists?.cold, d.resists?.lightning].map(num);
   const hits = Object.values(d.max_hit ?? {}).filter(v => v != null);
-  return { ...base, dps: dmg.best_dps ?? null, boss_dps: kind === 'boss' ? dmg.best_dps ?? null : null, rare_dps: kind === 'rare' ? dmg.best_dps ?? null : null,
+  return { ...base, ...components(), ...row.components, target_config:null, dps: dmg.best_dps ?? null, boss_dps: kind === 'boss' ? dmg.best_dps ?? null : null, rare_dps: kind === 'rare' ? dmg.best_dps ?? null : null,
     dps_scope: dmg.scope, dps_basis: dmg.dps_basis, boss_ttk_s: kind === 'boss' ? dmg.time_to_kill_s : null, boss_ttk_range_s: kind === 'boss' ? dmg.time_to_kill_range_s : null,
     ehp: d.ehp ?? null, weakest_max_hit: hits.length ? Math.min(...hits) : null, weakest_type: d.weakest_type ?? null, max_hit: d.max_hit ?? null,
     hits_to_die: d.hits_to_die ?? null, hits_to_die_rare: kind === 'rare' ? d.hits_to_die ?? null : null, hits_to_die_boss: kind === 'boss' ? d.hits_to_die ?? null : null, hit_verdict: d.verdict ?? null, life: d.pool?.life ?? null, energy_shield: d.pool?.energy_shield ?? null,
@@ -85,6 +86,8 @@ export function scenarioMetrics(base, row, { kind, playerChanged }) {
 // Pass/fail/unknown per requested criterion. A minimum of the other DPS kind is not applicable to the scenario.
 export function judgeScenario(m, request, kind) {
   const req = structuredClone(request), notApplicable = [];
+  // Mandatory/stress rows substitute their own enemy. Verify the requested preset on the prototype.
+  delete req.target_scenario;
   const other = kind === 'boss' ? 'rare_dps' : 'boss_dps';
   if (req.minimum_requirements?.[other] != null) { notApplicable.push('minimum_' + other); delete req.minimum_requirements[other]; }
   const codes = requestCriteria(req);

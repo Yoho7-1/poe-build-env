@@ -153,6 +153,7 @@ export function requestFromProfile(build, { level = null, mapTier = null } = {})
   return validateRequest(req);
 }
 
+import {componentKeys,normalizeTargets,targetMatches} from './design-objectives.mjs';
 export function validateRequest(r) {
   if (!isObj(r)) throw new Error('request must be an object');
   if (r.schema !== REQUEST_SCHEMA) throw new Error(`request.schema must be ${REQUEST_SCHEMA}`);
@@ -179,6 +180,8 @@ export function validateRequest(r) {
   if (r.required_nodes != null && (!Array.isArray(r.required_nodes) || r.required_nodes.some(x => typeof x !== 'string' || !x.trim()))) throw new Error('request.required_nodes must be an array of keystone/notable names');
   r.required_nodes = r.required_nodes ?? [];
   if (r.corpus_hints != null && typeof r.corpus_hints !== 'boolean') throw new Error('request.corpus_hints must be a boolean');
+  if(r.equipment_pairs!=null&&typeof r.equipment_pairs!=='boolean')throw Error('request.equipment_pairs must be boolean');
+  normalizeTargets(r);
   validateOptimization(r.optimization); r.optimization ??= null;
   validateProgression(r.progression); r.progression ??= null;
   // Transfigured variants of the requested gem compete unless the user wants the named gem only.
@@ -397,8 +400,9 @@ export function countButtons(groups) {
 
 // ---------- hard filters ----------
 // metrics: output of design-generate summarise(). Returns failures [{code, detail}] (empty = passes).
-const MINIMUM_METRICS = ['boss_dps', 'rare_dps', 'ehp', 'weakest_max_hit', 'life', 'mana_sustain'];
+const MINIMUM_METRICS = [...componentKeys, 'boss_dps', 'rare_dps', 'ehp', 'weakest_max_hit', 'life', 'mana_sustain'];
 export function assertSupportedCriteria(request) {
+  normalizeTargets(request);
   // A named league constrains the quote market; it does not establish acquisition.
   // Final delivery requires the shared feasibility/ledger gate.
   if(request.preferences) for(const [key,value] of Object.entries(request.preferences)) if(value!=null && (key!=='priority' || !['balanced','cost','boss_dps','weakest_max_hit','ehp'].includes(value))) throw Error('Supported preferences: priority balanced|cost|boss_dps|weakest_max_hit|ehp');
@@ -413,6 +417,8 @@ export function assertSupportedCriteria(request) {
 }
 export function hardFilters(m, request) {
   const fail = [];
+  if(request.target_scenario&&m.target_conditions?.custom_modifiers)fail.push({code:'target_custom_modifiers',status:'unknown',detail:'Custom modifiers have no independent activation evidence'});
+  if(!targetMatches(request,m.target_config))fail.push({code:'target_scenario_mismatch',status:'unknown',detail:'Expected verified sustained '+request.target_scenario});
   if (request.buttons?.max != null && (!Number.isFinite(m.buttons) || m.buttons > request.buttons.max)) fail.push({code:'buttons_limit',status:Number.isFinite(m.buttons)?'fail':'unknown',detail:'Required maximum pressed buttons: ' + request.buttons.max});
   for (const [key, value] of Object.entries(request.minimum_requirements ?? {})) {
     if (value == null) continue;

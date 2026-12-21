@@ -1,3 +1,4 @@
+import {targetMatches,componentKeys,goalProgress,targetDamage} from './design-objectives.mjs';
 import {finalSupportEvidence} from './final-support-evidence.mjs';
 import {createHash} from 'node:crypto';
 import {withOperation} from './operation-lock.mjs';
@@ -16,6 +17,28 @@ import {optimizeBuild} from './design-optimize.mjs';
 // A prototype is a separate handoff, never an affordable selection. Exact saved
 // state and caller hard filters are mandatory; only named monetary rejections
 // may be deferred. Unknown checks remain visible and cannot certify delivery.
+// Diagnostic XML only. Never hand a numeric miss to certification or delivery.
+export function nearestMiss(rows,request){
+ if(!targetDamage(request))return null;
+ const pool=[];
+ for(const row of rows??[]){
+  const misses=row.failures?.filter(f=>f.code.startsWith('minimum_'))??[];
+  if(!misses.length||misses.some(f=>f.status!=='fail'))continue;
+  const grade=goalProgress(row.metrics,request.minimum_requirements);
+  if(!grade?.known)continue;
+  const v=row.export_verification;
+  if(!v?.valid||!v.state_file||!row.xml)continue;
+  const state=readJson(path.resolve(projectRoot,v.state_file));
+  if(!targetMatches(request,state.scenario?.config)||state.key!==v.key||
+     state.xml!==fs.readFileSync(path.resolve(projectRoot,row.xml),'utf8')||
+     state.checks?.resources?.status!=='pass')continue;
+  const failures=row.failures.filter(f=>!misses.includes(f)&&f.code!=='delivery_gate_unconfirmed');
+  const gate=deliveryGate({state,request,failures,ledger:row.budget?.complete_kit});
+  if(!gate.eligible||gate.payment_warnings?.length)continue;
+  pool.push({id:row.id,xml:row.xml,state_key:v.key,grade,metrics:row.metrics,misses,status:'numeric_requirements_failed',certified:false});
+ }
+ return pool.sort((a,b)=>b.grade.score-a.grade.score||a.id.localeCompare(b.id))[0]??null;
+}
 export function prototypeHandoff(rows,request){
  const monetary=new Set(['budget_not_verified','complete_budget_unconfirmed','delivery_gate_unconfirmed','local_packages_unconfirmed']);
  const pool=[];
@@ -27,6 +50,8 @@ export function prototypeHandoff(rows,request){
    const state=readJson(path.resolve(projectRoot,stateFile));
    if(state.xml!==fs.readFileSync(path.resolve(projectRoot,row.xml),'utf8')||state.key!==(row.state_key??verification?.key))continue;
    const failures=(row.failures??[]).filter(f=>!monetary.has(f.code));
+   if(!targetMatches(request,state.scenario?.config))continue;
+   if(componentKeys.some(k=>request.minimum_requirements?.[k]!=null&&(!Number.isFinite(row.metrics?.[k])||row.metrics[k]<request.minimum_requirements[k])))continue;
    const gate=deliveryGate({state,request,ledger:row.ledger??row.budget?.complete_kit,failures});
    if(!gate.admissible)continue;
    // Older generation reports retained only the rounded components. Prefer
@@ -95,10 +120,14 @@ function workflowUnlocked({request,out,generationCalcs=600,refinementCalcs=24,ru
  let result=stage(request.local_base_xml?'refinement':'generation',request,request.local_base_xml?refinementCalcs:generationCalcs);
  remember(result);
  let candidate=prototypeHandoff(result?.prototypes,request);
+ if(!candidate&&result?.status==='done'&&!request.local_base_xml){
+  report.closest=nearestMiss(result.prototypes,request);
+  if(report.closest)fs.copyFileSync(path.resolve(projectRoot,report.closest.xml),path.join(dir,'closest.xml'));
+ }
  if(candidate&&!request.local_base_xml&&result?.status==='done'){
   const alternatives=[],groups=new Map();
   // One architecture can have a cheap and a full evaluation: its best prototype represents it.
-  for(const row of result.prototypes??[]){const identity=JSON.stringify([row.ascendancy??row.blueprint?.ascendancy,row.skill??row.blueprint?.damage_chain?.source?.skill??row.xml]);groups.set(identity,[...(groups.get(identity)??[]),row]);}
+  for(const row of result.prototypes??[]){const identity=JSON.stringify([row.ascendancy??row.blueprint?.ascendancy,row.skill??row.blueprint?.damage_chain?.source?.skill??row.xml,row.direction?.strategy]);groups.set(identity,[...(groups.get(identity)??[]),row]);}
   for(const rows of groups.values()){const handoff=prototypeHandoff(rows,request);if(handoff)alternatives.push(handoff);}
   const count=Math.min(3,alternatives.length,Math.floor(refinementCalcs/8));
   report.refinement_allocation={policy:'equal distinct verified architectures',budget:refinementCalcs,available:alternatives.length,evaluated:0,planned:count,omitted:alternatives.slice(count).map(r=>({xml:r.xml,reason:'bounded refinement allocation'}))};save();

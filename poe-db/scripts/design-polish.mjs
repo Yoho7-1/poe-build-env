@@ -117,19 +117,19 @@ export function polishTree({ ctx, file, final, finalChanges, t, row, proto, budg
 
 // Supports of the complete link: the weakest ones are exchanged for the best measured candidate until nothing gains.
 // candidates: gem names in probe order; accept(name, run) vetoes a result.
-export function refineLink({ batchOf, changes, run, candidates, specOf, budget, accept = () => true, rounds = 4, width = 14, minGain = 1 }) {
+export function refineLink({ measure=valueOf, batchOf, changes, run, candidates, specOf, budget, accept = () => true, rounds = 4, width = 14, minGain = 1 }) {
   const steps = [], valid = r => r && !r.error && names(r.__c).every(n => (r.applied_supports ?? []).some(a => a.name === n) && accept(n, r));
   const groups = c => c.skills.add_groups, names = c => groups(c)[0].gems.slice(1).map(g => g.name);
   const swap = (c, i, name) => ({ ...c, skills: { ...c.skills, add_groups: [{ ...groups(c)[0], gems: name == null ? groups(c)[0].gems.filter((_, k) => k !== i + 1) : groups(c)[0].gems.map((g, k) => k === i + 1 ? specOf(name) : g) }, ...groups(c).slice(1)] } });
   const go = list => { const res = batchOf(list); return list.map(c => { const r = res.get?.(c); return r ? Object.assign(Object.create(r), { __c: c, raw: r }) : null; }); };
   for (let i = 0; i < rounds; i++) {
     const n = names(changes).length; if (!n || budget.left() < n + 4) break;
-    const v0 = valueOf(run), worth = go(names(changes).map((_, k) => swap(changes, k, null))).map((r, k) => ({ k, gain: r && !r.error ? layerGain(v0, valueOf(r)).total : Infinity })).sort((a, b) => a.gain - b.gain);
+    const v0 = measure(run), worth = go(names(changes).map((_, k) => swap(changes, k, null))).map((r, k) => ({ k, gain: r && !r.error ? layerGain(v0, measure(r)).total : Infinity })).sort((a, b) => a.gain - b.gain);
     const pool = candidates.filter(x => !names(changes).includes(x)).slice(0, width);
     let best = null;
     for (const w of worth.slice(0, 2)) {
       const list = pool.map(x => swap(changes, w.k, x));
-      for (const r of go(list.slice(0, Math.max(0, budget.left() - 1)))) { if (!valid(r)) continue; const v = valueOf(r), gain = layerGain(v, v0); if (v.unmet <= v0.unmet && gain.total >= minGain && (!best || gain.total > best.gain.total)) best = { r: r.raw, c: r.__c, gain, out: names(changes)[w.k] }; }
+      for (const r of go(list.slice(0, Math.max(0, budget.left() - 1)))) { if (!valid(r)) continue; const v = measure(r), gain = layerGain(v, v0); if (v.unmet <= v0.unmet && gain.total >= minGain && (!best || gain.total > best.gain.total)) best = { r: r.raw, c: r.__c, gain, out: names(changes)[w.k] }; }
       if (best) break;
     }
     if (!best) break;

@@ -16,6 +16,7 @@ export function calculationCost(changes = {}) {
 }
 export function calculationControl({ limit, used = 0, stopped = () => false, stopFile = null, wallTimeMs = null, save = () => {}, now = Date.now }) {
   const deadline = wallTimeMs == null ? null : now() + wallTimeMs;
+  const observations={cache_hits:0,engine_results:0,errors:0};
   let reason = null;
   const halt = why => { reason ??= why; throw Object.assign(Error(reason), { stopped:true }); };
   function boundary() {
@@ -24,6 +25,12 @@ export function calculationControl({ limit, used = 0, stopped = () => false, sto
     if (deadline != null && now() >= deadline) halt('wall_time_limit');
   }
   return {
+    observe(r) {
+      if(!r||r.error)observations.errors++;
+      else if(r.cache_hit===true)observations.cache_hits++;
+      else if(r.cache_hit===false)observations.engine_results++;
+    },
+    get observations(){return {...observations};},
     get used() { return used; }, get reason() { return reason; },
     boundary,
     reserve(changesList) {

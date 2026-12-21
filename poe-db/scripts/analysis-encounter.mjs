@@ -51,6 +51,7 @@ export function defenceOf(o) {
 }
 
 // Player output, or the minion output when the player itself deals no damage (minion builds).
+import {components} from './design-objectives.mjs';
 export function damageOf(o, life, minion = null) {
   const playerBest = Math.max(num(o.FullDPS) ?? 0, effectiveDps(o).value ?? 0);
   const useMinion = !(playerBest > 0) && minion && Math.max(num(minion.FullDPS) ?? 0, effectiveDps(minion).value ?? 0) > 0;
@@ -135,7 +136,7 @@ function summarize(encounter, result, clean) {
   const o = result.output;
   const axes = [...new Set(encounter.not_modelled.flatMap(n => n.axes).concat(encounter.modifiers.flatMap(m => m.axes ?? [])))];
   const row = { label: encounter.label, enemy: encounter.enemy, map: encounter.map, calculation_id: result.calculation_id,
-    damage: { ...damageOf(o, encounter.life, result.minion_output), on_kill_explosions: explosionsOf(result.explode_mods, encounter.life) }, defence: defenceOf(o), modifiers: encounter.modifiers, not_modelled: encounter.not_modelled,
+    components:components(o), damage: { ...damageOf(o, encounter.life, result.minion_output), on_kill_explosions: explosionsOf(result.explode_mods, encounter.life) }, defence: defenceOf(o), modifiers: encounter.modifiers, not_modelled: encounter.not_modelled,
     build_checks: buildChecks(axes, o), assumptions: encounter.assumptions,
     engine_warnings: result.engine_warnings ?? [], unparsed_custom_mods: result.unparsed_custom_mods ?? [] };
   try { row.approximations = approximationsFor(encounter, result, cachedEnemyDb()); } catch (e) { row.approximations = { error: String(e.message ?? e) }; }

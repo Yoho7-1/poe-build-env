@@ -45,7 +45,10 @@ export function runBatch({ file, scenario = 'sustained', changesList, concurrenc
   const control = currentCalculationControl();
   control?.reserve([...unique.values()]);
   const started = Date.now(), results = new Map(), keys = [...unique.keys()];
-  const summary = () => ({ results, elapsed_ms: Date.now() - started, runs: unique.size, concurrency });
+  const summary = () => {
+    for(const result of results.values())control?.observe?.(result);
+    return {results,elapsed_ms:Date.now()-started,runs:unique.size,concurrency};
+  };
   if (!keys.length) return summary();
   if (!Number.isInteger(concurrency) || concurrency < 1) throw Error('Invalid batch concurrency');
   const changes = JSON.parse(JSON.stringify([...unique.values()]));

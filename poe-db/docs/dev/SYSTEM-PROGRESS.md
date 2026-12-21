@@ -2,6 +2,14 @@
 
 Новые записи сверху. Записи до 27.11.2026 — [archive/SYSTEM-PROGRESS-journal-20261127.md](archive/SYSTEM-PROGRESS-journal-20261127.md) и [archive/SYSTEM-PROGRESS-journal-20261125.md](archive/SYSTEM-PROGRESS-journal-20261125.md).
 
+## 21.12.2026 — held-out run3 и regression closure
+
+- До запуска записан прогноз для всех пяти замороженных задач в `research/lab/project-review/heldout-20261220-run3/forecast.json`. Run3 выполнен на commit `587cf50` без изменения manifest, с level 95, T16, minimum life 4000, generation 600, refinement 24, robustness 30 и seed none.
+- Run3 дал 3/5 replay-valid и request-fit. Ball Lightning of Orbiting, Summon Holy Relic of Conviction и Viper Strike of the Mamba прошли mandatory robustness. Viper сохранил stress fail `boss:uber`, а Ball Lightning и Holy Relic — `map_mod:stasis`. Righteous Fire повторил `requirements_unmet`, `item_forbids_sockets` и utility payment fail. Dual Strike повторил `screen_dps: 0`, `viable: 0` после 4 расчётов. Успешные XML совпали с run2 по `xml_sha256` и `applied_supports`.
+- Перед финальной выдачей проверены `engine_warnings`, `unparsed_item_modifiers`, `applied_supports`, scenario config, robustness и delivery gate. У успешных baseline engine warnings пусты, socket export failures пусты, но utility flask automation остаётся unknown и unparsed lines сохранены. No-prototype задачи не получили robustness или delivery gate, что не превращается в pass.
+- Private wave5 draft переименован с `.test.mjs` на `.draft.mjs` только для исключения отсутствующей private dependency из test discovery. Root `node --test` зелёный 769/769. Targeted workflow/resource/socket/robustness/seed tests зелёные 44/44. `doctor --deep` зелёный (`ready: true`). Production semantics не менялись.
+- H1 не достиг 4/5. H2 и H4 не начинались. Для следующего независимого H1b предложены Ice Shot of Penetration, Creeping Frost of Floes, Lacerate, Exsanguinate и Summon Raging Spirit of Enormity. Следующий измеряемый шаг — заморозить этот manifest и прогнозы, затем исправить общий screening/repair defect и провести один новый held-out run.
+
 ## 20.12.2026 — held-out generalization audit
 
 - Выполнен замороженный прогон пяти независимых задач из `research/lab/project-review/heldout-20261220.json` на коде без изменений после фиксации плана. Условия: level 95, T16, minimum life 4000, generation 600, refinement 24, robustness 30, seed none.

@@ -1,4 +1,4 @@
-# План работ над системой, редакция 8
+# План работ над системой, редакция 9
 
 Состояние и правила сессий — [NEXT-SESSION.md](NEXT-SESSION.md). Журнал — [SYSTEM-PROGRESS.md](SYSTEM-PROGRESS.md). Редакция 6 (этапы 0–7, закрыты 0–4 и большая часть 5) — [archive/SYSTEM-ROADMAP-20261215-rev6.md](archive/SYSTEM-ROADMAP-20261215-rev6.md). Исходное задание — [archive/master-prompt.md](archive/master-prompt.md).
 
@@ -21,7 +21,7 @@
 
 | Этап | Результат | Критерий завершения | Состояние |
 |---|---|---|---|
-| H1 | Held-out обобщение | 5 новых задач, минимум 4/5 request-fit, frozen requests и прогноз | измерено 3/5, требуется ремонт |
+| H1 | Held-out обобщение | 5 новых задач, минимум 4/5 request-fit, frozen requests и прогноз | run2 и run3 совпали на 3/5, требуется общий screening/repair fix |
 | H2 | Полная доказательная приёмка | обязательные robustness criteria, минимум 8/10 certified при полном evidence | открыт |
 | H3 | Стоимость | каждая позиция confirmed, craft upper bound или честный отказ | открыт |
 | H4 | Ресурсы и utility | Cyclone payment warning разрешён, обязательные действия имеют источник и оплату | открыт |
@@ -31,7 +31,9 @@
 
 Понятие «лучший билд» на текущем этапе означает лучший найденный при зафиксированных request, бюджете, лимите PoB и доказательствах. Мировое превосходство не заявляется без H1–H7 и внешней игровой проверки.
 
-Замороженный контрольный прогон H1 выполнен в `research/lab/project-review/heldout-20261220-run2`. Ball Lightning of Orbiting, Summon Holy Relic of Conviction и Viper Strike of the Mamba прошли request-fit и robustness. Righteous Fire был отклонён из-за socket legality и resource payment. Dual Strike of Ambidexterity не получил viable candidate после раннего screening. Следующий ремонт должен улучшить раннее покрытие melee и сделать structural/resource repair обязательной частью выбора prototype.
+Замороженные контрольные прогоны H1 выполнены в `research/lab/project-review/heldout-20261220-run2` и `heldout-20261220-run3`. Оба дали Ball Lightning of Orbiting, Summon Holy Relic of Conviction и Viper Strike of the Mamba как replay-valid/request-fit, а Righteous Fire и Dual Strike как no-prototype. Для RF причины повторились как `item_forbids_sockets`, `requirements_unmet` и `resources:skill_payment`. Для Dual Strike все три screening rows имели `screen_dps: 0`, `viable: 0`, `architectures: 0`, расчётов использовано 4. Три успешных XML совпали между прогонами по hash и applied supports. Это воспроизводимый общий дефект раннего покрытия и repair, поэтому H1 остаётся 3/5. H2 и H4 не запускаются до прохождения H1.
+
+Следующий независимый контрольный набор для H1b предложен, но ещё не заморожен. Кандидаты из held-out cards: `Ice Shot of Penetration` / Elementalist, `Creeping Frost of Floes` / Elementalist, `Lacerate` / Gladiator, `Exsanguinate` / Trickster и `Summon Raging Spirit of Enormity` / Necromancer. Перед любым кодовым ремонтом нужно сохранить их card IDs, requests, обязательные scenarios и прогнозы. Критерий H1b остаётся 5/5 replay-valid и не менее 4/5 request-fit при 600/24/30 calculations.
 
 ## Исходная линия редакции 7 (история, 16–17.12.2026)
 

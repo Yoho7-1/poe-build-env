@@ -29,6 +29,12 @@
 - The optimized XML was `admissible: true` and `eligible: true`; its ledger remained `unconfirmed` with 18 unknown positions, so `certified: false`. A separate 27-calculation robustness run validated export but returned `not_checked` because the neutral request had no mandatory criteria. Artifact root: `research/lab/optimization-workflow-smoke/optimization/`.
 - Full regression after optimizer gate changes passes 739/739. PoB figures remain conditional and this smoke does not establish an in-game improvement.
 
+## 20.12.2026 — full ten-task scoreboard
+
+- Current-code offline scoreboard completed with fingerprint `aef32a48d78a8b91d75110ef95ed9ece4f5134117e1091439bf6137014f232f2`, 6,150 calculations and 4.00 minutes. Replay validity is 10/10, request-fit is 9 pass and 1 unknown (`saboteur-explosive-trap:budget`), robustness is 3 pass and 7 not checked, certification is 0/10.
+- Yardstick median ratio is 0.902, strong-reference median ratio is 0.453, and no task is below 0.25. Unknown acquisition positions total 184. `slayer-cyclone` retains a payment warning. Strength warnings are informational and concern the baseline comparison for `jugg-ground-slam` and `slayer-cyclone`.
+- Artifact: `research/lab/acceptance-20261220-full/scoreboard.json`. This closes the ten-task smoke gate. Held-out five-task acceptance and in-game `observe` remain open.
+
 ## Редакция 8 — аудит перед ускорением
 
 Последнее сохранённое табло board-s10a использовало ту же модель, лимиты и задачи, что board-s9k, но другой корпус и код. Из 10 replay прошли 10, request_fit 9, certified 0. Семь robustness без критериев. На девяти совпадающих камнях медианы К3 по фиксированным знаменателям s9k составили 0.490 → 0.880, по s10a — 0.522 → 0.946. У 6 из 10 в s10a слабая группа сравнения. В Cyclone есть предупреждение о стоимости четырёх utility.
